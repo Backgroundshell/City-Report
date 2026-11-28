@@ -64,6 +64,8 @@ Okno **Nowe zgłoszenie** ma szerokość do 800 px i dopasowuje się do mniejszy
 
 W formularzu wpisz ulicę i miejscowość, kliknij **Szukaj** i wybierz adres, jeśli pojawi się kilka wyników. Możesz też kliknąć mapę lub wybrać **Użyj mojej lokalizacji (GPS)**. GPS wymaga zgody przeglądarki oraz HTTPS lub localhost. Wskazany punkt można zapisać także wtedy, gdy w pobliżu nie ma adresu. Przycisk **Otwórz lokalizację na mapie** w szczegółach zgłoszenia otwiera interaktywną mapę wewnątrz CityReport. Zamknij ją przyciskiem lub klawiszem Esc, aby wrócić do szczegółów.
 
+Po wybraniu zdjęcia w formularzu **Zgłoś problem w mieście** pojawia się jego miniatura. Po wysłaniu zgłoszenia zdjęcie jest wyświetlane pod nagłówkiem **Zdjęcie problemu** na stronie szczegółów zgłoszenia. Zgłoszenia bez zdjęcia pokazują jasny komunikat o jego braku.
+
 Po wskazaniu punktu formularz wyświetla pobliski adres w polu adresu i przy pinezce. Zgłoszenie zachowuje dokładne położenie wybranego punktu.
 
 W panelu administratora mapa obejmuje zgłoszenia wszystkich mieszkańców. Kliknij pinezkę, aby otworzyć szczegóły zgłoszenia. Liczba na pinezce oznacza kilka zgłoszeń w tym samym miejscu. Zgłoszenia bez zapisanego położenia są dostępne na liście pod mapą.

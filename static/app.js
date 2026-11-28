@@ -243,10 +243,12 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
       <p id="tile-error" role="status" hidden>Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</p>
       <p id="location-status" role="status"></p>
     </fieldset>
-    <label>Zdjęcie problemu<input type="file" accept="image/*" id="photo"></label><input type="hidden" name="photo_data"><input type="hidden" name="photo_name"><button class="primary submit">Wyślij zgłoszenie</button></div>`;
+    <label>Zdjęcie problemu<input type="file" accept="image/*" id="photo"></label><div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu"></div><input type="hidden" name="photo_data"><input type="hidden" name="photo_name"><button class="primary submit">Wyślij zgłoszenie</button></div>`;
     const modal = $('#modal');
     const form = $('#modal-form');
     const photo = $('#photo');
+    const photoPreview = $('#photo-preview');
+    const photoPreviewImage = $('#photo-preview-image');
     const description = $('#description');
     const describe = $('#describe');
     const submit = form.querySelector('button.submit');
@@ -277,6 +279,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
         const file = photo.files[0];
         photoData.value = '';
         photoName.value = '';
+        photoPreview.hidden = true;
+        photoPreviewImage.removeAttribute('src');
         reading = Boolean(file);
         updateButtons();
         if (!file) return;
@@ -287,6 +291,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
             if (reader.result) {
                 photoData.value = reader.result;
                 photoName.value = file.name;
+                photoPreviewImage.src = reader.result;
+                photoPreview.hidden = false;
             } else toast('Nie udało się wczytać zdjęcia.');
             updateButtons();
         };
@@ -564,3 +570,5 @@ $('#chat-form').onsubmit=event=>{event.preventDefault();const question=$('#chat-
 $$('[data-chat-prompt]').forEach(button=>button.onclick=()=>sendChat(button.dataset.chatPrompt,button.dataset.chatMode||'chat'));
 $('#chat-reset').onclick=resetChat;
 load();
+
+

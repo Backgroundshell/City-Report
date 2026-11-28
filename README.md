@@ -63,6 +63,8 @@ In the report form, enter a street and city, click **Szukaj** (Search), and choo
 
 In report details, **Otwórz lokalizację na mapie** opens an interactive map inside CityReport. Close it with the close button or Esc to return to the report.
 
+When a resident selects a photo in **Zgłoś problem w mieście**, the form shows a thumbnail preview. After submission, the uploaded photo is displayed under **Zdjęcie problemu** on the report details page. Reports without a photo show a clear empty-state message.
+
 The administrator map includes reports from all residents. Pins show report status; a numbered pin groups reports at identical coordinates. Nearby points with different coordinates remain separate pins. Click a pin to open its report list, or **Pokaż wszystkie** to fit all reports. Reports without coordinates are listed below the map. Saved priorities appear in report popups.
 
 The dashboard map grows with window height: 65% of the viewport height on desktop (420–900 px), and 60% on screens up to 650 px wide (360–520 px). Resize the window vertically to check the height adjustment; map controls and markers remain usable after resizing or opening the navigation menu.
