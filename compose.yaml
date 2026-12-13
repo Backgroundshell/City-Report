@@ -1,0 +1,38 @@
+name: cityreport
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    environment:
+      DATABASE_URL: postgresql://cityreport:${POSTGRES_PASSWORD:-cityreport-local}@database:5432/cityreport
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      CITYREPORT_RESIDENT_PASSWORD: ${CITYREPORT_RESIDENT_PASSWORD:-CityReport123!}
+      CITYREPORT_ADMIN_PASSWORD: ${CITYREPORT_ADMIN_PASSWORD:-CityReportAdmin123!}
+      CITYREPORT_PHOTON_URL: ${CITYREPORT_PHOTON_URL:-https://photon.komoot.io}
+    depends_on:
+      database:
+        condition: service_healthy
+  database:
+    build:
+      context: .
+      dockerfile: Dockerfile.database
+    environment:
+      POSTGRES_DB: cityreport
+      POSTGRES_USER: cityreport
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cityreport-local}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

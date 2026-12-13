@@ -7,6 +7,11 @@
 .chat .message p{white-space:pre-wrap}
 .chat .formatted-message{max-width:100%}
 .chat-content{min-width:0;line-height:1.65}
+.chat-surface{display:grid;min-width:0;gap:8px}
+.chat-report-link{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:9px 12px;background:var(--white);border:1px solid var(--line);border-radius:8px;color:var(--blue);text-decoration:none;font-size:.875rem}
+.chat-report-link span{color:var(--muted);font-size:.8125rem}
+.chat-report-link:hover strong,.chat-report-link:focus-visible strong{text-decoration:underline}
+.chat-report-link:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .chat .chat-content p{margin:10px 0}
 .chat-content>:first-child{margin-top:8px}
 .chat-content>:last-child{margin-bottom:0}

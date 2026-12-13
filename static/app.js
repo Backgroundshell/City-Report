@@ -227,7 +227,7 @@ async function showReport(id, signal) {
 }
 window.addEventListener('hashchange', renderRoute);
 $('#modal .close').onclick=()=>$('#modal').close();
-function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><small>NOWE ZGŁOSZENIE</small><h2>Zgłoś problem w mieście</h2><p>Opis możesz wpisać samodzielnie albo zostawić puste pole. Jeśli dodasz zdjęcie, backend poprosi lokalne AI o sugestię, którą możesz zaakceptować lub zmienić.</p><label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label><label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Możesz użyć sugestii AI poniżej."></textarea></label><button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
+function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><small>NOWE ZGŁOSZENIE</small><h2>Zgłoś problem w mieście</h2><p>Możesz wpisać własny opis. Jeśli poprosisz o sugestię lub wyślesz zgłoszenie ze zdjęciem i pustym opisem, CityReport prześle zdjęcie do Google Gemini.</p><label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label><label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Możesz użyć sugestii AI poniżej."></textarea></label><button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
     <fieldset class="location-picker">
       <legend>Lokalizacja problemu</legend>
       <label for="location-address">Adres</label>
@@ -363,7 +363,8 @@ function addChatMessage(role,text,label,formatted=false){
     const element=document.createElement('div');
     element.className=`message ${role}`;
     if(label){const heading=document.createElement('b');heading.textContent=label;element.append(heading)}
-    if(formatted){element.classList.add('formatted-message');element.append(renderChatText(text))}
+    if(text instanceof Node)element.append(text);
+    else if(formatted){element.classList.add('formatted-message');element.append(renderChatText(text))}
     else{const paragraph=document.createElement('p');paragraph.textContent=text;element.append(paragraph)}
     $('#chat-messages').append(element);
     element.scrollIntoView({block:'nearest'});
@@ -376,14 +377,13 @@ function chatNode(tag,className,text){
     if(text!==undefined)element.textContent=text;
     return element;
 }
-function addChatAnalysis(result,label){
+function renderChatAnalysis(result){
     if(typeof result.summary!=='string'||!result.summary.trim()||!Array.isArray(result.reports)
         ||result.reports.some(report=>!report||!Number.isInteger(report.id)||!Object.hasOwn(chatPriorities,report.priority)||typeof report.reason!=='string'||!report.reason.trim())){
         throw new Error('Nie udało się odczytać analizy zgłoszeń. Spróbuj ponownie.');
     }
-    const element=addChatMessage('bot',result.summary,label);
-    element.classList.add('analysis-message');
-    element.querySelector('p').classList.add('analysis-summary');
+    const element=document.createElement('div');
+    element.append(chatNode('p','analysis-summary',result.summary));
     const cards=chatNode('div','analysis-reports');
     const reports=[...result.reports].sort((a,b)=>chatPriorities[a.priority].rank-chatPriorities[b.priority].rank);
     const canApprove = reports.length && typeof result.proposal_token === 'string';
@@ -428,7 +428,10 @@ function addChatAnalysis(result,label){
         }
         cards.append(card);
     }
-    element.append(chatNode('p','analysis-note','Zaznacz propozycje, które zatwierdzasz. Niezatwierdzone priorytety pozostaną bez zmian.'),cards);
+    if (canApprove) {
+        element.append(chatNode('p','analysis-note','Zaznacz propozycje, które zatwierdzasz. Niezatwierdzone priorytety pozostaną bez zmian.'));
+    }
+    element.append(cards);
     if (canApprove) {
         const approved = new Set();
         let busy = false;
@@ -508,8 +511,8 @@ function addChatAnalysis(result,label){
         actions.append(saveButtons, feedback);
         element.append(actions);
     }
-    element.scrollIntoView({block:'start'});
-    return result.summary+'\n'+reports.map(report=>`#${report.id} — ${chatPriorities[report.priority].label}: ${report.reason}${Array.isArray(report.similar_to)?' Podobne: '+report.similar_to.map(id=>`#${id}`).join(', '):''}`).join('\n');
+    const transcript = result.summary+'\n'+reports.map(report=>`#${report.id} — ${chatPriorities[report.priority].label}: ${report.reason}${Array.isArray(report.similar_to)?' Podobne: '+report.similar_to.map(id=>`#${id}`).join(', '):''}`).join('\n');
+    return {node: element, transcript};
 }
 function resetChat(){
     if(chatBusy)return;
@@ -534,7 +537,7 @@ async function sendChat(message,mode='chat',reportIds){
     const pending=addChatMessage('bot',mode==='prioritize'?'Ustalam sugerowane priorytety nierozwiązanych zgłoszeń…':'Analizuję aktualne zgłoszenia…','Asystent CityReport');
     $('#chat-messages').setAttribute('aria-busy','true');
     try{
-        const response=await api('/api/ai/chat',{message:question,history:chatHistory.slice(-12),mode,...(reportIds?{report_ids:reportIds}:{})});
+        const response=await api('/api/ai/chat',{message:question,history:chatHistory.slice(-12),mode,ui:'a2ui',...(reportIds?{report_ids:reportIds}:{})});
         if(response.status===401)throw new Error('Sesja wygasła. Zaloguj się ponownie.');
         let result;
         try{result=await response.json()}catch{throw new Error('Serwer zwrócił nieprawidłową odpowiedź. Spróbuj ponownie.')}
@@ -542,7 +545,14 @@ async function sendChat(message,mode='chat',reportIds){
         if(!response.ok)throw new Error(result.error||'Nie udało się uzyskać odpowiedzi.');
         pending.remove();
         let answer;
-        if(['prioritize','similar'].includes(result.mode||mode))answer=addChatAnalysis(result,`Asystent • ${result.model}`);
+        const analysis=['prioritize','similar'].includes(result.mode||mode);
+        if(result.a2ui || analysis){
+            const reply=result.a2ui ? renderChatSurface(result.a2ui) : renderChatAnalysis(result);
+            answer=reply.transcript;
+            const element=addChatMessage('bot',reply.node,`Asystent • ${result.model}`);
+            element.classList.add(analysis ? 'analysis-message' : 'formatted-message');
+            if(analysis)element.scrollIntoView({block:'start'});
+        }
         else{
             if(typeof result.answer!=='string'||!result.answer.trim())throw new Error('Model nie zwrócił odpowiedzi. Spróbuj ponownie.');
             answer=result.answer;

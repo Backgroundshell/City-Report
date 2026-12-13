@@ -80,7 +80,7 @@ class ReportPriorityTests(unittest.TestCase):
         data = {"message": message or "Zaproponuj priorytety", "mode": "chat" if message else "prioritize"}
         if ids is not None and not message:
             data["report_ids"] = ids
-        with patch.object(app, "local_llm", return_value=json.dumps(answer)):
+        with patch.object(app, "gemini_chat", return_value=json.dumps(answer)):
             status, _, result = self.request("POST", "/api/ai/chat", data, self.admin)
         self.assertEqual(status, 200, result)
         self.assertIsInstance(result["proposal_token"], str)
@@ -179,12 +179,12 @@ class ReportPriorityTests(unittest.TestCase):
             connection.execute("UPDATE priority_proposals SET expires_at=?", (int(time.time()) - 1,))
         before = self.snapshot()
         self.assertEqual(self.apply(token)[0], 409)
-        with patch.object(app, "local_llm", return_value='{"summary":"Incomplete","reports":[]}'):
+        with patch.object(app, "gemini_chat", return_value='{"summary":"Incomplete","reports":[]}'):
             self.assertEqual(self.request("POST", "/api/ai/chat", {"message": "Priorytety", "mode": "prioritize"}, self.admin)[0], 502)
         self.assertEqual(self.snapshot(), before)
         with closing(app.db()) as connection, connection:
             connection.execute("UPDATE reports SET status='Rozwiązane'")
-        with patch.object(app, "local_llm") as model:
+        with patch.object(app, "gemini_chat") as model:
             status, _, result = self.request("POST", "/api/ai/chat", {"message": "Priorytety", "mode": "prioritize"}, self.admin)
             self.assertEqual(status, 200)
             self.assertIsNone(result["proposal_token"])
@@ -202,7 +202,7 @@ class ReportPriorityTests(unittest.TestCase):
 
     def test_invalid_report_selections_are_rejected_before_calling_ai(self):
         for selected in ([], [True], [0], [999999], [self.ids[0], self.ids[0]], "all"):
-            with self.subTest(selected=selected), patch.object(app, "local_llm") as model:
+            with self.subTest(selected=selected), patch.object(app, "gemini_chat") as model:
                 status, _, _ = self.request("POST", "/api/ai/chat", {
                     "message": "Zaproponuj priorytety", "mode": "prioritize", "report_ids": selected,
                 }, self.admin)

@@ -1,6 +1,7 @@
 """Local development commands for CityReport."""
 
 import argparse
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -12,6 +13,7 @@ import chat_report_fixtures
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Polecenia deweloperskie CityReport")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-gemini", help="Sprawdź połączenie z Gemini bez wysyłania zgłoszeń")
     commands.add_parser("seed-chat-reports", help="Dodaj 150 fikcyjnych zgłoszeń do testowania asystenta AI")
     single = commands.add_parser("delete-report", help="Usuń jedno zgłoszenie wraz ze zdjęciem")
     single.add_argument("id", type=int, help="Numer zgłoszenia z panelu obsługi")
@@ -20,9 +22,17 @@ def main(argv=None):
     entry.add_argument("id", type=int, help="Numer wpisu z dziennika operacji")
     commands.add_parser("clear-log", help="Trwale usuń wszystkie wpisy z dziennika operacji")
     args = parser.parse_args(argv)
+    if args.command == "check-gemini":
+        try:
+            app.gemini_chat([{"role": "user", "content": "Reply with OK."}])
+        except RuntimeError as error:
+            print(error, file=sys.stderr)
+            return 1
+        print("Gemini API: połączenie działa.")
+        return 0
     if hasattr(args, "id") and not 1 <= args.id <= 2**63 - 1:
         parser.error("Podaj poprawny dodatni identyfikator.")
-    if not app.DB_PATH.is_file():
+    if not os.getenv("DATABASE_URL") and not app.DB_PATH.is_file():
         print("Brak bazy CityReport. Uruchom aplikację poleceniem python app.py.", file=sys.stderr)
         return 1
 
