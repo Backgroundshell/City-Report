@@ -66,6 +66,30 @@ Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
 
 Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `CITYREPORT_HOST` ma wartość domyślną `127.0.0.1`, a `CITYREPORT_DATA_DIR` wskazuje katalog projektu. Własny katalog danych musi istnieć i mieć uprawnienia do zapisu. Aby użyć PostgreSQL poza Dockerem, zainstaluj `requirements.txt` i ustaw `DATABASE_URL`. `CITYREPORT_FRONTEND=1` przekazuje udostępnianie HTML do Nginx i jest włączone tylko w obrazie backendu.
 
+## CI i CD
+
+Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
+
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 68 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+
+`compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
+
+```powershell
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml up --build --wait --wait-timeout 180
+Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml exec -T backend python -
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
+```
+
+**Dostarczanie CD** uruchamia się po udanym CI dla pushu do `prod`, gałęzi wydania używanej podczas dodawania workflowów. Pull requesty, nieudane uruchomienia i ręcznie uruchomione CI nie publikują obrazów. CI zapisuje trzy przetestowane obrazy jako artefakt, a CD pobiera go z udanego uruchomienia. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write`, aby opublikować je w GitHub Container Registry bez ponownego budowania. Konto Docker Hub ani sekret z hasłem do rejestru nie są potrzebne.
+
+Dla tego repozytorium publikowane obrazy to `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend` i `ghcr.io/backgroundshell/city-report-database`. Każdy otrzymuje tagi `sha-<pełny-SHA-commita>` i `prod`. Tag commita identyfikuje wersję kodu, a `prod` wskazuje ostatnio dostarczone obrazy. Budowane są tylko obrazy Linux AMD64. Odwołania do obrazów są wypisywane w podsumowaniu zadania CD.
+
+Zapisz oba workflowy na domyślnej gałęzi GitHub (`main`) oraz na gałęzi wydania. GitHub wymaga obecności workflowu CD `workflow_run` na domyślnej gałęzi. Ustawienia repozytorium lub organizacji muszą zezwalać na Actions i publikowanie pakietów. Istniejące pakiety mogą wymagać nadania temu repozytorium dostępu Actions. Zewnętrzne akcje są przypięte do hashy commitów.
+
+Wdrożenie w chmurze czeka na wybór usługi hostingowej i zasobu docelowego. Obecny workflow CD publikuje obrazy i nie wdraża aplikacji na serwer ani nie tworzy zasobów chmurowych. Repozytorium nie zawiera danych uwierzytelniających hostingu. Lokalna weryfikacja obejmuje lint workflowów, składnię JavaScript, zestaw regresji, budowanie obrazów i sprawdzenie integracji. Uruchomienie na GitHub i publikacja w rejestrze wymagają zapisania i wypchnięcia workflowów.
+
+Materiały źródłowe obejmują [instrukcję publikowania obrazów GitHub](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [dokumentację workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) oraz [dokumentację łączenia plików Compose](https://docs.docker.com/reference/compose-file/merge/).
+
 ## Wygląd panelu i nawigacja
 
 Struktura stron nawiązuje do [szablonu Themesberg Figma Admin Dashboard](https://themesberg.com/product/figma/admin-dashboard-template). Dokładny wskazany węzeł Figma był niedostępny, dlatego układ oparto na opublikowanym podglądzie autora i przykładach panelu. Aplikacja zachowuje pierwotną niebieską i granatową paletę. Czcionka Inter jest udostępniana lokalnie z licencją w `static/fonts/LICENSE.txt`. Wspólne reguły wyglądu znajdują się w `static/dashboard.css`, a interakcje panelu w `static/workspace.js`.

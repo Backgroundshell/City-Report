@@ -1,0 +1,5 @@
+# CI uses its own project and volume. A random loopback port avoids local conflicts.
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1::80"

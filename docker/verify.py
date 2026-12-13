@@ -86,5 +86,47 @@ def main():
                 connection.execute("DELETE FROM audit_log WHERE entity='report' AND entity_id=?", (report_id,))
 
 
+def verify_registration():
+    client = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+    )
+    email = "ci-" + uuid.uuid4().hex + "@example.com"
+    payload = {"name": "CI Resident", "email": email, "password": "CI-resident-password",
+               "role": "Administrator"}
+
+    def request(path, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        response = client.open(urllib.request.Request(
+            "http://frontend" + path, data=body,
+            headers={"Content-Type": "application/json"},
+        ), timeout=10)
+        return response.status, json.loads(response.read())
+
+    try:
+        status, result = request("/api/register", payload)
+        assert status == 201 and result["user"]["role"] == "Mieszkaniec"
+        assert "password_hash" not in result["user"]
+        assert request("/api/overview")[1]["reports"] == []
+        request("/api/logout", {})
+        try:
+            request("/api/register", {**payload, "email": email.upper()})
+        except urllib.error.HTTPError as error:
+            assert error.code == 409
+        else:
+            raise AssertionError("Duplicate registration was accepted")
+        request("/api/login", {"email": email, "password": payload["password"]})
+        assert request("/api/session")[1]["user"]["email"] == email
+        request("/api/logout", {})
+        print("PASS PostgreSQL registration, resident role, duplicate email, and subsequent login")
+    finally:
+        with app.db() as connection:
+            users = connection.execute("SELECT id FROM users WHERE email=?", (email,)).fetchall()
+            for user in users:
+                connection.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+                connection.execute("DELETE FROM audit_log WHERE entity='user' AND entity_id=?", (user["id"],))
+                connection.execute("DELETE FROM users WHERE id=?", (user["id"],))
+
+
 if __name__ == "__main__":
     main()
+    verify_registration()

@@ -66,6 +66,30 @@ Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
 
 Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_HOST` defaults to `127.0.0.1`, and `CITYREPORT_DATA_DIR` defaults to the project directory. A custom data directory must exist and be writable. For PostgreSQL outside Docker, install `requirements.txt` and set `DATABASE_URL`. `CITYREPORT_FRONTEND=1` delegates HTML delivery to Nginx and is enabled only in the backend image.
 
+## CI and CD
+
+GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
+
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 68 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+
+`compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
+
+```powershell
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml up --build --wait --wait-timeout 180
+Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml exec -T backend python -
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
+```
+
+**CD delivery** runs after successful CI for a push to `prod`, the release branch used when these workflows were added. Pull requests, failed runs, and manually dispatched CI runs do not publish images. CI saves the three tested images as an artifact, and CD downloads that artifact from the successful run. CD uses the repository's `GITHUB_TOKEN` with `packages: write` to publish them to GitHub Container Registry without rebuilding. No Docker Hub account or registry password secret is needed.
+
+For this repository the published images are `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend`, and `ghcr.io/backgroundshell/city-report-database`. Each receives `sha-<full-commit-SHA>` and `prod` tags. The commit tag identifies the source revision, and `prod` tracks the latest delivered images. Only Linux AMD64 images are built. The image references are listed in the CD job summary.
+
+Commit both workflows to the GitHub default branch (`main`) as well as the release branch. GitHub requires the CD `workflow_run` workflow to exist on the default branch. Actions and package publishing must be allowed in the repository or organization settings. Existing packages may also need to grant this repository Actions access. The workflow files pin third-party actions to commit hashes.
+
+Cloud deployment is pending selection of the hosting service and target. The current CD workflow publishes images and does not deploy to a server or create cloud resources. No hosting credentials are included in the repository. Local validation covers workflow linting, JavaScript syntax, the regression suite, Docker builds, and integration checks. A GitHub-hosted run and registry publication require the workflows to be committed and pushed.
+
+References are available in the [GitHub image publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run), and [Compose merge documentation](https://docs.docker.com/reference/compose-file/merge/).
+
 ## Dashboard appearance and navigation
 
 The page structure follows the [Themesberg Figma Admin Dashboard template](https://themesberg.com/product/figma/admin-dashboard-template). The exact linked Figma node could not be inspected, so the author's published preview and dashboard examples guide the layout. The application retains its original blue and dark navy palette. Inter is hosted locally with its license in `static/fonts/LICENSE.txt`. Shared visual rules are in `static/dashboard.css`, and dashboard interactions are in `static/workspace.js`.
