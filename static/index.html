@@ -1,17 +1,81 @@
-<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CityReport — problemy w mieście</title><link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/resident.css"><link rel="stylesheet" href="/maps.css?v=6"><link rel="stylesheet" href="/chat.css?v=5"><link rel="stylesheet" href="/city.css?v=1"><link rel="stylesheet" href="/priorities.css?v=3"><link rel="stylesheet" href="/navigation.css?v=1"></head><body class="auth-pending">
+<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CityReport — problemy w mieście</title><link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/resident.css"><link rel="stylesheet" href="/maps.css?v=6"><link rel="stylesheet" href="/chat.css?v=5"><link rel="stylesheet" href="/city.css?v=1"><link rel="stylesheet" href="/priorities.css?v=3"><link rel="stylesheet" href="/dashboard.css?v=2"></head><body class="auth-pending">
+<a class="skip-link" href="#workspace-main">Przejdź do treści</a>
 <header id="app-navigation" class="app-topbar" aria-label="Panel nawigacji">
-  <div class="brand"><b>CR</b><strong>CityReport</strong></div>
-  <button type="button" id="navigation-toggle" class="navigation-toggle" aria-controls="navigation-content" aria-expanded="false" aria-label="Otwórz menu nawigacji" title="Otwórz menu nawigacji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Menu</span></button>
+  <a class="brand" href="/" aria-label="CityReport — strona główna"><b>CR</b><strong>CityReport</strong></a>
+  <div class="workspace-search">
+    <label for="workspace-search" class="sr-only">Szukaj zgłoszenia</label><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>
+    <input id="workspace-search" type="search" autocomplete="off" placeholder="Szukaj zgłoszenia, adresu lub numeru…" aria-controls="workspace-search-results">
+    <div id="workspace-search-results" class="search-results" hidden aria-label="Wyniki wyszukiwania"></div>
+  </div>
+  <button type="button" id="navigation-toggle" class="navigation-toggle" aria-controls="navigation-content" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16 M4 12h16 M4 18h16"/></svg><span>Menu</span></button>
   <div id="navigation-content" class="navigation-content">
-    <nav data-role="Mieszkaniec" aria-label="Nawigacja mieszkańca"><button type="button" class="active" data-view="home">⌂ <span>Moje zgłoszenia</span></button><button type="button" data-action="new-report">＋ <span>Zgłoś problem</span></button></nav>
-    <nav data-role="Administrator" aria-label="Nawigacja administratora"><button type="button" data-view="admin">♙ <span>Panel obsługi</span></button><button type="button" data-view="city" aria-label="Kontakt z miastem" title="Kontakt z miastem"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3a8.5 8.5 0 0 1 8.5 8.5Z"/><path d="M7 10h8m-8 4h5"/></svg><span>Kontakt z miastem</span></button><button type="button" data-view="ai">✦ <span>Asystent AI</span></button></nav>
-    <div class="topbar-account"><div class="profile"><em id="profile-initials"></em><div><b id="profile-name"></b><small id="profile-role"></small></div></div><button type="button" class="logout" id="logout">Wyloguj się <span aria-hidden="true">↗</span></button></div>
+    <aside class="workspace-sidebar" aria-label="Sekcje aplikacji">
+      <p class="nav-label">PRZEGLĄD</p>
+      <nav data-role="Administrator" aria-label="Nawigacja administratora">
+        <button type="button" data-view="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Pulpit</span></button>
+        <button type="button" data-jump="reports-workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4 M7 11h10 M7 15h7"/></svg><span>Zgłoszenia</span><span class="nav-count" id="nav-report-count">0</span></button>
+        <button type="button" data-jump="map-workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg><span>Mapa miasta</span></button>
+        <span class="nav-divider"></span><p class="nav-label">NARZĘDZIA</p>
+        <button type="button" data-view="city"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H8l-5 4z M7 8h10 M7 12h6"/></svg><span>Kontakt z miastem</span></button>
+        <button type="button" data-view="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg><span>Asystent AI</span></button>
+        <button type="button" data-jump="audit-workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v18h16V3h-4 M8 3h8v4H8z M8 12h8 M8 16h6"/></svg><span>Dziennik operacji</span></button>
+      </nav>
+      <nav data-role="Mieszkaniec" aria-label="Nawigacja mieszkańca">
+        <button type="button" data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Moje zgłoszenia</span></button>
+        <button type="button" data-action="new-report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg><span>Zgłoś problem</span></button>
+      </nav>
+      <div class="sidebar-note"><span class="sidebar-monogram">CR</span><strong>Twoje miasto.<br>Wspólna sprawa.</strong><p>Jedno miejsce, wiele dobrych zmian.</p></div>
+    </aside>
+    <div class="topbar-account">
+      <div class="profile"><em id="profile-initials"></em><div><b id="profile-name"></b><small id="profile-role"></small></div></div>
+      <button type="button" class="logout" id="logout" title="Wyloguj się"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v16h5 M10 12h11 m-4-4 4 4-4 4"/></svg><span>Wyloguj się</span></button>
+    </div>
   </div>
 </header>
-<main><header><div><p class="crumb">CityReport / <b id="crumb">Mapa zgłoszeń</b></p><h1 id="title">Dzień dobry, Jan <span>✦</span></h1></div></header>
-<section id="view-home" class="view" data-role="Mieszkaniec"><div class="resident-hero"><div><small>STREFA MIESZKAŃCA</small><h2>Masz problem<br> w swojej okolicy?</h2><p>Dodaj zdjęcie i lokalizację. Możesz opisać problem samodzielnie albo poprosić Google Gemini o propozycję opisu.</p><button class="primary" id="hero-report">＋ Zgłoś problem</button></div><div class="hero-mark">✦</div></div><div class="resident-stats" id="stats"></div><section class="panel my-reports"><div class="panel-head"><div><h3>Moje zgłoszenia</h3><p>Tu sprawdzisz postęp każdej zgłoszonej sprawy.</p></div><button class="primary" id="my-report-button">＋ Dodaj problem</button></div><div id="recent"></div></section></section>
-<section id="view-admin" class="view hidden" data-role="Administrator"><div class="section-head"><div><small>STREFA ADMINISTRATORA</small><h2>Panel obsługi</h2><p>Widok oddzielony od strefy mieszkańca: wszystkie zgłoszenia, statusy i monitoring.</p></div><div class="pill">● SYSTEM ONLINE</div></div>
-  <section class="panel admin-map-panel" aria-labelledby="admin-map-title">
+<main id="workspace-main">
+  <header class="workspace-heading"><div><p class="crumb">CityReport <span>/</span> <b id="crumb">Pulpit</b></p><h1 id="title">Pulpit</h1><p id="page-description">Wszystko, co dzieje się w Twoim mieście, w jednym miejscu.</p></div><div class="workspace-date" id="workspace-date"></div></header>
+<section id="view-home" class="view" data-role="Mieszkaniec">
+  <div id="stats" class="resident-stats"></div>
+  <div class="resident-workspace">
+    <section class="panel my-reports"><div class="panel-head"><div><h2>Moje zgłoszenia</h2><p>Bądź na bieżąco z postępem swoich spraw.</p></div><button class="primary" id="my-report-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg>Dodaj zgłoszenie</button></div><div id="recent"></div></section>
+    <aside class="resident-guide"><div class="resident-guide-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg></div><p class="overline">DOBRE MIEJSCE ZACZYNA SIĘ OD NAS</p><h2>Zauważasz problem?<br>Daj nam znać.</h2><p>Uszkodzona ławka, dziura w jezdni czy niedziałająca latarnia — każde zgłoszenie ma znaczenie.</p><ol><li><b>Opisz problem</b><span>Krótki opis pomaga działać szybciej.</span></li><li><b>Wskaż lokalizację</b><span>Zaznacz punkt na mapie lub podaj adres.</span></li><li><b>Śledź postępy</b><span>Status sprawdzisz w swoich zgłoszeniach.</span></li></ol><button class="primary" id="hero-report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg>Zgłoś problem</button></aside>
+  </div>
+</section>
+<section id="view-admin" class="view hidden" data-role="Administrator">
+  <div class="dashboard-overview">
+    <section class="panel activity-panel" aria-labelledby="activity-title">
+      <div class="panel-head"><div><p class="overline">AKTYWNOŚĆ MIASTA</p><h2 id="activity-title">Zgłoszenia w ostatnich 14 dniach</h2></div><span class="period-label">Ostatnie 14 dni</span></div>
+      <div class="activity-total"><strong id="activity-total">0</strong><span>nowych zgłoszeń w tym okresie</span></div>
+      <div id="activity-chart" class="activity-chart"></div>
+      <div class="activity-footnote"><span><i></i> Zgłoszenia mieszkańców</span><span>Na podstawie dat utworzenia</span></div>
+    </section>
+    <section class="panel latest-panel"><div class="panel-head"><div><h2>Ostatnie zgłoszenia</h2><p>Najnowsze sprawy mieszkańców</p></div><button class="link" data-jump="reports-workspace">Wszystkie <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14 m-5-5 5 5-5 5"/></svg></button></div><div id="latest-reports"></div></section>
+  </div>
+  <div id="admin-stats" class="overview-stats" aria-label="Podsumowanie zgłoszeń"></div>
+  <section id="reports-workspace" class="panel report-workspace">
+    <div class="panel-head"><div><h2>Wszystkie zgłoszenia</h2><p>Zarządzaj sprawami, statusem i priorytetami.</p></div><span class="record-count" id="report-result-count"></span></div>
+    <div class="report-toolbar">
+      <label class="report-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg><span class="sr-only">Szukaj w zgłoszeniach</span><input id="report-query" type="search" placeholder="Szukaj po tytule lub adresie"></label>
+      <label class="report-status-filter"><span>Status</span><select id="report-status-filter"><option value="all">Wszystkie statusy</option><option>Nowe</option><option>W toku</option><option>Rozwiązane</option></select></label>
+            <label class="admin-report-sort" for="admin-sort">Sortuj według
+        <select id="admin-sort" aria-controls="admin-table">
+          <option value="date-desc">Daty: od najnowszych</option>
+          <option value="date-asc">Daty: od najstarszych</option>
+          <option value="priority-asc">Priorytetu: od najwyższego</option>
+          <option value="priority-desc">Priorytetu: od najniższego</option>
+          <option value="status-asc">Statusu: od nowych</option>
+          <option value="status-desc">Statusu: od rozwiązanych</option>
+          <option value="title-asc">Tytułu: A–Z</option>
+          <option value="title-desc">Tytułu: Z–A</option>
+          <option value="category_name-asc">Kategorii: A–Z</option>
+          <option value="category_name-desc">Kategorii: Z–A</option>
+        </select>
+      </label>
+    </div>
+    <div id="admin-table"></div>
+  </section>
+  <div class="dashboard-location">
+      <section id="map-workspace" class="panel admin-map-panel" aria-labelledby="admin-map-title">
     <div class="panel-head map-panel-head">
       <div class="map-heading">
         <span class="map-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
@@ -32,32 +96,13 @@
     <p id="admin-map-error" role="status" hidden>Nie udało się wczytać mapy. Wszystkie zgłoszenia znajdziesz w tabeli poniżej.</p>
     <details id="admin-map-missing" hidden><summary></summary><div></div></details>
   </section>
-  <div class="admin-grid"><section class="panel">
-    <div class="panel-head admin-report-heading">
-      <div><h3>Wszystkie zgłoszenia</h3><p>Aktualizuj status bezpośrednio z tabeli.</p></div>
-      <label class="admin-report-sort" for="admin-sort">Sortuj według
-        <select id="admin-sort" aria-controls="admin-table">
-          <option value="date-desc">Daty: od najnowszych</option>
-          <option value="date-asc">Daty: od najstarszych</option>
-          <option value="priority-asc">Priorytetu: od najwyższego</option>
-          <option value="priority-desc">Priorytetu: od najniższego</option>
-          <option value="status-asc">Statusu: od nowych</option>
-          <option value="status-desc">Statusu: od rozwiązanych</option>
-          <option value="title-asc">Tytułu: A–Z</option>
-          <option value="title-desc">Tytułu: Z–A</option>
-          <option value="category_name-asc">Kategorii: A–Z</option>
-          <option value="category_name-desc">Kategorii: Z–A</option>
-        </select>
-      </label>
-    </div>
-    <div id="admin-table"></div>
-  </section><section class="panel categories"><div class="panel-head"><div><h3>Kategorie</h3><p>Typy problemów i liczba zgłoszeń.</p></div></div><div id="category-list"></div></section></div><section class="panel audit"><div class="panel-head"><div><h3>Dziennik operacji</h3><p>Pełny monitoring zmian w systemie.</p></div><span class="db">● SQLite / audit_log</span></div><div id="audit-list"></div></section></section>
-<section id="view-city" class="view hidden" data-role="Administrator" hidden>
-  <div class="section-head city-section-head">
-    <div><small>WSPÓŁPRACA ZE SŁUŻBAMI</small><h2>Kontakt z miastem</h2><p>Łącz zgłoszenia z właściwymi służbami i śledź postępy napraw.</p></div>
-    <button type="button" class="primary" id="city-new-case">＋ Nowa sprawa</button>
+
+    <section class="panel categories"><div class="panel-head"><div><h2>Kategorie zgłoszeń</h2><p>Jakie sprawy zgłaszają mieszkańcy?</p></div></div><div id="category-list"></div></section>
   </div>
-  <p class="city-demo-note"><span>TRYB DEMO</span>Korespondencja zostaje w CityReport. Wiadomości i odpowiedzi służb zapisujesz lokalnie.</p>
+  <section id="audit-workspace" class="panel audit"><div class="panel-head"><div><h2>Ostatnie działania</h2><p>Historia zmian i aktywności w systemie.</p></div><span class="record-count">Dziennik operacji</span></div><div id="audit-list"></div></section>
+</section>
+<section id="view-city" class="view hidden" data-role="Administrator" hidden>
+  <div class="section-head city-section-head"><p>Zarządzaj korespondencją i ustaleniami ze służbami miejskimi.</p><button type="button" class="primary" id="city-new-case"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg>Nowa sprawa</button></div><p class="city-demo-note"><span>TRYB DEMO</span>Korespondencja zostaje w CityReport. Wiadomości i odpowiedzi służb zapisujesz lokalnie.</p>
   <div class="city-metrics" id="city-metrics" aria-label="Podsumowanie spraw miejskich"></div>
   <p id="city-feedback" class="city-feedback" role="status"></p>
   <div class="city-layout">
@@ -93,9 +138,8 @@
   </div>
 </section>
 <section id="view-ai" class="view hidden" data-role="Administrator" hidden>
-<div class="section-head"><div><small>TYLKO DLA ADMINISTRATORA</small><h2>Asystent zgłoszeń</h2><p>Zapytaj, czego dotyczą zgłoszenia mieszkańców i na jakim są etapie.</p></div></div>
 <div class="ai-grid"><section class="panel chat" aria-label="Czat administratora">
-<div class="chat-heading"><h3>Rozmowa o zgłoszeniach</h3><button type="button" class="link" id="chat-reset">Nowa rozmowa</button></div>
+<div class="chat-heading"><div class="assistant-identity"><span class="assistant-avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg></span><div><h3>Asystent CityReport</h3><span>Kontekst wszystkich zgłoszeń</span></div></div><button type="button" class="link" id="chat-reset">Nowa rozmowa</button></div>
 <div id="chat-messages" role="log" aria-label="Wiadomości rozmowy" aria-live="polite" aria-relevant="additions text"><div class="message bot"><b>Asystent CityReport</b><p>Cześć! Widzę wszystkie zgłoszenia i ich opisy, adresy, kategorie oraz statusy. Mogę wyjaśnić, czego dotyczą, podsumować problemy lub zaproponować priorytety. Zapytaj też o konkretne zgłoszenie, np. #1.</p></div></div>
 <p id="chat-status" role="status">Przy każdym pytaniu pobieram aktualne dane wszystkich zgłoszeń.</p>
 <form id="chat-form"><label class="sr-only" for="chat-input">Pytanie o zgłoszenia</label><input id="chat-input" required maxlength="2000" autocomplete="off" placeholder="np. Czego dotyczą nowe zgłoszenia?"><button class="primary" type="submit">Wyślij</button></form>
@@ -108,27 +152,25 @@
   <a id="detail-back" class="report-link" href="#/home">← Moje zgłoszenia</a>
   <p id="detail-feedback" role="status"></p>
   <article id="detail-body" class="panel detail-body" hidden>
-    <div class="detail-copy">
+    <section class="detail-copy">
+      <p class="overline">SZCZEGÓŁY ZGŁOSZENIA</p>
       <p id="detail-meta" class="detail-meta"></p>
+      <h2>Opis problemu</h2><small id="detail-source" hidden></small><p id="detail-description"></p>
+      <section class="detail-photo">
+        <h2>Dokumentacja zdjęciowa</h2><img id="detail-image" alt="Zdjęcie dołączone do zgłoszenia" hidden><p id="detail-no-photo">Brak zdjęcia.</p>
+      </section>
+    </section>
+    <aside class="detail-inspector">
+      <p class="overline">INFORMACJE O SPRAWIE</p>
       <p id="detail-status">Status zgłoszenia <span id="detail-status-value"></span></p>
       <div id="detail-priority" class="detail-priority" hidden>Priorytet <span id="detail-priority-value"></span><button type="button" id="detail-ai-priority" class="report-link" hidden>Zaproponuj priorytet przez AI</button></div>
       <small id="detail-priority-info" hidden></small>
-      <h2>Adres</h2>
-      <p id="detail-address"></p>
-      <button type="button" id="detail-map-link" class="report-link detail-map-button" aria-haspopup="dialog" aria-controls="report-location-dialog" hidden>Otwórz lokalizację na mapie</button>
-      <button type="button" id="detail-city-link" class="report-link detail-city-button" hidden>Kontakt ze służbami miejskimi</button>
-      <h2>Opis zgłoszenia</h2>
-      <small id="detail-source" hidden></small>
-      <p id="detail-description"></p>
-    </div>
-    <section class="detail-photo">
-      <h2>Zdjęcie problemu</h2>
-      <img id="detail-image" alt="Zdjęcie dołączone do zgłoszenia" hidden>
-      <p id="detail-no-photo">Brak zdjęcia.</p>
-    </section>
+      <div class="detail-location"><h2>Lokalizacja</h2><p id="detail-address"></p>
+      <button type="button" id="detail-map-link" class="report-link detail-map-button" aria-haspopup="dialog" aria-controls="report-location-dialog" hidden>Otwórz lokalizację na mapie ↗</button></div>
+      <div class="detail-services"><h2>Współpraca ze służbami</h2><p>Przekaż sprawę do właściwego zespołu i śledź ustalenia.</p><button type="button" id="detail-city-link" class="report-link detail-city-button" hidden>Kontakt ze służbami miejskimi →</button></div>
+    </aside>
   </article>
-</section></main>
-<dialog id="city-compose-dialog" class="city-compose-dialog" aria-labelledby="city-compose-title">
+</section><footer class="workspace-footer"><span>CityReport</span><span>Twoje miasto. Wspólna sprawa.</span></footer></main><dialog id="city-compose-dialog" class="city-compose-dialog" aria-labelledby="city-compose-title">
   <button type="button" class="close" id="city-compose-close" aria-label="Zamknij nową sprawę">×</button>
   <form id="city-compose-form">
     <p class="city-compose-eyebrow">KONTAKT ZE SŁUŻBAMI · DEMO</p><h2 id="city-compose-title">Nowa sprawa miejska</h2><p class="city-compose-help">Wybierz zgłoszenie i przygotuj wiadomość dla odpowiedniej służby.</p>
@@ -148,4 +190,4 @@
   <div id="report-location-map" role="region" aria-labelledby="report-location-title" aria-describedby="report-location-address"></div>
   <p id="report-location-error" role="status" hidden>Nie udało się wczytać mapy. Adres zgłoszenia znajdziesz powyżej.</p>
 </dialog>
-<dialog id="modal"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=7"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=1"></script><script src="/app.js?v=16"></script></body></html>
+<dialog id="modal" aria-labelledby="modal-title"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=7"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=1"></script><script src="/app.js?v=17"></script><script src="/workspace.js?v=1"></script></body></html>

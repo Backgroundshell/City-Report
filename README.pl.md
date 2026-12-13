@@ -58,7 +58,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-Zestaw SQLite zawiera 64 testy. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 68 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -66,19 +66,23 @@ Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
 
 Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `CITYREPORT_HOST` ma wartość domyślną `127.0.0.1`, a `CITYREPORT_DATA_DIR` wskazuje katalog projektu. Własny katalog danych musi istnieć i mieć uprawnienia do zapisu. Aby użyć PostgreSQL poza Dockerem, zainstaluj `requirements.txt` i ustaw `DATABASE_URL`. `CITYREPORT_FRONTEND=1` przekazuje udostępnianie HTML do Nginx i jest włączone tylko w obrazie backendu.
 
-## Nawigacja na górze
+## Wygląd panelu i nawigacja
 
-Wszystkie niebieskie znaczki logo **CR** mają stały kwadratowy rozmiar 32 × 32 px, zaokrąglone narożniki i wyśrodkowane inicjały na stronie logowania oraz w górnym pasku nawigacji, także na wąskich ekranach.
+Struktura stron nawiązuje do [szablonu Themesberg Figma Admin Dashboard](https://themesberg.com/product/figma/admin-dashboard-template). Dokładny wskazany węzeł Figma był niedostępny, dlatego układ oparto na opublikowanym podglądzie autora i przykładach panelu. Aplikacja zachowuje pierwotną niebieską i granatową paletę. Czcionka Inter jest udostępniana lokalnie z licencją w `static/fonts/LICENSE.txt`. Wspólne reguły wyglądu znajdują się w `static/dashboard.css`, a interakcje panelu w `static/workspace.js`.
 
-Nawigacja pozostaje u góry podczas przewijania strony. Na komputerze dostępne sekcje, profil konta i przycisk **Wyloguj się** znajdują się w jednym wierszu. Mieszkaniec może otworzyć własne zgłoszenia lub zgłosić problem, a administrator przełączać się między panelem obsługi, korespondencją miejską i asystentem AI.
+Układ na komputerze ma stały pasek boczny z ikonami sekcji, licznikiem zgłoszeń i skrótami do pulpitu, zgłoszeń, mapy, korespondencji miejskiej, asystenta oraz historii operacji. Przyklejony nagłówek zawiera logo **CR** 32 × 32 px, wyszukiwarkę zgłoszeń, profil i wylogowanie. Wyszukiwarka obejmuje tylko zgłoszenia widoczne dla zalogowanego użytkownika i otwiera ich szczegóły. Na telefonie jest ukryta. Wyszukiwanie i filtrowanie statusów administratora pozostaje dostępne w panelu zgłoszeń na telefonie.
 
-Przy szerokości do 1050 px przycisk **Menu** pokazuje lub ukrywa sekcje oraz opcje konta. Obsługuje klawisze Enter i Spacja; Escape zamyka menu i przywraca fokus na przycisku. Wybranie sekcji lub otwarcie formularza zgłoszenia również zamyka menu. Logo i przycisk Menu pozostają widoczne nad treścią strony.
+Pulpit administratora rozpoczyna dostępny wykres aktywności z ostatnich 14 lokalnych dni kalendarzowych oraz lista pięciu najnowszych zgłoszeń. Oba elementy korzystają z rzeczywistych rekordów. Dni bez zgłoszeń mają wartość zero. Cztery karty podsumowania pokazują liczbę zgłoszeń i statusów. Panel zgłoszeń zawiera wyszukiwanie po tytule, adresie, numerze i kategorii, filtr statusu, dotychczasowe sortowanie oraz edycję statusu i priorytetu. Dalej znajdują się mapa i podsumowanie kategorii w dwóch kolumnach oraz historia operacji.
+
+Strona mieszkańca zaczyna się od podsumowań i listy zgłoszeń, z poradnikiem i przyciskiem zgłoszenia obok. Szczegóły oddzielają opis i dokumentację zdjęciową od bocznego panelu informacji o sprawie. Formularz zgłoszenia grupuje opis problemu, lokalizację i zdjęcie oraz ma oddzielną stopkę z działaniem. Korespondencja miejska korzysta ze wspólnego panelu listy spraw i rozmowy. Asystent ma boczny panel pytań i obszar rozmowy z polem wiadomości. Logowanie ma wyśrodkowaną kartę.
+
+Przy szerokości do 1050 px **Menu** rozwija sekcje i opcje konta. Enter i Spacja aktywują przycisk. Escape zamyka menu i przywraca fokus. Wybranie sekcji lub otwarcie formularza również zamyka menu. Skróty do zgłoszeń, mapy i historii przenoszą do odpowiedniego panelu pulpitu i ustawiają fokus na jego nagłówku.
 
 ## Układ responsywny
 
-Strony mieszkańca i administratora wypełniają dostępną szerokość pod górnym paskiem nawigacji, także na monitorach ultraszerokich. Układy dla tabletów i telefonów mają mniejsze odstępy od krawędzi strony i ustawiają panele pionowo. Mapy automatycznie dopasowują rozmiar do okna bez zmiany poziomu przybliżenia.
+Szerokość treści na szerokich monitorach jest ograniczona do 1800 px. Na mniejszych ekranach panele pulpitu, lista spraw, asystent i szczegóły ustawiają się pionowo. Przy szerokości do 650 px karty podsumowania tworzą dwie kolumny, a wiersze zgłoszeń administratora zmieniają się w karty z etykietami i widoczną edycją statusu oraz priorytetu. Formularze mają jedną kolumnę, pola używają tekstu 16 px, a główne działania na telefonie mają wysokość co najmniej 44 px. Kategorie przewijają się wewnątrz panelu. Długie okna formularzy przewijają własną treść i blokują przewijanie tła.
 
-Aby sprawdzić układ, zmień szerokość okna przeglądarki na 390, 950, 1440, 2560 i 3840 px. Sprawdź strony mieszkańca i administratora, korespondencję miejską, asystenta AI oraz szczegóły zgłoszenia: treść powinna sięgać do odstępów po obu stronach, a szerokie tabele przewijać się wewnątrz swoich paneli. Na mniejszych ekranach sprawdź menu myszą i klawiaturą, w tym zamykanie po wybraniu sekcji. Przewiń stronę i upewnij się, że pasek pozostaje widoczny bez zasłaniania nagłówka strony.
+Sprawdź szerokości 320, 390, 768, 1024 i 1440 px. Sprawdź obie role, każdą sekcję administratora, szczegóły, formularz mieszkańca, nową sprawę miejską i logowanie. Strona nie powinna przewijać się poziomo. Sprawdź wyszukiwanie, brak wyników, filtr statusu, sortowanie, zapis statusu i aktualizację podsumowań. Sprawdź skróty boczne, klawiaturę, Escape i przywracanie fokusu. Preferencja ograniczonego ruchu wyłącza przejścia.
 
 ## Kategorie
 
@@ -121,7 +125,7 @@ Po wybraniu zdjęcia w formularzu **Zgłoś problem w mieście** pojawia się je
 
 Mapa administratora obejmuje zgłoszenia wszystkich mieszkańców. Pojedyncza pinezka wskazuje status zgłoszenia. Pinezka z liczbą grupuje zgłoszenia o identycznych współrzędnych. Bliskie punkty o różnych współrzędnych mają osobne pinezki. Kliknij pinezkę, aby otworzyć listę zgłoszeń z zapisanymi priorytetami, lub wybierz **Pokaż wszystkie**, aby objąć wszystkie zgłoszenia na mapie. Zgłoszenia bez współrzędnych znajdziesz na liście pod mapą.
 
-Mapa w panelu rośnie wraz z wysokością okna: zajmuje 65% wysokości obszaru przeglądarki na komputerze (420–900 px) i 60% na ekranach o szerokości do 650 px (360–520 px). Zmień wysokość okna, aby sprawdzić dopasowanie mapy; jej przyciski i znaczniki powinny działać po zmianie rozmiaru lub otwarciu menu nawigacji.
+Mapa w panelu ma wysokość 300 px i na komputerze znajduje się obok podsumowania kategorii. Na telefonach te panele ustawiają się pionowo. Zmień rozmiar okna, aby sprawdzić mapę, przyciski i znaczniki po zmianie rozmiaru lub otwarciu nawigacji.
 
 Mapa pobiera kafelki OpenStreetMap. Backend wysyła wyszukiwany adres lub wybrany punkt do usługi Photon. Własną instancję można wskazać zmienną `CITYREPORT_PHOTON_URL`.
 
@@ -175,6 +179,12 @@ Uruchom polecenie w katalogu projektu.
 Podstaw numer zgłoszenia z panelu obsługi lub numer wpisu z dziennika operacji. Usunięcie zgłoszeń jest zapisywane w dzienniku i zachowuje konta oraz kategorie. Czyszczenie dziennika trwale usuwa wybrane wpisy. Po wykonaniu polecenia odśwież stronę.
 
 ## Logowanie
+
+Na stronie logowania wybierz **Utwórz konto**, aby zarejestrować się, podając imię i nazwisko, adres e-mail, hasło i powtórzenie hasła. Hasła muszą mieć 8–128 znaków, imię i nazwisko 1–100 znaków, a adres e-mail najwyżej 254 znaki. Udana rejestracja automatycznie loguje użytkownika. Nowe konta zawsze otrzymują rolę mieszkańca i początkowo nie mają zgłoszeń.
+
+Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. Białe znaki na końcach imienia i nazwiska są usuwane, a wielokrotne odstępy łączone. Adres e-mail jest przycinany i zamieniany na małe litery. Powtórzone adresy są odrzucane niezależnie od wielkości liter, także przy jednoczesnych próbach rejestracji. Pole roli przesłane przez klienta nie może nadać uprawnień administratora. Endpoint zwraca HTTP 201 i ciasteczko sesji przy sukcesie, HTTP 400 dla niepoprawnych pól i HTTP 409 dla istniejącego adresu.
+
+Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
 
 Po otwarciu aplikacji pojawi się ekran logowania. Konta demonstracyjne:
 

@@ -470,6 +470,15 @@ class Handler(BaseHTTPRequestHandler):
     def redirect(self, location):
         self.send_response(303); self.send_header("Location",location); self.send_header("Cache-Control","no-store"); self.send_header("Content-Length","0"); self.end_headers()
     def read_json(self): return json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
+    def sign_in(self, user, status=200):
+        token = secrets.token_urlsafe(32)
+        with closing(db()) as c, c:
+            c.execute("DELETE FROM sessions WHERE expires_at<=CAST(strftime('%s','now') AS INTEGER)")
+            c.execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(self.session_token().encode()).hexdigest(),))
+            c.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)",
+                      (hashlib.sha256(token.encode()).hexdigest(), user["id"], SESSION_SECONDS))
+        return self.send_json({"user": user}, status,
+                              cookie=f"cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
     def do_GET(self):
         path=urlparse(self.path).path
         if path.startswith("/api/") or path in ("/", "/index.html", "/login", "/login.html"):
@@ -521,17 +530,37 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
+            if path == "/api/register":
+                name, email, password = (data.get(key) for key in ("name", "email", "password"))
+                if not all(isinstance(value, str) for value in (name, email, password)):
+                    return self.send_json({"error": "Podaj imię i nazwisko, adres e-mail oraz hasło."}, 400)
+                name = " ".join(name.split())
+                email = email.strip().lower()
+                if not 1 <= len(name) <= 100:
+                    return self.send_json({"error": "Imię i nazwisko musi mieć od 1 do 100 znaków."}, 400)
+                if len(email) > 254 or not re.fullmatch(r"[^\s@<>\"(),:;]+@[^\s@<>\"(),:;]+\.[^\s@<>\"(),:;]+", email):
+                    return self.send_json({"error": "Podaj poprawny adres e-mail."}, 400)
+                if not 8 <= len(password) <= 128:
+                    return self.send_json({"error": "Hasło musi mieć od 8 do 128 znaków."}, 400)
+                if rows("SELECT id FROM users WHERE lower(email)=?", (email,)):
+                    return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
+                with closing(db()) as c, c:
+                    cursor = c.execute(
+                        "INSERT INTO users(name,email,role,password_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING",
+                        (name, email, "Mieszkaniec", hash_password(password)),
+                    )
+                    if not cursor.rowcount:
+                        return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
+                    user = {"id": cursor.lastrowid, "name": name, "email": email, "role": "Mieszkaniec"}
+                    log_event(c, "CREATE", "user", user["id"], "Utworzono konto mieszkańca")
+                return self.sign_in(user, 201)
             if path=="/api/login":
                 email=str(data.get("email", "")).strip().lower(); password=str(data.get("password", ""))
                 matches=rows("SELECT id,name,email,role,password_hash FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
-                user={k:matches[0][k] for k in ("id","name","email","role")}; token=secrets.token_urlsafe(32)
-                with db() as c:
-                    c.execute("DELETE FROM sessions WHERE expires_at<=CAST(strftime('%s','now') AS INTEGER)")
-                    c.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(self.session_token().encode()).hexdigest(),))
-                    c.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],SESSION_SECONDS))
-                return self.send_json({"user":user},cookie=f"cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
+                user={k:matches[0][k] for k in ("id","name","email","role")}
+                return self.sign_in(user)
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             if path=="/api/logout":

@@ -71,6 +71,72 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/overview")[0], 401)
         self.assertEqual(self.request("POST", "/api/reports", {})[0], 401)
 
+    def test_registration_creates_resident_and_signs_in(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
+            app.init_db()
+            payload = {"name": "  Олена   Kowalska  ", "email": " New.Resident@Example.com ",
+                       "password": "Resident password 123!", "role": "Administrator"}
+            status, headers, body = self.request("POST", "/api/register", payload)
+            self.assertEqual(status, 201, body)
+            user = json.loads(body)["user"]
+            self.assertEqual(user["name"], "Олена Kowalska")
+            self.assertEqual(user["email"], "new.resident@example.com")
+            self.assertEqual(user["role"], "Mieszkaniec")
+            self.assertNotIn("password_hash", user)
+            self.assertIn("HttpOnly", headers["Set-Cookie"])
+            self.assertIn("SameSite=Strict", headers["Set-Cookie"])
+            cookie = headers["Set-Cookie"].split(";", 1)[0]
+            status, _, overview = self.request("GET", "/api/overview", cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(overview)["reports"], [])
+            self.assertEqual(self.request("GET", "/api/city/cases", cookie=cookie)[0], 403)
+            stored = app.rows("SELECT password_hash FROM users WHERE id=?", (user["id"],))[0]["password_hash"]
+            self.assertNotEqual(stored, payload["password"])
+            self.assertTrue(app.verify_password(payload["password"], stored))
+            self.assertEqual(self.request("POST", "/api/logout", {}, cookie=cookie)[0], 200)
+            self.assertEqual(self.request("GET", "/api/overview", cookie=cookie)[0], 401)
+            status, _, _ = self.request("POST", "/api/login",
+                                       {"email": "NEW.RESIDENT@EXAMPLE.COM", "password": payload["password"]})
+            self.assertEqual(status, 200)
+
+    def test_registration_rejects_duplicate_email_case_insensitively(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-duplicate.db"):
+            app.init_db()
+            payload = {"name": "New User", "email": "new@example.com", "password": "Password123!"}
+            self.assertEqual(self.request("POST", "/api/register", payload)[0], 201)
+            for email in ("new@example.com", " NEW@EXAMPLE.COM ", " JAN@CITYREPORT.LOCAL "):
+                status, headers, body = self.request("POST", "/api/register", {**payload, "email": email})
+                self.assertEqual(status, 409, body)
+                self.assertNotIn("Set-Cookie", headers)
+            self.assertEqual(len(app.rows("SELECT id FROM users")), 3)
+
+    def test_registration_validates_fields_without_creating_accounts(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-validation.db"):
+            app.init_db()
+            valid = {"name": "Jan Nowy", "email": "new@example.com", "password": "Password123!"}
+            invalid = [{}, {"name": None}, {"name": "   "}, {"name": "x" * 101},
+                       {"email": []}, {"email": "invalid"}, {"email": "a b@example.com"},
+                       {"email": "a@b@c.com"}, {"email": "x" * 250 + "@example.com"},
+                       {"password": None}, {"password": 123456789}, {"password": "short"},
+                       {"password": "x" * 129}]
+            for fields in invalid:
+                payload = {} if not fields else {**valid, **fields}
+                with self.subTest(fields=fields):
+                    status, headers, body = self.request("POST", "/api/register", payload)
+                    self.assertEqual(status, 400, body)
+                    self.assertNotIn("Set-Cookie", headers)
+            self.assertEqual(len(app.rows("SELECT id FROM users")), 2)
+
+    def test_registration_concurrent_duplicate_creates_one_account(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-race.db"):
+            app.init_db()
+            payload = {"name": "New User", "email": "race@example.com", "password": "Password123!"}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                statuses = list(pool.map(lambda _: self.request("POST", "/api/register", payload)[0], range(2)))
+            self.assertEqual(sorted(statuses), [201, 409])
+            self.assertEqual(len(app.rows("SELECT id FROM users WHERE email=?", (payload["email"],))), 1)
+
     def test_dev_delete_reports_updates_overview_and_preserves_accounts(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "dev-delete.db"), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

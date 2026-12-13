@@ -1,35 +1,12 @@
 <!doctype html>
-<html lang="pl">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Zaloguj się — CityReport</title>
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/login.css">
-</head>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zaloguj się — CityReport</title>
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=2"></head>
 <body class="login-page">
-  <div class="login-layout">
-    <section class="login-story" aria-labelledby="story-title">
-      <a class="brand" href="/login" aria-label="CityReport — strona logowania"><b>CR</b><strong>CityReport</strong></a>
-      <div class="story-content">
-        <span class="login-eyebrow">TWOJE MIASTO. WSPÓLNA SPRAWA.</span>
-        <h1 id="story-title">Małe zgłoszenie.<br><span>Duża zmiana.</span></h1>
-        <p>Zadbaj o swoją okolicę. Zgłaszaj problemy, śledź postępy i pomóż nam tworzyć lepsze miejsce do życia.</p>
-        <div class="login-city" aria-hidden="true">
-          <span class="city-sun">✦</span>
-          <div class="city-block block-one"></div><div class="city-block block-two"></div><div class="city-block block-three"></div>
-          <div class="city-tree"></div><div class="city-street"></div><div class="city-pin">⌖</div>
-          <div class="city-notice"><span>✓</span><div><b>Razem zmieniamy okolicę</b><small>Każde zgłoszenie ma znaczenie</small></div></div>
-        </div>
-      </div>
-      <p class="story-footer">Bliżej mieszkańców. Bliżej rozwiązania.</p>
-    </section>
-    <section class="login-panel" aria-labelledby="login-title">
-      <div class="login-card">
-        <span class="login-eyebrow">WITAJ W CITYREPORT</span>
-        <h2 id="login-title">Dobrze Cię widzieć.</h2>
-        <p class="login-intro">Zaloguj się, aby sprawdzić swoje zgłoszenia<br>lub dodać nowy problem w okolicy.</p>
-        <form id="login-form">
+  <main class="signin-layout">
+    <a class="brand signin-brand" href="/login"><b>CR</b><strong>CityReport</strong></a>
+    <section class="signin-card" aria-labelledby="login-title">
+      <div class="signin-heading"><span class="signin-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4 M7 11h10 M7 15h7"/></svg></span><h1 id="login-title">Zaloguj się do CityReport</h1><p>Twoje zgłoszenia i sprawy miasta w jednym miejscu.</p></div>
+<form id="login-form">
           <label for="email">Adres e-mail</label>
           <input type="email" id="email" name="email" placeholder="jan@cityreport.local" autocomplete="username" required autofocus>
           <label for="password">Hasło</label>
@@ -40,17 +17,28 @@
           <p id="login-error" class="login-error" role="alert" hidden></p>
           <button type="submit" class="primary login-submit" id="login-submit">Zaloguj się <span aria-hidden="true">→</span></button>
         </form>
-        <details class="demo-accounts">
+        <form id="register-form" hidden>
+          <label for="register-name">Imię i nazwisko</label>
+          <input type="text" id="register-name" name="name" autocomplete="name" maxlength="100" required placeholder="np. Jan Kowalski">
+          <label for="register-email">Adres e-mail</label>
+          <input type="email" id="register-email" name="email" autocomplete="email" maxlength="254" required placeholder="twoj@email.pl">
+          <label for="register-password">Hasło</label>
+          <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint">
+          <p id="register-password-hint" class="auth-hint">Od 8 do 128 znaków.</p>
+          <label for="register-confirm">Powtórz hasło</label>
+          <input type="password" id="register-confirm" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required>
+          <p id="register-error" class="login-error" role="alert" hidden></p>
+          <button type="submit" class="primary login-submit" id="register-submit">Utwórz konto <span aria-hidden="true">→</span></button>
+          <p class="auth-hint">Nowe konto umożliwia zgłaszanie problemów jako mieszkaniec.</p>
+        </form>
+        <p class="auth-switch"><span id="auth-switch-description">Nie masz jeszcze konta?</span> <button type="button" class="link" id="auth-switch" aria-controls="login-form register-form">Utwórz konto</button></p>
+        <div class="signin-demo"><details class="demo-accounts">
           <summary>Konta demonstracyjne</summary>
           <p>Wybierz konto, aby uzupełnić formularz. Następnie kliknij „Zaloguj się”.</p>
           <button type="button" data-demo="resident"><span>Mieszkaniec</span><small>jan@cityreport.local · CityReport123!</small></button>
           <button type="button" data-demo="admin"><span>Administrator</span><small>anna@cityreport.local · CityReportAdmin123!</small></button>
-        </details>
-        <p class="login-note"><span aria-hidden="true">◈</span> Jedno miejsce dla mieszkańców i administratorów.</p>
-      </div>
-      <p class="login-footer">CityReport <span>·</span> Twoja okolica w dobrych rękach</p>
+        </details></div><p class="signin-note">Dostęp dla mieszkańców i administratorów.</p>
     </section>
-  </div>
-  <script src="/login.js"></script>
-</body>
-</html>
+    <p class="signin-footer">Twoje miasto. Wspólna sprawa.</p>
+  </main><script src="/login.js"></script>
+</body></html>

@@ -58,7 +58,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-The SQLite suite has 64 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 68 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -66,19 +66,23 @@ Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
 
 Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_HOST` defaults to `127.0.0.1`, and `CITYREPORT_DATA_DIR` defaults to the project directory. A custom data directory must exist and be writable. For PostgreSQL outside Docker, install `requirements.txt` and set `DATABASE_URL`. `CITYREPORT_FRONTEND=1` delegates HTML delivery to Nginx and is enabled only in the backend image.
 
-## Top navigation
+## Dashboard appearance and navigation
 
-All blue **CR** logo badges use a fixed 32 × 32 px square with rounded corners and centered initials on the login page and in the top navigation, including on narrow screens.
+The page structure follows the [Themesberg Figma Admin Dashboard template](https://themesberg.com/product/figma/admin-dashboard-template). The exact linked Figma node could not be inspected, so the author's published preview and dashboard examples guide the layout. The application retains its original blue and dark navy palette. Inter is hosted locally with its license in `static/fonts/LICENSE.txt`. Shared visual rules are in `static/dashboard.css`, and dashboard interactions are in `static/workspace.js`.
 
-Navigation stays at the top while scrolling. Desktop screens show the available navigation links, account profile, and **Wyloguj się** (Log out) in one row. Residents can open their reports or submit a problem; administrators can switch between the dashboard, city correspondence, and AI assistant.
+The desktop shell has a fixed sidebar with section icons, a report count, and links to the dashboard, reports, map, city correspondence, assistant, and audit history. The sticky header contains the 32 × 32 px **CR** logo, report search, account profile, and logout. Search covers only reports visible to the signed-in user and opens report details. It is hidden on phones. Administrator report search and status filtering remain available in the report workspace on phones.
 
-At widths up to 1050 px, use **Menu** to show or hide the links and account controls. The button supports Enter and Space; Escape closes the menu and returns focus to the button. Choosing a section or opening the report form also closes the menu. The logo and Menu button stay visible above the page content.
+The administrator dashboard starts with an accessible activity chart for the last 14 local calendar days and a list of the five latest reports. Both use actual report records. Zero days remain zero. Four summary cards show report totals and status counts. The report workspace includes title/address/number/category search, a status filter, existing sorting, and editable status and priority controls. The map and category summary follow in two columns, followed by audit history.
+
+The resident page puts status summaries and the report list first, with a guide and submission button alongside. Report details separate the description and photo documentation from a case information sidebar. Submission forms group problem details, location, and photo upload with a separate action footer. City correspondence uses a combined inbox and conversation panel. The assistant has a prompt sidebar and a conversation area with its own composer. Sign-in uses a centered card.
+
+At widths up to 1050 px, **Menu** expands section links and account controls. Enter and Space activate it. Escape closes it and restores focus. Choosing a section or opening the report form also closes it. Sidebar shortcuts to reports, map, and audit history navigate to the corresponding dashboard panel and focus its heading.
 
 ## Responsive layout
 
-Resident and administrator pages fill the available width below the top navigation, including on ultrawide monitors. Tablet and mobile layouts use smaller page padding and stack panels vertically. Maps automatically resize with the window without changing the zoom level.
+Content is limited to 1800 px on wide monitors. Smaller screens stack the dashboard panels, inbox, assistant, and case details. At widths up to 650 px, summary cards form two columns and administrator report rows become labeled cards with visible status and priority controls. Forms use one column, inputs use 16 px text, and principal mobile actions are at least 44 px tall. Categories scroll within their panel. Long dialogs scroll internally and lock background scrolling.
 
-To verify, resize the browser to 390, 950, 1440, 2560, and 3840 px. Check the resident dashboard, administrator dashboard, city correspondence, AI assistant, and report details: content should extend to both page paddings, with wide tables scrolling inside their panels. On smaller screens, check the menu with pointer and keyboard, including closing it after navigation. Scroll the page and confirm the top bar stays visible without covering the page heading.
+Verify at 320, 390, 768, 1024, and 1440 px. Check both account roles, each administrator section, report details, resident submission, city compose, and sign-in. Confirm there is no horizontal page overflow. Check report search, empty search results, status filtering, sorting, status save, and summary updates. Check sidebar shortcuts, keyboard navigation, Escape, and focus restoration. Reduced-motion preferences disable transitions.
 
 ## Categories
 
@@ -121,7 +125,7 @@ When a resident selects a photo in **Zgłoś problem w mieście**, the form show
 
 The administrator map includes reports from all residents. Individual pins show report status; a numbered pin groups reports at identical coordinates. Nearby points with different coordinates remain separate pins. Click a pin to open its report list, or **Pokaż wszystkie** to fit all reports. Reports without coordinates are listed below the map. Saved priorities appear in report popups.
 
-The dashboard map grows with window height: 65% of the viewport height on desktop (420–900 px), and 60% on screens up to 650 px wide (360–520 px). Resize the window vertically to check the height adjustment; map controls and markers remain usable after resizing or opening the navigation menu.
+The dashboard map is 300 px tall and sits next to category summaries on desktop. On phones these panels stack. Resize the window to check the map, controls, and markers after resizing or opening navigation.
 
 Map tiles come from OpenStreetMap. The backend sends address searches and selected points to Photon. Set `CITYREPORT_PHOTON_URL` to use your own Photon instance.
 
@@ -175,6 +179,12 @@ Run these commands from the project directory:
 Replace the example ID with the report number from the dashboard or the entry number from the audit log. Report deletion is audited and preserves accounts and categories. Audit cleanup permanently removes the selected log entries. Refresh the page after running a command.
 
 ## Sign-in
+
+On the sign-in page, choose **Utwórz konto** (Create account) to register with a name, email address, password, and repeated password. Passwords must contain 8–128 characters, names 1–100 characters, and email addresses at most 254 characters. Successful registration signs you in automatically. New accounts always receive the resident role and initially have no reports.
+
+The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed. Emails are trimmed and converted to lowercase. Duplicate emails are rejected regardless of capitalization, including simultaneous registration attempts. Submitted role fields cannot grant administrator access. The endpoint returns HTTP 201 and a session cookie on success, HTTP 400 for invalid fields, and HTTP 409 for an existing email.
+
+Verify registration on desktop and at 320–390 px. Check mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
 
 The sign-in screen lists these demo accounts.
 
