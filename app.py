@@ -651,18 +651,25 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Podaj poprawny adres e-mail."}, 400)
                 if not valid_registration_password(password):
                     return self.send_json({"error": "Hasło musi mieć 8–128 znaków oraz zawierać małą i wielką literę, cyfrę i znak specjalny (np. %, @ lub !)."}, 400)
-                if rows("SELECT id FROM users WHERE lower(email)=?", (email,)):
-                    return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
+                # Do the expensive work for both new and existing addresses. A
+                # duplicate must not take an observable password-hashing shortcut.
+                password_hash = hash_password(password)
                 with closing(db()) as c, c:
+                    # Serialize the normalized check/insert across workers. The
+                    # legacy UNIQUE(email) constraint alone is case-sensitive.
+                    c.execute("UPDATE security_lock SET generation=generation+1 WHERE name='admission'")
                     cursor = c.execute(
-                        "INSERT INTO users(name,email,role,password_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING",
-                        (name, email, "Mieszkaniec", hash_password(password)),
+                        "INSERT INTO users(name,email,role,password_hash) "
+                        "SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?) "
+                        "ON CONFLICT(email) DO NOTHING",
+                        (name, email, "Mieszkaniec", password_hash, email),
                     )
-                    if not cursor.rowcount:
-                        return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
-                    user = {"id": cursor.lastrowid, "name": name, "email": email, "role": "Mieszkaniec"}
-                    log_event(c, "CREATE", "user", user["id"], "Utworzono konto mieszkańca")
-                return self.sign_in(user, 201)
+                    if cursor.rowcount:
+                        log_event(c, "CREATE", "user", cursor.lastrowid, "Utworzono konto mieszkańca")
+                # No identity, redirect or session cookie may distinguish the two
+                # outcomes. Authentication remains an explicit separate action.
+                return self.send_json({"message": "Jeśli rejestracja była możliwa, konto zostało utworzone. "
+                                       "Możesz się zalogować. Jeśli masz już konto, użyj dotychczasowego hasła."}, 202)
             if path=="/api/login":
                 email, password = data.get('email', ''), data.get('password', '')
                 if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 128:

@@ -87,10 +87,12 @@ def main():
 
 
 def verify_registration():
+    from concurrent.futures import ThreadPoolExecutor
     client = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
     )
     email = "ci-" + uuid.uuid4().hex + "@example.com"
+    race_email = "ci-race-" + uuid.uuid4().hex + "@example.com"
     payload = {"name": "CI Resident", "email": email, "password": "CI-resident-password-123!",
                "role": "Administrator"}
 
@@ -100,27 +102,43 @@ def verify_registration():
             "http://frontend" + path, data=body,
             headers={"Content-Type": "application/json"},
         ), timeout=10)
-        return response.status, json.loads(response.read())
+        return response.status, json.loads(response.read()), response.headers
 
     try:
-        status, result = request("/api/register", payload)
-        assert status == 201 and result["user"]["role"] == "Mieszkaniec"
-        assert "password_hash" not in result["user"]
+        status, result, headers = request("/api/register", payload)
+        assert status == 202 and set(result) == {'message'}
+        assert 'Set-Cookie' not in headers and 'Location' not in headers
+        try:
+            request('/api/session')
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError('Registration unexpectedly authenticated the client')
+        duplicate_status, duplicate_body, duplicate_headers = request("/api/register", {**payload, "email": email.upper()})
+        assert duplicate_status == status and duplicate_body == result
+        assert 'Set-Cookie' not in duplicate_headers and 'Location' not in duplicate_headers
+        for header in ('Content-Type','Content-Length','Cache-Control'):
+            assert duplicate_headers[header] == headers[header]
+        request("/api/login", {"email": email, "password": payload["password"]})
+        user = request("/api/session")[1]["user"]
+        assert user['email'] == email and user['role'] == 'Mieszkaniec'
+        assert 'password_hash' not in user
         assert request("/api/overview")[1]["reports"] == []
         request("/api/logout", {})
-        try:
-            request("/api/register", {**payload, "email": email.upper()})
-        except urllib.error.HTTPError as error:
-            assert error.code == 409
-        else:
-            raise AssertionError("Duplicate registration was accepted")
-        request("/api/login", {"email": email, "password": payload["password"]})
-        assert request("/api/session")[1]["user"]["email"] == email
-        request("/api/logout", {})
-        print("PASS PostgreSQL registration, resident role, duplicate email, and subsequent login")
+        def register_variant(value):
+            body=json.dumps({**payload,'email':value}).encode()
+            with urllib.request.urlopen(urllib.request.Request('http://frontend/api/register',data=body,
+                    headers={'Content-Type':'application/json'}),timeout=15) as response:
+                return response.status,json.loads(response.read()),response.headers
+        variants=(race_email,race_email.upper(),' '+race_email+' ',race_email.title())
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            outcomes=list(executor.map(register_variant,variants))
+        assert all(outcome[0] == 202 and outcome[1] == result and 'Set-Cookie' not in outcome[2] for outcome in outcomes)
+        assert len(app.rows('SELECT id FROM users WHERE lower(email)=?',(race_email,))) == 1
+        print("PASS PostgreSQL neutral registration, no automatic session, explicit resident login and normalized duplicate races")
     finally:
         with app.db() as connection:
-            users = connection.execute("SELECT id FROM users WHERE email=?", (email,)).fetchall()
+            users = connection.execute("SELECT id FROM users WHERE lower(email) IN (?,?)", (email,race_email)).fetchall()
             for user in users:
                 connection.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
                 connection.execute("DELETE FROM audit_log WHERE entity='user' AND entity_id=?", (user["id"],))

@@ -56,14 +56,15 @@ const registration = document.querySelector('#register-form');
 const registerError = document.querySelector('#register-error');
 const registerSubmit = document.querySelector('#register-submit');
 const switchButton = document.querySelector('#auth-switch');
+const registrationFeedback = document.querySelector('#registration-feedback');
 let creatingAccount = false;
 
 function setAuthBusy(busy) {
   switchButton.disabled = busy;
 }
 
-switchButton.addEventListener('click', () => {
-  creatingAccount = !creatingAccount;
+function setAuthMode(registering) {
+  creatingAccount = registering;
   form.hidden = creatingAccount;
   registration.hidden = !creatingAccount;
   document.querySelector('#login-title').textContent = creatingAccount ? 'Utwórz konto mieszkańca' : 'Zaloguj się do CityReport';
@@ -74,12 +75,14 @@ switchButton.addEventListener('click', () => {
   document.querySelector('#auth-switch-description').textContent = creatingAccount ? 'Masz już konto?' : 'Nie masz jeszcze konta?';
   switchButton.textContent = creatingAccount ? 'Zaloguj się' : 'Utwórz konto';
   error.hidden = registerError.hidden = true;
+  registrationFeedback.hidden = true;
   password.value = registration.elements.password.value = registration.elements.confirm.value = '';
   passwordToggles.forEach(button => setPasswordVisibility(button, false));
   registration.elements.confirm.setCustomValidity('');
   checkPasswordRequirements();
   (creatingAccount ? registration.elements.name : form.elements.email).focus();
-});
+}
+switchButton.addEventListener('click', () => setAuthMode(!creatingAccount));
 
 function checkConfirmation() {
   registration.elements.confirm.setCustomValidity(
@@ -134,8 +137,11 @@ registration.addEventListener('submit', async event => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Nie udało się utworzyć konta. Spróbuj ponownie.');
-    const report = postLoginRoute();
-    window.location.replace('/' + report);
+    const email = registration.elements.email.value.trim();
+    setAuthMode(false);
+    form.elements.email.value = email;
+    registrationFeedback.textContent = result.message || 'Możesz teraz spróbować się zalogować.';
+    registrationFeedback.hidden = false;
   } catch (failure) {
     registerError.textContent = failure instanceof TypeError ? 'Nie można połączyć się z serwerem. Spróbuj ponownie.' : failure.message;
     registerError.hidden = false;

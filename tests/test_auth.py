@@ -165,13 +165,22 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertNotIn(b"jan@cityreport.local", body)
                 self.assertNotIn(b"anna@cityreport.local", body)
 
-    def test_registration_creates_resident_and_signs_in(self):
+    def test_registration_creates_resident_without_session_then_allows_explicit_sign_in(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
             app.init_db()
             payload = {"name": "  Олена   Kowalska  ", "email": " New.Resident@Example.com ",
                        "password": "Resident password 123!", "role": "Administrator"}
             status, headers, body = self.request("POST", "/api/register", payload)
-            self.assertEqual(status, 201, body)
+            self.assertEqual(status, 202, body)
+            self.assertEqual(set(json.loads(body)), {'message'})
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertNotIn('Location', headers)
+            self.assertEqual(self.request('GET', '/api/session')[0], 401)
+            self.assertEqual(self.request('GET', '/api/overview')[0], 401)
+            status, headers, body = self.request('POST', '/api/login', {
+                'email': payload['email'], 'password': payload['password'],
+            })
+            self.assertEqual(status, 200, body)
             user = json.loads(body)["user"]
             self.assertEqual(user["name"], "Олена Kowalska")
             self.assertEqual(user["email"], "new.resident@example.com")
@@ -193,15 +202,20 @@ class AuthenticationTests(unittest.TestCase):
                                        {"email": "NEW.RESIDENT@EXAMPLE.COM", "password": payload["password"]})
             self.assertEqual(status, 200)
 
-    def test_registration_rejects_duplicate_email_case_insensitively(self):
+    def test_registration_returns_same_response_for_new_and_existing_emails(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-duplicate.db"):
             app.init_db()
             payload = {"name": "New User", "email": "new@example.com", "password": "Password123!"}
-            self.assertEqual(self.request("POST", "/api/register", payload)[0], 201)
+            status, initial_headers, initial_body = self.request("POST", "/api/register", payload)
+            self.assertEqual(status, 202, initial_body)
             for email in ("new@example.com", " NEW@EXAMPLE.COM ", " JAN@CITYREPORT.LOCAL "):
                 status, headers, body = self.request("POST", "/api/register", {**payload, "email": email})
-                self.assertEqual(status, 409, body)
+                self.assertEqual(status, 202, body)
+                self.assertEqual(body, initial_body)
                 self.assertNotIn("Set-Cookie", headers)
+                self.assertNotIn('Location', headers)
+                for header in ('Content-Type', 'Content-Length', 'Cache-Control'):
+                    self.assertEqual(headers[header], initial_headers[header])
             self.assertEqual(len(app.rows("SELECT id FROM users")), 3)
 
     def test_registration_validates_fields_without_creating_accounts(self):
@@ -229,10 +243,14 @@ class AuthenticationTests(unittest.TestCase):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-race.db"):
             app.init_db()
             payload = {"name": "New User", "email": "race@example.com", "password": "Password123!"}
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                statuses = list(pool.map(lambda _: self.request("POST", "/api/register", payload)[0], range(2)))
-            self.assertEqual(sorted(statuses), [201, 409])
-            self.assertEqual(len(app.rows("SELECT id FROM users WHERE email=?", (payload["email"],))), 1)
+            variants = ('race@example.com', 'RACE@EXAMPLE.COM', ' Race@Example.com ', 'race@EXAMPLE.COM')
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda email: self.request("POST", "/api/register", {**payload, 'email':email}), variants))
+            self.assertEqual([result[0] for result in results], [202] * 4)
+            self.assertTrue(all(result[2] == results[0][2] for result in results))
+            self.assertTrue(all('Set-Cookie' not in result[1] for result in results))
+            self.assertEqual(len(app.rows("SELECT id FROM users WHERE lower(email)=?", (payload["email"],))), 1)
+            self.assertEqual(app.rows('SELECT token_hash FROM sessions'), [])
 
     def test_registration_requires_each_password_character_type(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-password-policy.db"):
@@ -252,7 +270,78 @@ class AuthenticationTests(unittest.TestCase):
                     status, _, body = self.request("POST", "/api/register", {
                         "name": "Password Test", "email": f"policy-{index}@example.com", "password": password,
                     })
-                    self.assertEqual(status, 201, body)
+                    self.assertEqual(status, 202, body)
+
+    def test_registration_hashes_both_outcomes_without_authenticating(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-work.db'):
+            app.init_db()
+            payload = {'name':'Synthetic resident', 'email':'work@example.com', 'password':'Synthetic123!'}
+            with patch.object(app, 'hash_password', wraps=app.hash_password) as hash_work, \
+                    patch.object(app.Handler, 'sign_in', side_effect=AssertionError('Registration must not sign in')):
+                first = self.request('POST', '/api/register', payload)
+                second = self.request('POST', '/api/register', payload)
+            self.assertEqual(first[0], 202)
+            self.assertEqual(second[0], 202)
+            self.assertEqual(first[2], second[2])
+            self.assertEqual(hash_work.call_count, 2)
+            self.assertTrue(all(call.args == (payload['password'],) for call in hash_work.call_args_list))
+
+    def test_registration_preserves_existing_identity_password_and_active_session(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-session.db'):
+            app.init_db()
+            cookie = self.login(admin=True)
+            users = app.rows('SELECT * FROM users ORDER BY id')
+            sessions = app.rows('SELECT * FROM sessions ORDER BY token_hash')
+            payload = {'name':'Untrusted replacement', 'email':'ANNA@CITYREPORT.LOCAL',
+                       'password':'Replacement123!', 'role':'Mieszkaniec'}
+            status, headers, _ = self.request('POST', '/api/register', payload, cookie)
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM users ORDER BY id'), users)
+            self.assertEqual(app.rows('SELECT * FROM sessions ORDER BY token_hash'), sessions)
+            status, _, body = self.request('GET', '/api/session', cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['user']['email'], 'anna@cityreport.local')
+            self.assertEqual(json.loads(body)['user']['role'], 'Administrator')
+            status, headers, _ = self.request('POST', '/api/register', {**payload, 'email':'another@example.com'}, cookie)
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM sessions ORDER BY token_hash'), sessions)
+            self.assertEqual(self.request('POST', '/api/login', {'email':payload['email'], 'password':payload['password']})[0], 401)
+
+    def test_registration_does_not_duplicate_a_legacy_mixed_case_email(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-legacy-case.db'):
+            app.init_db()
+            with closing(app.db()) as connection, connection:
+                connection.execute('INSERT INTO users(name,email,role,password_hash) VALUES(?,?,?,?)',
+                                   ('Legacy resident', 'Legacy@Example.com', 'Mieszkaniec', app.hash_password('Legacy123!')))
+            before = app.rows('SELECT * FROM users WHERE lower(email)=?', ('legacy@example.com',))
+            status, headers, _ = self.request('POST', '/api/register', {
+                'name':'Untrusted replacement', 'email':' LEGACY@EXAMPLE.COM ', 'password':'Replacement123!',
+            })
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM users WHERE lower(email)=?', ('legacy@example.com',)), before)
+            self.assertEqual(self.request('POST', '/api/login', {'email':'legacy@example.com', 'password':'Legacy123!'})[0], 200)
+
+    def test_unknown_and_wrong_password_login_have_identical_public_failures(self):
+        responses = [self.request('POST', '/api/login', {'email':email, 'password':'Wrong123!'})
+                     for email in ('jan@cityreport.local', 'unknown@example.com')]
+        self.assertEqual([response[0] for response in responses], [401, 401])
+        self.assertEqual(responses[0][2], responses[1][2])
+        self.assertTrue(all('Set-Cookie' not in response[1] for response in responses))
+
+    def test_unavailable_verification_routes_do_not_disclose_account_existence(self):
+        # The real verification/resend flow belongs to #35. Until then both
+        # reserved paths must deny anonymous requests without account details.
+        before = app.rows('SELECT * FROM users ORDER BY id')
+        for path in ('/api/verification/verify', '/api/verification/resend'):
+            responses = [self.request('POST', path, {'email':email, 'code':'123456'})
+                         for email in ('jan@cityreport.local', 'unknown@example.com')]
+            self.assertEqual([response[0] for response in responses], [401, 401])
+            self.assertEqual(responses[0][2], responses[1][2])
+            self.assertTrue(all('Set-Cookie' not in response[1] for response in responses))
+        self.assertEqual(app.rows('SELECT * FROM users ORDER BY id'), before)
 
     def test_dev_delete_reports_updates_overview_and_preserves_accounts(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "dev-delete.db"), \
