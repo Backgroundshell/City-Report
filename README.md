@@ -59,7 +59,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-The SQLite suite has 109 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 119 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -71,7 +71,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 109 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 12 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 119 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 12 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -81,19 +81,34 @@ Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.y
 docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
 ```
 
-**CD delivery** runs after successful CI for a push to `main`, which is both the default and release branch. Pull requests, failed runs, and manually dispatched CI runs do not publish images. CI saves the three tested images as an artifact, and CD downloads that artifact from the successful run. CD uses the repository's `GITHUB_TOKEN` with `packages: write` to publish them to GitHub Container Registry without rebuilding. No Docker Hub account or registry password secret is needed.
+**CD delivery** runs automatically after successful CI for a push to `main`, including a merged `prod` pull request. CI saves the three tested images as an artifact; CD publishes those exact images to GHCR, then deploys the same SHA to the existing AWS Lightsail server over SSH. Pull requests, failed CI, non-main pushes and manually dispatched CI runs cannot publish or deploy. CD uses the repository's `GITHUB_TOKEN` with `packages: write` for publication; no Docker Hub account is needed. Deployment starts after tests and publication finish, so a merge takes several minutes to reach the site.
 
 For this repository the published images are `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend`, and `ghcr.io/backgroundshell/city-report-database`. Each receives `sha-<full-commit-SHA>` and `main` tags. The commit tag identifies the source revision, and `main` tracks the latest delivered images. Only Linux AMD64 images are built. The image references are listed in the CD job summary.
 
 Both workflows must be available on `main`, which must also be the GitHub default branch. GitHub requires the CD `workflow_run` workflow to exist on the default branch. Actions and package publishing must be allowed in the repository or organization settings. Existing packages may also need to grant this repository Actions access. The workflow files pin third-party actions to commit hashes.
 
-AWS deployment configuration and approval requirements are described below. The current CD workflow publishes images and does not deploy to a server or create cloud resources. No hosting credentials are included in the repository. Local validation covers workflow linting, JavaScript syntax, the regression suite, Docker builds, and integration checks. A GitHub-hosted run and registry publication require the workflows to be committed and pushed.
+The `deploy` job requires successful publication, checks out the tested main SHA and checks that it is still the current main revision before contacting AWS. An older successful run cannot deploy over a newer main release. The shared `cityreport-delivery` concurrency group serializes publication and deployment without cancelling an active server update. Production secrets are provided only to the deployment step; hosting credentials are not committed to the repository.
 
 References are available in the [GitHub image publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run), and [Compose merge documentation](https://docs.docker.com/reference/compose-file/merge/).
 
-## AWS deployment preparation
+## Automatic AWS Lightsail deployment
 
-The deployment files target the existing Linux AMD64 AWS environment and three application containers. The supplied production URL is https://cityreport.duckdns.org. This audit makes no AWS changes and adds no paid service. `deploy/Caddyfile.example` shows the compatible host Caddy reverse proxy to `127.0.0.1:8000`; review the actual server configuration before applying any changes.
+The deployment target is the existing Linux AMD64 Lightsail instance `CityReport` in `eu-north-1`, with SSH user `ubuntu`, application directory `/home/ubuntu/cityreport` and Compose project `cityreport-production`. The production URL is https://cityreport.duckdns.org. Automation updates this existing server and creates no AWS resources. `deploy/Caddyfile.example` describes the host Caddy proxy to `127.0.0.1:8000`.
+
+One-time GitHub configuration uses the `production` environment, restricted to `main`. For automatic deployment, that environment must not require manual reviewers or a wait timer. Configure these repository variables and production-environment secrets:
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `AWS_HOST` | Lightsail public/static IP or SSH hostname |
+| Variable | `AWS_USER` | `ubuntu` |
+| Variable | `AWS_DEPLOY_PATH` | `/home/ubuntu/cityreport` |
+| Optional variable | `AWS_SSH_PORT` | `22` by default |
+| Environment secret | `AWS_SSH_PRIVATE_KEY` | Dedicated unencrypted deployment SSH private key |
+| Environment secret | `AWS_SSH_KNOWN_HOSTS` | Verified OpenSSH host-key entry for the exact host/port |
+
+Install only the deployment public key in the server user's `~/.ssh/authorized_keys`. Obtain the host public key from the authenticated Lightsail terminal, for example `sudo cat /etc/ssh/ssh_host_ed25519_key.pub`, and prefix it with the SSH hostname/IP in the known-hosts secret. For a nondefault port, use `[host]:port`. The workflow uses strict host-key checking; it does not trust an unverified network key scan. The server must permit SSH from the GitHub runner, and the login user must have noninteractive sudo access. No AWS API access key is required. If the Lightsail public IP changes, update the host variable and its verified host-key entry.
+
+After merging `prod` into `main`, monitor **CityReport CI**, then **CityReport CD → Deploy tested release to AWS Lightsail**. Both workflow files and `deploy/deploy-from-ci.sh` must be included in the merge. Missing deployment settings, an SSH failure, an invalid database backup or failed container health checks make CD fail visibly. The existing site is not updated merely by pushing to `prod`.
 
 `compose.production.yaml` runs the commit-tagged images published by CD, with automatic container restarts, bounded container logs, and a persistent PostgreSQL volume. Backend and database ports are private. The frontend defaults to `127.0.0.1:8000` for a host HTTPS reverse proxy. `APP_BIND_ADDRESS` and `APP_PORT` can change this binding. Public DNS, HTTPS, and firewall rules are managed in the existing AWS/Caddy environment and were not changed during the local audit. The Compose file itself does not provide TLS.
 
@@ -107,11 +122,13 @@ After the images have been published and the environment file is configured, run
 bash deploy/deploy.sh sha-<full-commit-SHA>
 ```
 
-Replace the example tag with the exact `sha-` tag from CD. An optional second argument selects another environment file. The script pulls the three release images, backs up an already running database into `backups/`, starts the release, waits for health checks, and records the successful tag in `.deployed-image-tag`. Database backup failure stops the update. A stopped database, or a missing database container when a previous release is recorded, blocks deployment. Empty or unreadable archives also block replacement; the script checks the custom-format archive with `pg_restore --list` before starting containers. Backups remain on the host and require separate off-host protection and retention management.
+Replace the example tag with the exact `sha-` tag from CD. An optional second argument selects another environment file. The script acquires a server-side deployment lock, pulls the three release images, backs up an already running database into `backups/`, starts the release, waits for health checks, and records the successful tag in `.deployed-image-tag`. Database backup failure stops the update. A stopped database, or a missing database container when a previous release is recorded, blocks deployment. Empty or unreadable archives also block replacement; the script checks the custom-format archive with `pg_restore --list` before starting containers. Backups remain on the host and require separate off-host protection and retention management.
+
+Automatic deployment transfers only `compose.production.yaml` and `deploy/deploy.sh` into `.releases/sha-<SHA>/` on the server. It uses that tested manifest while `CITYREPORT_DEPLOY_ROOT` keeps the environment file, backups, lock and successful-release marker in the existing application directory. Automatic updates set `CITYREPORT_REQUIRE_EXISTING=1`: if the production database container is missing, they stop instead of creating a fresh empty deployment. The existing `cityreport-production_postgres_data` volume and server-side Gemini configuration are preserved. No environment file, database or application secrets are uploaded from the runner. Versioned deployment bundles are retained for review; a failed health check retains the previous successful marker but does not restore database contents automatically.
 
 A first deployment uses a new `cityreport-production_postgres_data` volume and demo records. Existing local databases are not uploaded or migrated automatically. Changing release images preserves the production volume. Running the script with an earlier release tag can roll back application images, but does not reverse database schema or data changes. Keep database backups when making an upgrade.
 
-The production manifest, application integration, and PostgreSQL backup format were checked locally with disposable data. Deployment script syntax and production Compose validation are also checked in CI. AWS provisioning, registry access from the server, public HTTPS, and cloud CD execution have not yet been verified. Deployment scripts retain Linux line endings through `.gitattributes`. The existing `cityreport.db` and `projektflow.db` files are already tracked in Git. Ignore rules do not remove tracked files or their history. They remain untouched and are excluded from Docker images.
+The production manifest, application integration, and PostgreSQL backup format were checked locally with disposable data. Deployment script syntax and production Compose validation are also checked in CI. SSH authentication, server architecture, Compose availability, existing container health and the production volume were checked on the actual Lightsail host. The first automatic GitHub-hosted deployment remains to be verified after merging this workflow into main. Deployment scripts retain Linux line endings through `.gitattributes`. The existing `cityreport.db` and `projektflow.db` files are already tracked in Git. Ignore rules do not remove tracked files or their history. They remain untouched and are excluded from Docker images.
 
 ## Dashboard appearance and navigation
 
@@ -308,7 +325,7 @@ Ordinary questions and prompts return text without a required JSON Schema. The b
 
 ## Verification
 
-The complete regression set contains 109 Python tests and 12 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, and photo description success/failure.
+The complete regression set contains 119 Python tests and 12 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, and photo description success/failure.
 
 In a Python 3.13 environment, install and run the browser checks separately.
 
@@ -386,7 +403,7 @@ The default validation runs two fresh Ubuntu 24.04 environments. It uses Python 
 
 The launcher copies an allowlisted snapshot without `.git`, private environments, keys, existing databases, Python caches, virtual environments or other local artifacts. It checks source credential patterns and fingerprints any existing local SQLite databases. The test engines use unique isolated networks, mount no host Docker socket or application volumes, and publish no host ports. Docker must support privileged Linux containers for these temporary engines. The command downloads public tooling/dependencies and stores sizeable image archives and browser traces locally; it does not deploy, publish images or perform Git/GitHub operations.
 
-Each pipeline checks dependency advisories, all 109 Python tests, JavaScript and Bash syntax, all 12 browser cases, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
+Each pipeline checks dependency advisories, all 119 Python tests, JavaScript and Bash syntax, all 12 browser cases, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
 
 Clean run 1 additionally executes ten consecutive complete browser suites as separate Python processes, with no automatic retries. Each test has its own temporary database, server and provider state. Browser requests permit only the fixture server and mocked map tiles; Gemini/location responses are mocked. Unexpected external traffic, JavaScript errors, unhandled rejections, server exceptions and leaked database connections fail the tests. Report-card interactions wait for fonts and use normal locator actionability for scrolling, mouse and touch; no forced clicks or CSP bypass are used.
 

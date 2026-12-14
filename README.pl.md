@@ -59,7 +59,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-Zestaw SQLite zawiera 109 testów. Używaj Pythona 3.13, zgodnie z CI; zależność do walidacji obrazów nie obsługuje Pythona 3.9. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 119 testów. Używaj Pythona 3.13, zgodnie z CI; zależność do walidacji obrazów nie obsługuje Pythona 3.9. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -71,7 +71,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 109 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Kontrola pip-audit z przypiętą wersją odrzuca znane podatności w zależnościach Python. Pierwsze zadanie wykonuje też 12 regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 119 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Kontrola pip-audit z przypiętą wersją odrzuca znane podatności w zależnościach Python. Pierwsze zadanie wykonuje też 12 regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -81,19 +81,34 @@ Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.y
 docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
 ```
 
-**Dostarczanie CD** uruchamia się po udanym CI dla pushu do `main`, będącej jednocześnie gałęzią domyślną i gałęzią wydania. Pull requesty, nieudane uruchomienia i ręcznie uruchomione CI nie publikują obrazów. CI zapisuje trzy przetestowane obrazy jako artefakt, a CD pobiera go z udanego uruchomienia. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write`, aby opublikować je w GitHub Container Registry bez ponownego budowania. Konto Docker Hub ani sekret z hasłem do rejestru nie są potrzebne.
+**Dostarczanie CD** uruchamia się automatycznie po udanym CI dla pushu do `main`, również po scaleniu pull requestu z `prod`. CI zapisuje trzy przetestowane obrazy jako artefakt; CD publikuje dokładnie te obrazy w GHCR, a następnie wdraża to samo SHA na istniejący serwer AWS Lightsail przez SSH. Pull requesty, nieudane CI, pushe do innych gałęzi i ręcznie uruchomione CI nie mogą publikować ani wdrażać. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write` do publikacji; konto Docker Hub nie jest potrzebne. Wdrożenie rozpoczyna się po testach i publikacji, więc zmiany trafiają na stronę kilka minut po scaleniu.
 
 Dla tego repozytorium publikowane obrazy to `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend` i `ghcr.io/backgroundshell/city-report-database`. Każdy otrzymuje tagi `sha-<pełny-SHA-commita>` i `main`. Tag commita identyfikuje wersję kodu, a `main` wskazuje ostatnio dostarczone obrazy. Budowane są tylko obrazy Linux AMD64. Odwołania do obrazów są wypisywane w podsumowaniu zadania CD.
 
 Oba workflowy muszą być dostępne na `main`, która musi też pozostać domyślną gałęzią GitHub. GitHub wymaga obecności workflowu CD `workflow_run` na domyślnej gałęzi. Ustawienia repozytorium lub organizacji muszą zezwalać na Actions i publikowanie pakietów. Istniejące pakiety mogą wymagać nadania temu repozytorium dostępu Actions. Zewnętrzne akcje są przypięte do hashy commitów.
 
-Konfigurację wdrożenia AWS i wymagania zatwierdzania opisano poniżej. Obecny workflow CD publikuje obrazy i nie wdraża aplikacji na serwer ani nie tworzy zasobów chmurowych. Repozytorium nie zawiera danych uwierzytelniających hostingu. Lokalna weryfikacja obejmuje lint workflowów, składnię JavaScript, zestaw regresji, budowanie obrazów i sprawdzenie integracji. Uruchomienie na GitHub i publikacja w rejestrze wymagają zapisania i wypchnięcia workflowów.
+Zadanie `deploy` wymaga udanej publikacji, pobiera przetestowane SHA z main i przed połączeniem z AWS sprawdza, czy nadal jest to aktualne main. Starsze udane uruchomienie nie wdroży się ponad nowszym wydaniem main. Wspólna grupa współbieżności `cityreport-delivery` szereguje publikację i wdrożenie bez przerywania trwającej aktualizacji serwera. Sekrety produkcji trafiają wyłącznie do kroku wdrożenia; dane dostępowe hostingu nie są zapisywane w repozytorium.
 
 Materiały źródłowe obejmują [instrukcję publikowania obrazów GitHub](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [dokumentację workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) oraz [dokumentację łączenia plików Compose](https://docs.docker.com/reference/compose-file/merge/).
 
-## Przygotowanie wdrożenia AWS
+## Automatyczne wdrożenie AWS Lightsail
 
-Pliki wdrożenia są przeznaczone dla istniejącego środowiska AWS z systemem Linux AMD64 i trzema kontenerami aplikacji. Podany adres produkcji to https://cityreport.duckdns.org. Audyt nie zmienia AWS i nie dodaje płatnych usług. `deploy/Caddyfile.example` pokazuje zgodne hostowe reverse proxy Caddy do `127.0.0.1:8000`; przed zastosowaniem zmian sprawdź rzeczywistą konfigurację serwera.
+Wdrożenie jest przeznaczone dla istniejącej instancji Lightsail `CityReport` w `eu-north-1`, z systemem Linux AMD64, użytkownikiem SSH `ubuntu`, katalogiem aplikacji `/home/ubuntu/cityreport` i projektem Compose `cityreport-production`. Adres produkcji to https://cityreport.duckdns.org. Automatyzacja aktualizuje istniejący serwer i nie tworzy zasobów AWS. `deploy/Caddyfile.example` opisuje hostowe proxy Caddy do `127.0.0.1:8000`.
+
+Jednorazowa konfiguracja GitHub używa środowiska `production` ograniczonego do `main`. Aby wdrożenie było automatyczne, środowisko nie może wymagać ręcznych recenzentów ani czasu oczekiwania. Ustaw poniższe zmienne repozytorium i sekrety środowiska production:
+
+| Rodzaj | Nazwa | Wartość |
+| --- | --- | --- |
+| Zmienna | `AWS_HOST` | Publiczny/statyczny IP Lightsail albo nazwa hosta SSH |
+| Zmienna | `AWS_USER` | `ubuntu` |
+| Zmienna | `AWS_DEPLOY_PATH` | `/home/ubuntu/cityreport` |
+| Opcjonalna zmienna | `AWS_SSH_PORT` | Domyślnie `22` |
+| Sekret środowiska | `AWS_SSH_PRIVATE_KEY` | Dedykowany prywatny klucz wdrożeniowy SSH bez hasła |
+| Sekret środowiska | `AWS_SSH_KNOWN_HOSTS` | Zweryfikowany wpis klucza hosta OpenSSH dla danego hosta i portu |
+
+Dodaj wyłącznie publiczny klucz wdrożeniowy do `~/.ssh/authorized_keys` użytkownika serwera. Publiczny klucz hosta odczytaj w uwierzytelnionym terminalu Lightsail, np. `sudo cat /etc/ssh/ssh_host_ed25519_key.pub`, a w sekrecie known-hosts poprzedź go nazwą hosta lub IP. Dla innego portu użyj `[host]:port`. Workflow ściśle sprawdza klucz hosta i nie ufa niezweryfikowanemu skanowi sieci. Serwer musi dopuszczać SSH z runnera GitHub, a użytkownik musi mieć nieinteraktywny dostęp sudo. Klucz dostępu do API AWS nie jest potrzebny. Po zmianie publicznego IP Lightsail zaktualizuj zmienną hosta i jej zweryfikowany wpis klucza.
+
+Po scaleniu `prod` do `main` obserwuj **CityReport CI**, następnie **CityReport CD → Deploy tested release to AWS Lightsail**. Scalenie musi zawierać oba workflowy i `deploy/deploy-from-ci.sh`. Brak konfiguracji, błąd SSH, niepoprawna kopia bazy albo nieudane kontrole stanu powodują widoczne niepowodzenie CD. Sam push do `prod` nie aktualizuje istniejącej strony.
 
 `compose.production.yaml` uruchamia obrazy CD z tagiem commita, z automatycznym restartem kontenerów, ograniczeniem rozmiaru logów i trwałym wolumenem PostgreSQL. Porty backendu i bazy są prywatne. Frontend domyślnie używa `127.0.0.1:8000` dla hostowego reverse proxy HTTPS. Zmienne `APP_BIND_ADDRESS` i `APP_PORT` pozwalają zmienić ten adres. Publiczny DNS, HTTPS i reguły zapory są zarządzane w istniejącym środowisku AWS/Caddy i nie zostały zmienione podczas lokalnego audytu. Sam plik Compose nie zapewnia TLS.
 
@@ -107,7 +122,9 @@ Po opublikowaniu obrazów i skonfigurowaniu pliku środowiska polecenie wdrożen
 bash deploy/deploy.sh sha-<pełny-SHA-commita>
 ```
 
-Zastąp przykładowy tag dokładnym tagiem `sha-` z CD. Opcjonalny drugi argument wskazuje inny plik środowiska. Skrypt pobiera trzy obrazy wydania, wykonuje kopię już działającej bazy w `backups/`, uruchamia wydanie, czeka na pozytywne kontrole stanu i zapisuje udany tag w `.deployed-image-tag`. Nieudana kopia bazy zatrzymuje aktualizację. Zatrzymana baza lub brak kontenera bazy przy zapisanym wcześniejszym wydaniu blokuje wdrożenie. Puste albo nieczytelne archiwa również blokują wymianę; przed uruchomieniem kontenerów skrypt sprawdza format kopii przez `pg_restore --list`. Kopie pozostają na hoście i wymagają osobnej ochrony poza serwerem oraz zarządzania retencją.
+Zastąp przykładowy tag dokładnym tagiem `sha-` z CD. Opcjonalny drugi argument wskazuje inny plik środowiska. Skrypt uzyskuje blokadę wdrożenia na serwerze, pobiera trzy obrazy wydania, wykonuje kopię już działającej bazy w `backups/`, uruchamia wydanie, czeka na pozytywne kontrole stanu i zapisuje udany tag w `.deployed-image-tag`. Nieudana kopia bazy zatrzymuje aktualizację. Zatrzymana baza lub brak kontenera bazy przy zapisanym wcześniejszym wydaniu blokuje wdrożenie. Puste albo nieczytelne archiwa również blokują wymianę; przed uruchomieniem kontenerów skrypt sprawdza format kopii przez `pg_restore --list`. Kopie pozostają na hoście i wymagają osobnej ochrony poza serwerem oraz zarządzania retencją.
+
+Automatyczne wdrożenie przesyła na serwer wyłącznie `compose.production.yaml` i `deploy/deploy.sh`, do `.releases/sha-<SHA>/`. Używa przetestowanego manifestu, natomiast `CITYREPORT_DEPLOY_ROOT` zachowuje plik środowiska, kopie, blokadę i znacznik udanego wydania w istniejącym katalogu aplikacji. Aktualizacje automatyczne ustawiają `CITYREPORT_REQUIRE_EXISTING=1`: brak kontenera bazy produkcyjnej zatrzymuje proces zamiast tworzyć nowe puste wdrożenie. Istniejący wolumen `cityreport-production_postgres_data` i serwerowa konfiguracja Gemini są zachowane. Runner nie przesyła pliku środowiska, bazy ani sekretów aplikacji. Katalogi poszczególnych wydań pozostają do przeglądu; nieudana kontrola stanu zachowuje poprzedni znacznik sukcesu, ale nie odtwarza automatycznie zawartości bazy.
 
 Pierwsze wdrożenie korzysta z nowego wolumenu `cityreport-production_postgres_data` i danych demonstracyjnych. Istniejące bazy lokalne nie są automatycznie przesyłane ani migrowane. Zmiana obrazów wydania zachowuje wolumen produkcyjny. Uruchomienie skryptu ze wcześniejszym tagiem może przywrócić obrazy aplikacji, ale nie odwraca zmian schematu ani danych bazy. Zachowuj kopie bazy przy aktualizacji.
 
@@ -308,7 +325,7 @@ Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekst
 
 ## Weryfikacja
 
-Pełny zestaw regresji zawiera 109 testów Python i 12 testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski oraz sukces i błąd opisu zdjęcia.
+Pełny zestaw regresji zawiera 119 testów Python i 12 testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski oraz sukces i błąd opisu zdjęcia.
 
 W środowisku Python 3.13 zainstaluj i uruchom testy przeglądarkowe osobno.
 
@@ -386,7 +403,7 @@ Domyślna weryfikacja tworzy dwa świeże środowiska Ubuntu 24.04. Używa Pytho
 
 Skrypt kopiuje tylko dozwolone źródła, bez `.git`, prywatnych plików środowiska, kluczy, istniejących baz, cache Pythona, środowisk wirtualnych i innych lokalnych artefaktów. Sprawdza wzorce poświadczeń i skróty istniejących lokalnych baz SQLite. Silniki testowe mają unikalne izolowane sieci, nie montują hostowego gniazda Docker ani wolumenów aplikacji i nie publikują portów hosta. Docker musi obsługiwać uprzywilejowane kontenery Linux dla tych tymczasowych silników. Polecenie pobiera publiczne narzędzia i zależności oraz zapisuje duże archiwa obrazów i ślady przeglądarki lokalnie; nie wdraża, nie publikuje obrazów ani nie wykonuje operacji Git/GitHub.
 
-Każdy przebieg sprawdza podatności zależności, wszystkie 109 testów Python, składnię JavaScript i Bash, wszystkie 12 przypadków przeglądarkowych, workflowy, konfiguracje Compose, wykluczenia kontekstu budowania, świeże obrazy, kontrole stanu oraz integrację PostgreSQL/Nginx. Eksportuje i importuje dokładne archiwum trzech obrazów, sprawdza 48 kombinacji warunków wydania, tożsamość obrazów w formatach klasycznym i OCI oraz tworzy wyłącznie lokalne tagi testowe w formacie SHA. Testowy SHA pochodzi z manifestu źródeł i nie jest przedstawiany jako prawdziwy commit ani opublikowane wydanie.
+Każdy przebieg sprawdza podatności zależności, wszystkie 119 testów Python, składnię JavaScript i Bash, wszystkie 12 przypadków przeglądarkowych, workflowy, konfiguracje Compose, wykluczenia kontekstu budowania, świeże obrazy, kontrole stanu oraz integrację PostgreSQL/Nginx. Eksportuje i importuje dokładne archiwum trzech obrazów, sprawdza 48 kombinacji warunków wydania, tożsamość obrazów w formatach klasycznym i OCI oraz tworzy wyłącznie lokalne tagi testowe w formacie SHA. Testowy SHA pochodzi z manifestu źródeł i nie jest przedstawiany jako prawdziwy commit ani opublikowane wydanie.
 
 Pierwsze czyste środowisko wykonuje dodatkowo dziesięć kolejnych pełnych zestawów przeglądarkowych jako osobne procesy Python, bez automatycznych ponowień. Każdy test ma własną tymczasową bazę, serwer i stan dostawcy. Żądania przeglądarki mogą używać tylko serwera testowego i atrap kafelków mapy; odpowiedzi Gemini i wyszukiwania adresów są atrapami. Nieoczekiwany ruch zewnętrzny, błędy JavaScript, nieobsłużone odrzucenia obietnic, wyjątki serwera i niezamknięte połączenia bazy powodują niepowodzenie testów. Interakcje z kartami czekają na fonty i używają zwykłych kontroli gotowości elementów do przewijania, myszy i dotyku, bez wymuszonych kliknięć i obchodzenia CSP.
 

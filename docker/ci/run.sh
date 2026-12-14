@@ -16,7 +16,7 @@ stage audit-install python -m pip install pip-audit==2.10.1
 stage dependency-audit python -m pip_audit -r requirements.txt
 stage python-tests python -m unittest discover -s tests -v
 stage javascript bash -c "find static -name '*.js' -not -path 'static/vendor/*' -print0 | xargs -0 -n 1 node --check"
-stage deployment-syntax bash -n deploy/deploy.sh
+stage deployment-syntax bash -c 'for script in deploy/*.sh; do bash -n "$script"; done'
 stage browser-install python -m pip install playwright==1.60.0
 stage chromium-install python -m playwright install --with-deps chromium
 export CITYREPORT_BROWSER_ARTIFACTS=/artifacts/browser-ci

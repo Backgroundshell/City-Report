@@ -92,3 +92,55 @@ jobs:
             docker image push "${image}:main"
             printf -- '- %s:sha-%s\n' "$image" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  deploy:
+    name: Deploy tested release to AWS Lightsail
+    needs: publish
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://cityreport.duckdns.org
+    permissions:
+      contents: read
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check out the tested main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Check that the release is still current
+        id: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          current_main="$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${REPOSITORY}/git/ref/heads/main" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [[ "$current_main" == "$RELEASE_SHA" ]]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            echo 'A newer main revision exists; this older release will not be deployed.'
+          fi
+      - name: Back up and deploy to Lightsail
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          AWS_HOST: ${{ vars.AWS_HOST }}
+          AWS_USER: ${{ vars.AWS_USER }}
+          AWS_DEPLOY_PATH: ${{ vars.AWS_DEPLOY_PATH }}
+          AWS_SSH_PORT: ${{ vars.AWS_SSH_PORT }}
+          AWS_SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_PRIVATE_KEY }}
+          AWS_SSH_KNOWN_HOSTS: ${{ secrets.AWS_SSH_KNOWN_HOSTS }}
+        run: bash deploy/deploy-from-ci.sh

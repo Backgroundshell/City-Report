@@ -2,7 +2,8 @@
 # Run on the Docker host. Pull and start one tested, commit-tagged release.
 set -euo pipefail
 
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+source_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd -- "${CITYREPORT_DEPLOY_ROOT:-$source_root}" && pwd)"
 tag="${1:-}"
 env_file="${2:-$root/.env.production}"
 
@@ -15,10 +16,17 @@ if [[ ! -f "$env_file" ]]; then
   exit 2
 fi
 command -v docker >/dev/null
+command -v flock >/dev/null
+umask 077
+exec 9>"$root/.deploy.lock"
+if ! flock --nonblock 9; then
+  echo "Another deployment is already running on this server." >&2
+  exit 1
+fi
 docker compose version >/dev/null
 export IMAGE_TAG="$tag"
 compose=(docker compose --project-name cityreport-production
-  --env-file "$env_file" --file "$root/compose.production.yaml")
+  --env-file "$env_file" --file "$source_root/compose.production.yaml")
 "${compose[@]}" config --quiet
 "${compose[@]}" pull
 
@@ -40,7 +48,7 @@ if [[ -n "$database_id" ]]; then
     echo "Database backup validation failed. Deployment was stopped before replacing containers." >&2
     exit 1
   fi
-elif [[ -f "$root/.deployed-image-tag" ]]; then
+elif [[ -f "$root/.deployed-image-tag" || "${CITYREPORT_REQUIRE_EXISTING:-0}" == 1 ]]; then
   echo "A previous release is recorded but its database container is missing. Verify the existing volume and make a backup before deploying." >&2
   exit 1
 fi
