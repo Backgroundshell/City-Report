@@ -1,0 +1,132 @@
+"""Verify the running three-service stack. Run inside the backend container."""
+import http.cookiejar
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+
+import app
+
+
+def main():
+    client = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+    )
+
+    def request(path, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        response = client.open(urllib.request.Request(
+            "http://frontend" + path, data=body,
+            headers={"Content-Type": "application/json"},
+        ), timeout=10)
+        return response.read(), response
+
+    body, response = request("/")
+    assert response.url.endswith("/login") and b"login-form" in body
+    assert b"function" in request("/app.js")[0]
+    request("/api/login", {
+        "email": "anna@cityreport.local",
+        "password": os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"),
+    })
+    assert b'id="logout"' in request("/")[0]
+    overview = json.loads(request("/api/overview")[0])
+    report_id = None
+    try:
+        result = json.loads(request("/api/reports", {
+            "title": "Docker integration check",
+            "description": "Temporary integration test report",
+            "address": "Krakow",
+            "category_id": overview["categories"][0]["id"],
+            "latitude": 50.061812345,
+            "longitude": 19.938312345,
+        })[0])
+        report_id = result["id"]
+        request(f"/api/reports/{report_id}/priority", {"priority": "high"})
+        detail = json.loads(request(f"/api/reports/{report_id}")[0])
+        assert detail["priority"] == "high"
+        assert abs(detail["latitude"] - 50.061812345) < 1e-9
+        case = json.loads(request("/api/city/cases", {
+            "report_id": report_id, "department": "roads",
+            "subject": "Docker integration", "body": "Test message",
+        })[0])
+        request(f"/api/city/cases/{case['id']}/messages", {
+            "direction": "incoming", "body": "Test response",
+        })
+        assert len(json.loads(request(f"/api/city/cases/{case['id']}")[0])["messages"]) == 2
+        marker = "rollback-" + uuid.uuid4().hex
+        try:
+            with app.db() as connection:
+                connection.execute("INSERT INTO categories(name,color) VALUES(?,?)", (marker, "#123456"))
+                raise ValueError("Check transaction rollback")
+        except ValueError:
+            pass
+        assert not app.rows("SELECT id FROM categories WHERE name=?", (marker,))
+        request("/api/logout", {})
+        try:
+            request("/api/overview")
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+        else:
+            raise AssertionError("Logout did not revoke session")
+        print("PASS frontend, authentication, PostgreSQL CRUD, priorities, city messages, rollback, logout")
+    finally:
+        if report_id is not None:
+            with app.db() as connection:
+                case_ids = [row[0] for row in connection.execute(
+                    "SELECT id FROM city_cases WHERE report_id=?", (report_id,)
+                )]
+                for case_id in case_ids:
+                    connection.execute(
+                        "DELETE FROM audit_log WHERE entity='city_message' AND entity_id IN "
+                        "(SELECT id FROM city_messages WHERE case_id=?)", (case_id,),
+                    )
+                    connection.execute("DELETE FROM audit_log WHERE entity='city_case' AND entity_id=?", (case_id,))
+                connection.execute("DELETE FROM reports WHERE id=?", (report_id,))
+                connection.execute("DELETE FROM audit_log WHERE entity='report' AND entity_id=?", (report_id,))
+
+
+def verify_registration():
+    client = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+    )
+    email = "ci-" + uuid.uuid4().hex + "@example.com"
+    payload = {"name": "CI Resident", "email": email, "password": "CI-resident-password-123!",
+               "role": "Administrator"}
+
+    def request(path, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        response = client.open(urllib.request.Request(
+            "http://frontend" + path, data=body,
+            headers={"Content-Type": "application/json"},
+        ), timeout=10)
+        return response.status, json.loads(response.read())
+
+    try:
+        status, result = request("/api/register", payload)
+        assert status == 201 and result["user"]["role"] == "Mieszkaniec"
+        assert "password_hash" not in result["user"]
+        assert request("/api/overview")[1]["reports"] == []
+        request("/api/logout", {})
+        try:
+            request("/api/register", {**payload, "email": email.upper()})
+        except urllib.error.HTTPError as error:
+            assert error.code == 409
+        else:
+            raise AssertionError("Duplicate registration was accepted")
+        request("/api/login", {"email": email, "password": payload["password"]})
+        assert request("/api/session")[1]["user"]["email"] == email
+        request("/api/logout", {})
+        print("PASS PostgreSQL registration, resident role, duplicate email, and subsequent login")
+    finally:
+        with app.db() as connection:
+            users = connection.execute("SELECT id FROM users WHERE email=?", (email,)).fetchall()
+            for user in users:
+                connection.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+                connection.execute("DELETE FROM audit_log WHERE entity='user' AND entity_id=?", (user["id"],))
+                connection.execute("DELETE FROM users WHERE id=?", (user["id"],))
+
+
+if __name__ == "__main__":
+    main()
+    verify_registration()

@@ -1,33 +1,112 @@
-
 # CityReport
 
 **Language / Język:** [English](README.md) | [Polski](README.pl.md)
 
-CityReport to platforma internetowa do zgłaszania problemów w przestrzeni miejskiej: dziur, niedziałających latarni, uszkodzonych chodników, przepełnionych koszy i innych usterek.
+CityReport to platforma internetowa do zgłaszania problemów w przestrzeni miejskiej: dziur, niedziałających latarni, uszkodzonych chodników, przepełnionych koszy i innych usterek. Mieszkańcy podają lokalizację i mogą dołączyć zdjęcie. Administratorzy zarządzają naprawami, priorytetami i korespondencją ze służbami oraz korzystają z asystenta Gemini. Interfejs jest w języku polskim.
 
 ## Uruchomienie
 
-```bash
+```powershell
 python app.py
 ```
 
-Otwórz [http://127.0.0.1:8000](http://127.0.0.1:8000/).
+Otwórz [http://127.0.0.1:8000](http://127.0.0.1:8000/). Po aktualizacji backendu uruchom proces Pythona ponownie i odśwież przeglądarkę. Start aplikacji dodaje brakujące tabele i kolumny bez usuwania zgłoszeń oraz kont. W systemie Windows komunikaty startowe używają UTF-8, także przy przekierowaniu do pliku.
 
-Po aktualizacji backendu uruchom proces Pythona ponownie i odśwież przeglądarkę. Start aplikacji dodaje brakujące tabele i kolumny bez usuwania zgłoszeń oraz kont. W systemie Windows komunikaty startowe używają UTF-8, także przy przekierowaniu do pliku.
+## Uruchomienie w Dockerze
 
-## Nawigacja na górze
+Docker Compose uruchamia trzy usługi, każdą z osobnym plikiem Dockerfile.
 
-Wszystkie niebieskie znaczki logo **CR** mają stały kwadratowy rozmiar 32 × 32 px, zaokrąglone narożniki i wyśrodkowane inicjały na stronie logowania oraz w górnym pasku nawigacji, także na wąskich ekranach.
+| Usługa | Dockerfile | Przeznaczenie |
+| --- | --- | --- |
+| frontend | Dockerfile.frontend | Nginx udostępnia pliki statyczne i przekazuje żądania API |
+| backend | Dockerfile.backend | Aplikacja Python 3.13 z obsługą PostgreSQL |
+| database | Dockerfile.database | PostgreSQL 17 z trwałym magazynem danych |
 
-Nawigacja pozostaje u góry podczas przewijania strony. Na komputerze dostępne sekcje, profil konta i przycisk **Wyloguj się** znajdują się w jednym wierszu. Mieszkaniec może otworzyć własne zgłoszenia lub zgłosić problem, a administrator przełączać się między panelem obsługi, korespondencją miejską i asystentem AI.
+Zainstaluj Docker z obsługą Compose (w Windows Docker Desktop z kontenerami Linux), a następnie wykonaj polecenia w katalogu projektu.
 
-Przy szerokości do 1050 px przycisk **Menu** pokazuje lub ukrywa sekcje oraz opcje konta. Obsługuje klawisze Enter i Spacja; Escape zamyka menu i przywraca fokus na przycisku. Wybranie sekcji lub otwarcie formularza zgłoszenia również zamyka menu. Logo i przycisk Menu pozostają widoczne nad treścią strony.
+```powershell
+docker compose up --build --wait --remove-orphans
+docker compose ps
+```
+
+Otwórz [http://127.0.0.1:8000](http://127.0.0.1:8000/). Tylko port frontendu jest opublikowany, na localhost. Backend i baza komunikują się przez sieć Compose. Najpierw zatrzymaj inny serwer zajmujący port 8000. Uruchomienie czeka na pozytywne kontrole stanu bazy i backendu.
+
+PostgreSQL tworzy nową bazę w wolumenie `cityreport_postgres_data`. Istniejące bazy SQLite, w tym wcześniejszy wolumen Docker `cityreport_data`, pozostają oddzielne i nie są automatycznie importowane. Dane pozostają po odtworzeniu kontenerów i po `docker compose down`. Polecenie `docker compose down -v` usuwa wolumen PostgreSQL.
+
+Opcjonalne ustawienia umieść w lokalnym pliku `.env`, wykluczonym z Git i obrazów Docker.
+
+```dotenv
+POSTGRES_PASSWORD=cityreport-local
+GEMINI_API_KEY=your-key
+GEMINI_MODEL=gemini-3.5-flash-lite
+CITYREPORT_RESIDENT_PASSWORD=CityReport123!
+CITYREPORT_ADMIN_PASSWORD=CityReportAdmin123!
+CITYREPORT_PHOTON_URL=https://photon.komoot.io
+```
+
+Pomiń ustawienia, aby użyć wartości domyślnych. Hasło PostgreSQL musi być bezpieczne do użycia w URL, ponieważ Compose umieszcza je w `DATABASE_URL`. Ustaw je przed pierwszym uruchomieniem bazy. Późniejsza zmiana wymaga także aktualizacji hasła użytkownika w bazie. Hasła kont demonstracyjnych są ustawiane tylko wtedy, gdy brakuje ich skrótów. Gemini wymaga prawidłowego klucza API i internetu. Mapy i wyszukiwanie adresów również korzystają z usług zewnętrznych.
+
+```powershell
+docker compose logs --tail 50 backend
+docker compose exec backend python dev.py --help
+docker compose down
+```
+
+Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomienia z budowaniem. Aby uruchomić istniejące testy regresji SQLite w obrazie backendu z PowerShell, wyłącz dla procesu testowego połączenie PostgreSQL i przekazywanie HTML do frontendu.
+
+```powershell
+docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
+```
+
+Zestaw SQLite zawiera 69 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+
+```powershell
+Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
+```
+
+Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `CITYREPORT_HOST` ma wartość domyślną `127.0.0.1`, a `CITYREPORT_DATA_DIR` wskazuje katalog projektu. Własny katalog danych musi istnieć i mieć uprawnienia do zapisu. Aby użyć PostgreSQL poza Dockerem, zainstaluj `requirements.txt` i ustaw `DATABASE_URL`. `CITYREPORT_FRONTEND=1` przekazuje udostępnianie HTML do Nginx i jest włączone tylko w obrazie backendu.
+
+## CI i CD
+
+Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
+
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 69 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+
+`compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
+
+```powershell
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml up --build --wait --wait-timeout 180
+Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml exec -T backend python -
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
+```
+
+**Dostarczanie CD** uruchamia się po udanym CI dla pushu do `prod`, gałęzi wydania używanej podczas dodawania workflowów. Pull requesty, nieudane uruchomienia i ręcznie uruchomione CI nie publikują obrazów. CI zapisuje trzy przetestowane obrazy jako artefakt, a CD pobiera go z udanego uruchomienia. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write`, aby opublikować je w GitHub Container Registry bez ponownego budowania. Konto Docker Hub ani sekret z hasłem do rejestru nie są potrzebne.
+
+Dla tego repozytorium publikowane obrazy to `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend` i `ghcr.io/backgroundshell/city-report-database`. Każdy otrzymuje tagi `sha-<pełny-SHA-commita>` i `prod`. Tag commita identyfikuje wersję kodu, a `prod` wskazuje ostatnio dostarczone obrazy. Budowane są tylko obrazy Linux AMD64. Odwołania do obrazów są wypisywane w podsumowaniu zadania CD.
+
+Zapisz oba workflowy na domyślnej gałęzi GitHub (`main`) oraz na gałęzi wydania. GitHub wymaga obecności workflowu CD `workflow_run` na domyślnej gałęzi. Ustawienia repozytorium lub organizacji muszą zezwalać na Actions i publikowanie pakietów. Istniejące pakiety mogą wymagać nadania temu repozytorium dostępu Actions. Zewnętrzne akcje są przypięte do hashy commitów.
+
+Wdrożenie w chmurze czeka na wybór usługi hostingowej i zasobu docelowego. Obecny workflow CD publikuje obrazy i nie wdraża aplikacji na serwer ani nie tworzy zasobów chmurowych. Repozytorium nie zawiera danych uwierzytelniających hostingu. Lokalna weryfikacja obejmuje lint workflowów, składnię JavaScript, zestaw regresji, budowanie obrazów i sprawdzenie integracji. Uruchomienie na GitHub i publikacja w rejestrze wymagają zapisania i wypchnięcia workflowów.
+
+Materiały źródłowe obejmują [instrukcję publikowania obrazów GitHub](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [dokumentację workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) oraz [dokumentację łączenia plików Compose](https://docs.docker.com/reference/compose-file/merge/).
+
+## Wygląd panelu i nawigacja
+
+Struktura stron nawiązuje do [szablonu Themesberg Figma Admin Dashboard](https://themesberg.com/product/figma/admin-dashboard-template). Dokładny wskazany węzeł Figma był niedostępny, dlatego układ oparto na opublikowanym podglądzie autora i przykładach panelu. Aplikacja zachowuje pierwotną niebieską i granatową paletę. Czcionka Inter jest udostępniana lokalnie z licencją w `static/fonts/LICENSE.txt`. Wspólne reguły wyglądu znajdują się w `static/dashboard.css`, a interakcje panelu w `static/workspace.js`.
+
+Układ na komputerze ma stały pasek boczny z ikonami sekcji, licznikiem zgłoszeń i skrótami do pulpitu, zgłoszeń, mapy, korespondencji miejskiej, asystenta oraz historii operacji. Przyklejony nagłówek zawiera logo **CR** 32 × 32 px, wyszukiwarkę zgłoszeń, profil i wylogowanie. Wyszukiwarka obejmuje tylko zgłoszenia widoczne dla zalogowanego użytkownika i otwiera ich szczegóły. Na telefonie jest ukryta. Wyszukiwanie i filtrowanie statusów administratora pozostaje dostępne w panelu zgłoszeń na telefonie.
+
+Pulpit administratora rozpoczyna dostępny wykres aktywności z ostatnich 14 lokalnych dni kalendarzowych oraz lista pięciu najnowszych zgłoszeń. Oba elementy korzystają z rzeczywistych rekordów. Dni bez zgłoszeń mają wartość zero. Cztery karty podsumowania pokazują liczbę zgłoszeń i statusów. Panel zgłoszeń zawiera wyszukiwanie po tytule, adresie, numerze i kategorii, filtr statusu, dotychczasowe sortowanie oraz edycję statusu i priorytetu. Dalej znajdują się mapa i podsumowanie kategorii w dwóch kolumnach oraz historia operacji.
+
+Strona mieszkańca zaczyna się od podsumowań i listy zgłoszeń, z poradnikiem i przyciskiem zgłoszenia obok. Szczegóły oddzielają opis i dokumentację zdjęciową od bocznego panelu informacji o sprawie. Formularz zgłoszenia grupuje opis problemu, lokalizację i zdjęcie oraz ma oddzielną stopkę z działaniem. Korespondencja miejska korzysta ze wspólnego panelu listy spraw i rozmowy. Asystent ma boczny panel pytań i obszar rozmowy z polem wiadomości. Logowanie ma wyśrodkowaną kartę.
+
+Przy szerokości do 1050 px **Menu** rozwija sekcje i opcje konta. Enter i Spacja aktywują przycisk. Escape zamyka menu i przywraca fokus. Wybranie sekcji lub otwarcie formularza również zamyka menu. Skróty do zgłoszeń, mapy i historii przenoszą do odpowiedniego panelu pulpitu i ustawiają fokus na jego nagłówku.
 
 ## Układ responsywny
 
-Strony mieszkańca i administratora wypełniają dostępną szerokość pod górnym paskiem nawigacji, także na monitorach ultraszerokich. Układy dla tabletów i telefonów mają mniejsze odstępy od krawędzi strony i ustawiają panele pionowo. Mapy automatycznie dopasowują rozmiar do okna bez zmiany poziomu przybliżenia.
+Szerokość treści na szerokich monitorach jest ograniczona do 1800 px. Na mniejszych ekranach panele pulpitu, lista spraw, asystent i szczegóły ustawiają się pionowo. Przy szerokości do 650 px karty podsumowania tworzą dwie kolumny, a wiersze zgłoszeń administratora zmieniają się w karty z etykietami i widoczną edycją statusu oraz priorytetu. Formularze mają jedną kolumnę, pola używają tekstu 16 px, a główne działania na telefonie mają wysokość co najmniej 44 px. Kategorie przewijają się wewnątrz panelu. Długie okna formularzy przewijają własną treść i blokują przewijanie tła.
 
-Aby sprawdzić układ, zmień szerokość okna przeglądarki na 390, 950, 1440, 2560 i 3840 px. Sprawdź strony mieszkańca i administratora, korespondencję miejską, asystenta AI oraz szczegóły zgłoszenia: treść powinna sięgać do odstępów po obu stronach, a szerokie tabele przewijać się wewnątrz swoich paneli. Na mniejszych ekranach sprawdź menu myszą i klawiaturą, w tym zamykanie po wybraniu sekcji. Przewiń stronę i upewnij się, że pasek pozostaje widoczny bez zasłaniania nagłówka strony.
+Sprawdź szerokości 320, 390, 768, 1024 i 1440 px. Sprawdź obie role, każdą sekcję administratora, szczegóły, formularz mieszkańca, nową sprawę miejską i logowanie. Strona nie powinna przewijać się poziomo. Sprawdź wyszukiwanie, brak wyników, filtr statusu, sortowanie, zapis statusu i aktualizację podsumowań. Sprawdź skróty boczne, klawiaturę, Escape i przywracanie fokusu. Preferencja ograniczonego ruchu wyłącza przejścia.
 
 ## Kategorie
 
@@ -58,23 +137,27 @@ W **Panelu obsługi** wybierz **Sortuj według** nad tabelą **Wszystkie zgłosz
 
 Wybrana kolejność pozostaje aktywna przy przechodzeniu między widokami oraz zapisywaniu zmian statusu i priorytetu; zmienione zgłoszenia trafiają na odpowiednie miejsca. Odświeżenie strony przywraca kolejność od najnowszych.
 
-## Lokalizacja zgłoszenia
+## Lokalizacje zgłoszeń i mapy
 
 Okno **Nowe zgłoszenie** ma szerokość do 800 px i dopasowuje się do mniejszych ekranów, zachowując odstęp od ich krawędzi.
 
-W formularzu wpisz ulicę i miejscowość, kliknij **Szukaj** i wybierz adres, jeśli pojawi się kilka wyników. Możesz też kliknąć mapę lub wybrać **Użyj mojej lokalizacji (GPS)**. GPS wymaga zgody przeglądarki oraz HTTPS lub localhost. Wskazany punkt można zapisać także wtedy, gdy w pobliżu nie ma adresu. Przycisk **Otwórz lokalizację na mapie** w szczegółach zgłoszenia otwiera interaktywną mapę wewnątrz CityReport. Zamknij ją przyciskiem lub klawiszem Esc, aby wrócić do szczegółów.
+W formularzu wpisz ulicę i miejscowość, kliknij **Szukaj** i wybierz adres, jeśli pojawi się kilka wyników. Możesz też kliknąć mapę lub wybrać **Użyj mojej lokalizacji (GPS)**. GPS wymaga zgody przeglądarki oraz HTTPS lub localhost. Wskazany punkt można zapisać także wtedy, gdy w pobliżu nie ma adresu. Formularz pokazuje najbliższy adres w polu adresu i przy pinezce, a zgłoszenie zachowuje dokładne współrzędne wybranego punktu.
 
-Po wskazaniu punktu formularz wyświetla pobliski adres w polu adresu i przy pinezce. Zgłoszenie zachowuje dokładne położenie wybranego punktu.
+Przycisk **Otwórz lokalizację na mapie** w szczegółach zgłoszenia otwiera interaktywną mapę wewnątrz CityReport. Zamknij ją przyciskiem lub klawiszem Esc, aby wrócić do szczegółów.
 
-W panelu administratora mapa obejmuje zgłoszenia wszystkich mieszkańców. Kliknij pinezkę, aby otworzyć szczegóły zgłoszenia. Liczba na pinezce oznacza kilka zgłoszeń w tym samym miejscu. Zgłoszenia bez zapisanego położenia są dostępne na liście pod mapą.
+Po wybraniu zdjęcia w formularzu **Zgłoś problem w mieście** pojawia się jego miniatura. Po wysłaniu zgłoszenia zdjęcie jest wyświetlane pod nagłówkiem **Zdjęcie problemu** na stronie szczegółów zgłoszenia. Zgłoszenia bez zdjęcia pokazują jasny komunikat o jego braku.
 
-Mapa w panelu rośnie wraz z wysokością okna: zajmuje 65% wysokości obszaru przeglądarki na komputerze (420–900 px) i 60% na ekranach o szerokości do 650 px (360–520 px). Zmień wysokość okna, aby sprawdzić dopasowanie mapy; jej przyciski i znaczniki powinny działać po zmianie rozmiaru lub otwarciu menu nawigacji.
+Mapa administratora obejmuje zgłoszenia wszystkich mieszkańców. Pojedyncza pinezka wskazuje status zgłoszenia. Pinezka z liczbą grupuje zgłoszenia o identycznych współrzędnych. Bliskie punkty o różnych współrzędnych mają osobne pinezki. Kliknij pinezkę, aby otworzyć listę zgłoszeń z zapisanymi priorytetami, lub wybierz **Pokaż wszystkie**, aby objąć wszystkie zgłoszenia na mapie. Zgłoszenia bez współrzędnych znajdziesz na liście pod mapą.
+
+Mapa w panelu ma wysokość 300 px i na komputerze znajduje się obok podsumowania kategorii. Na telefonach te panele ustawiają się pionowo. Zmień rozmiar okna, aby sprawdzić mapę, przyciski i znaczniki po zmianie rozmiaru lub otwarciu nawigacji.
 
 Mapa pobiera kafelki OpenStreetMap. Backend wysyła wyszukiwany adres lub wybrany punkt do usługi Photon. Własną instancję można wskazać zmienną `CITYREPORT_PHOTON_URL`.
 
 ## Zapisane priorytety zgłoszeń
 
-Każde nowe i istniejące zgłoszenie ma zapisany priorytet: **Krytyczny**, **Wysoki**, **Średni** lub **Niski** (`critical`, `high`, `medium`, `low`). Domyślny priorytet to **Średni**. Priorytety są widoczne tylko dla administratora, który może je zmieniać w tabeli panelu obsługi lub w szczegółach zgłoszenia. Administrator widzi je też na kartach zgłoszeń, w dymkach mapy i w sprawach miejskich. Karty i szczegóły zgłoszeń mieszkańca pokazują status naprawy bez informacji o priorytecie; odpowiedzi API dla mieszkańca pomijają pola priorytetu.
+Każde nowe i istniejące zgłoszenie ma zapisany priorytet: **Krytyczny**, **Wysoki**, **Średni** lub **Niski** (`critical`, `high`, `medium`, `low`). Domyślny priorytet to **Średni**.
+
+Priorytety są widoczne tylko dla administratora, który może je zmieniać w tabeli panelu obsługi lub w szczegółach zgłoszenia. Administrator widzi je też na kartach zgłoszeń, w dymkach mapy i w sprawach miejskich. Karty i szczegóły zgłoszeń mieszkańca pokazują status naprawy bez informacji o priorytecie; odpowiedzi API dla mieszkańca pomijają pola priorytetu.
 
 W **Asystencie AI** wybierz **Zaproponuj priorytety** i sprawdź propozycje oraz uzasadnienia. Każda karta ma pole zatwierdzenia. Zostaw zaznaczone tylko zgłoszenia, z którymi się zgadzasz, i wybierz **Zapisz wybrane**. Możesz na przykład zatwierdzić zgłoszenia 1 i 3, pozostawiając zgłoszenie 2 bez zmian. **Zapisz wszystkie** zatwierdza wszystkie pozostałe propozycje niezależnie od zaznaczenia. Przy dłuższej analizie użyj przycisków zaznaczania i odznaczania wszystkich kart. Początkowo wszystkie propozycje są zaznaczone.
 
@@ -82,7 +165,7 @@ Analiza obejmuje domyślnie wszystkie nierozwiązane zgłoszenia. Aby ocenić je
 
 Sama analiza niczego nie zmienia. Każdy zapis zatwierdza w jednej transakcji tylko wybrane propozycje; odznaczone zgłoszenia nie są zmieniane ani sprawdzane w tym zapisie. Zapisane karty są oznaczane i blokowane. Pozostałe propozycje można zatwierdzić później, w ciągu pierwotnych 30 minut ważności analizy. Może to zrobić tylko administrator, który ją wygenerował. Zmiana wybranego zgłoszenia od czasu analizy odrzuca bieżący zapis w całości, bez częściowych aktualizacji; wcześniej zatwierdzone karty pozostają zapisane. Zmiany odznaczonych zgłoszeń nie blokują zatwierdzania innych. Powtórzenie zatwierdzonej propozycji nie nadpisuje późniejszych ręcznych zmian. Błędy modelu i niepełne wyniki nie zmieniają priorytetów.
 
-Priorytety utrzymują się po odświeżeniu i restarcie aplikacji. W szczegółach administrator widzi źródło oraz uzasadnienie zapisu AI; zmiana ręczna zastępuje poprzednie uzasadnienie. Zmiany są zapisywane w dzienniku operacji. Zapis priorytetu nie zmienia statusu naprawy. Uruchom ponownie backend po aktualizacji, aby dodać nowe pola bez usuwania zgłoszeń i kont.
+Priorytety utrzymują się po odświeżeniu i restarcie aplikacji. W szczegółach administrator widzi, czy priorytet jest domyślny, ustawiony ręcznie czy zatwierdzony na podstawie propozycji AI, a także uzasadnienie propozycji; zmiana ręczna zastępuje poprzednie uzasadnienie. Zmiany są zapisywane w dzienniku operacji. Zapis priorytetu nie zmienia statusu naprawy.
 
 ## Kontakt z miastem — lokalna demonstracja
 
@@ -91,8 +174,6 @@ Administrator ma dodatkową zakładkę **Kontakt z miastem**. Wybierz **Nowa spr
 W sprawie zapiszesz kolejne wiadomości i ręcznie dodasz **Odpowiedź służb (demo)**. Możesz zmienić służbę oraz etap: **Otwarta**, **W realizacji**, **Zakończona**. Etapy odpowiadają statusom zgłoszenia **Nowe**, **W toku**, **Rozwiązane** i są synchronizowane w obie strony. Lista obsługuje wyszukiwanie i filtrowanie, a korespondencja pozostaje dostępna po odświeżeniu strony.
 
 To lokalny tryb demonstracyjny: wiadomości nie są wysyłane do urzędu, a odpowiedzi nie pochodzą z zewnętrznej usługi. Dostęp do widoku i endpointów `/api/city/` mają wyłącznie administratorzy. Historia, autorzy wpisów i zmiany etapów są zapisywane w bazie oraz dzienniku operacji. Usunięcie zgłoszenia usuwa też jego sprawę i wiadomości.
-
-Po aktualizacji uruchom ponownie `python app.py` i odśwież stronę. Przy starcie aplikacja dodaje potrzebne tabele bez usuwania istniejących zgłoszeń i kont.
 
 ## Zgłoszenia testowe dla asystenta AI
 
@@ -108,112 +189,113 @@ Tytuły mają znaczniki od **[TEST AI 001]** do **[TEST AI 150]**. Zgłoszenia n
 
 Odśwież aplikację i otwórz **Asystenta AI**. Wybierz **Zaproponuj priorytety** lub wpisz np. „Podsumuj zgłoszenia według kategorii i statusu”, „Które nierozwiązane zgłoszenia stwarzają zagrożenie dla dzieci?” albo „Pokaż podobne nierozwiązane zgłoszenia i zaproponuj priorytety”.
 
-## Usuwanie zgłoszeń w środowisku deweloperskim
+## Polecenia porządkowe dla środowiska deweloperskiego
 
-W terminalu w katalogu projektu wybierz jedno z poniższych poleceń.
+Uruchom polecenie w katalogu projektu.
 
-| **Cel** | **Polecenie** |
+| Cel | Polecenie |
 | --- | --- |
-| Usuń zgłoszenie nr 7 | `python dev.py delete-report 7` |
-| Wyczyść całą listę „Wszystkie zgłoszenia” | `python dev.py delete-all-reports` |
+| Usuń zgłoszenie nr 7 wraz ze zdjęciem | `python dev.py delete-report 7` |
+| Usuń wszystkie zgłoszenia wraz ze zdjęciami | `python dev.py delete-all-reports` |
+| Usuń wpis nr 12 z dziennika operacji | `python dev.py delete-log-entry 12` |
+| Wyczyść dziennik operacji | `python dev.py clear-log` |
 
-Zastąp `7` numerem widocznym w panelu obsługi. Polecenie usuwa wybrane zgłoszenia wraz ze zdjęciami i zapisuje operację w dzienniku. Konta i kategorie pozostają dostępne. Odśwież panel, aby zobaczyć wynik.
-
-## Usuwanie wpisów z dziennika operacji
-
-| **Cel** | **Polecenie** |
-| --- | --- |
-| Usuń wpis nr 12 | `python dev.py delete-log-entry 12` |
-| Wyczyść cały „Dziennik operacji” | `python dev.py clear-log` |
-
-Zastąp `12` numerem widocznym przy treści wpisu w sekcji „Dziennik operacji”. Oba polecenia trwale usuwają wybrane wpisy. Odśwież panel, aby zobaczyć wynik.
+Podstaw numer zgłoszenia z panelu obsługi lub numer wpisu z dziennika operacji. Usunięcie zgłoszeń jest zapisywane w dzienniku i zachowuje konta oraz kategorie. Czyszczenie dziennika trwale usuwa wybrane wpisy. Po wykonaniu polecenia odśwież stronę.
 
 ## Logowanie
 
+Na stronie logowania wybierz **Utwórz konto**, aby zarejestrować się, podając imię i nazwisko, adres e-mail, hasło i powtórzenie hasła. Nowe hasła muszą mieć 8–128 znaków i zawierać wielką literę, małą literę, cyfrę dziesiętną oraz znak interpunkcyjny lub symbol, np. `%`, `@` lub `!`. Same spacje nie spełniają wymagania znaku specjalnego. Lista aktualizowana podczas wpisywania pokazuje spełnione wymagania, a backend wymusza je również przy pominięciu formularza. Istniejące konta nadal mogą logować się zapisanymi hasłami.
+
+Imię i nazwisko musi mieć 1–100 znaków, a adres e-mail najwyżej 254 znaki. Udana rejestracja automatycznie loguje użytkownika. Nowe konta zawsze otrzymują rolę mieszkańca i początkowo nie mają zgłoszeń.
+
+Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. Białe znaki na końcach imienia i nazwiska są usuwane, a wielokrotne odstępy łączone. Adres e-mail jest przycinany i zamieniany na małe litery. Powtórzone adresy są odrzucane niezależnie od wielkości liter, także przy jednoczesnych próbach rejestracji. Pole roli przesłane przez klienta nie może nadać uprawnień administratora. Endpoint zwraca HTTP 201 i ciasteczko sesji przy sukcesie, HTTP 400 dla niepoprawnych pól i HTTP 409 dla istniejącego adresu.
+
+Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
+
 Po otwarciu aplikacji pojawi się ekran logowania. Konta demonstracyjne:
 
-| **Rola** | **E-mail** | **Hasło** |
+| Rola | E-mail | Hasło |
 | --- | --- | --- |
 | Mieszkaniec | [jan@cityreport.local](mailto:jan@cityreport.local) | CityReport123! |
 | Administrator | [anna@cityreport.local](mailto:anna@cityreport.local) | CityReportAdmin123! |
 
-Możesz uzupełnić formularz przyciskiem w sekcji „Konta demonstracyjne”. Mieszkaniec widzi własne zgłoszenia; administrator ma dostęp do panelu obsługi i asystenta AI. Przycisk „Wyloguj się” kończy sesję. Sesja wygasa po 12 godzinach.
+Możesz uzupełnić formularz przyciskiem w sekcji „Konta demonstracyjne”. Mieszkaniec widzi własne zgłoszenia; administrator ma dostęp do wszystkich zgłoszeń, korespondencji miejskiej i asystenta AI. Przycisk „Wyloguj się” kończy sesję. Sesja wygasa po 12 godzinach.
 
 Hasła są przechowywane jako skróty PBKDF2, a sesje korzystają z ciasteczek HttpOnly. Przy pierwszym uruchomieniu tej wersji hasła zostaną dodane do istniejących kont demonstracyjnych bez usuwania zgłoszeń. Przed tym uruchomieniem można ustawić własne hasła przez `CITYREPORT_RESIDENT_PASSWORD` i `CITYREPORT_ADMIN_PASSWORD`; późniejsze zmiany tych zmiennych nie nadpisują zapisanych haseł. Podpowiedzi kont na ekranie logowania dotyczą domyślnych haseł demonstracyjnych.
 
-## Lokalny LLM
+## Czat i analiza zdjęć w Gemini
 
-AI korzysta z kompatybilnego z OpenAI API serwera. Domyślnie jest to lokalny serwer LM Studio. Przykład konfiguracji dla Ollama:
+Czat administratora, propozycje priorytetów, analiza podobieństw i opisy zdjęć korzystają z jednego modelu Google Gemini. Domyślny model to `gemini-3.5-flash-lite`. Aby wybrać inny model Gemini obsługujący obrazy i odpowiedzi zgodne ze schematem, ustaw `GEMINI_MODEL` przed uruchomieniem CityReport. Backend korzysta z [API Gemini zgodnego z OpenAI](https://ai.google.dev/gemini-api/docs/openai).
+
+Utwórz klucz w [Google AI Studio](https://aistudio.google.com/apikey). Zatrzymaj działający serwer CityReport. W PowerShell wprowadź klucz w ukrytym polu i uruchom backend w tym samym terminalu:
 
 ```powershell
-$env:LOCAL_LLM_BASE_URL = "http://127.0.0.1:11434/v1"
-$env:LOCAL_LLM_MODEL = "llama3.2-vision"
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'GEMINI_API_KEY' -AsSecureString)).Password
 python app.py
 ```
 
-Adapter używa `/v1/chat/completions` i obsługuje czat administratora oraz opis zdjęcia. Domyślnie aplikacja łączy się z LM Studio pod `http://127.0.0.1:1234/v1`. Do zdjęć używa modelu `qwen2.5-vl-7b-instruct`, a do czatu oddzielnego modelu `openai/gpt-oss-20b`. Wybierz identyfikatory modeli dostępne na swoim serwerze. Aplikacja przekazuje model przy każdym żądaniu i pozostawia jego ładowanie oraz przełączanie LM Studio. Włączone w LM Studio opcje [JIT loading i Auto-Evict](https://lmstudio.ai/docs/developer/core/ttl-and-auto-evict) pozwalają przełączać modele automatycznie; aplikacja czeka na odpowiedź do 180 sekund.
+Otwórz **Asystent AI** i zapytaj o istniejące zgłoszenie, podając jego numer. Przy odpowiedzi pojawi się nazwa modelu i odnośniki do wymienionych zgłoszeń. Backend wysyła do Google aktualne dane analizowanych zgłoszeń, pytanie i ostatnie wiadomości rozmowy. Gdy brakuje klucza, w czacie pojawia się instrukcja konfiguracji.
 
-Model i serwer czatu można ustawić niezależnie od analizy zdjęć:
-
-```powershell
-$env:LOCAL_CHAT_LLM_MODEL = "openai/gpt-oss-20b"
-$env:LOCAL_CHAT_LLM_BASE_URL = "http://127.0.0.1:1234/v1"
-python app.py
-```
-
-`LOCAL_LLM_MODEL` i `LOCAL_LLM_BASE_URL` dotyczą analizy zdjęć. Jeśli nie podasz `LOCAL_CHAT_LLM_BASE_URL`, czat użyje tego samego serwera co zdjęcia, ale swojego modelu. Przy konfiguracji Ollama ustaw także `LOCAL_CHAT_LLM_MODEL` na identyfikator modelu tekstowego dostępnego w Ollama. Po zmianie zmiennych uruchom aplikację ponownie. Nazwa aktywnego modelu pojawia się przy odpowiedziach asystenta.
-
-Jeśli serwer LM Studio wymaga autoryzacji, ustaw `LOCAL_LLM_API_KEY` przed uruchomieniem aplikacji. Klucz jest wysyłany wyłącznie przez backend w nagłówku `Authorization` i nie trafia do przeglądarki.
+Gdy mieszkaniec wybierze **Zaproponuj opis ze zdjęcia** lub wyśle zdjęcie z pustym opisem, backend przesyła zdjęcie do Google Gemini. Przy wysyłaniu zdjęcia z wpisanym opisem aplikacja pomija automatyczną analizę. Zdjęcia i czat korzystają z tych samych ustawień `GEMINI_API_KEY` i `GEMINI_MODEL`.
 
 ## Czat administratora
 
 Po zalogowaniu jako administrator otwórz **Asystent AI**. Czat jest ukryty dla mieszkańców, a backend odrzuca ich żądania do `/api/ai/chat` kodem 403 (bez sesji: 401).
 
-Przy każdym pytaniu backend pobiera aktualne zgłoszenia z SQLite i przekazuje modelowi ich numery, tytuły, opisy, adresy, współrzędne, kategorie, zapisane priorytety, statusy i daty. Zdjęcia, hasła i dane sesji nie są częścią kontekstu czatu. Model korzysta z ostatnich sześciu wymian rozmowy, a nowe dane zastępują informacje z wcześniejszych rozmów. Analiza priorytetu jednego zgłoszenia otrzymuje tylko wskazane zgłoszenie.
+Zapytaj „Czego dotyczy zgłoszenie #1?”, podając numer istniejącego zgłoszenia. Gdy odpowiedź zawiera ten numer, pod jej treścią pojawia się odnośnik z tytułem i statusem zgłoszenia. Otwórz szczegóły, a następnie wybierz **← Asystent AI**, aby wrócić do rozmowy.
 
-Możesz użyć gotowych pytań lub wpisać np. „Czego dotyczą nowe zgłoszenia?”, „Co opisano w zgłoszeniu #1?” albo „Które problemy warto obsłużyć najpierw?”. Priorytety AI zatwierdzasz przyciskami **Zapisz wybrane** albo **Zapisz wszystkie**. Przycisk **Nowa rozmowa** czyści historię w przeglądarce. Historia znika też po odświeżeniu strony; zapisane priorytety pozostają w bazie. Niedostępność lokalnego modelu jest widoczna w rozmowie i pozwala ponowić pytanie.
+Przeglądarka wysyła pole `"ui": "a2ui"` do `POST /api/ai/chat`. Każda poprawna odpowiedź zawiera tablicę `a2ui` z kompletnym widokiem z katalogu CityReport (`urn:cityreport:chat:v1`). Backend tworzy odpowiedzi w formacie Markdown, odnośniki do zgłoszeń i interaktywne karty zatwierdzania priorytetów na podstawie odpowiedzi modelu i aktualnych danych zgłoszeń. Klienci API mogą pominąć pole `ui`, aby otrzymać tekst lub analizę w dotychczasowym formacie. [Protokół A2UI v0.9.1](https://a2ui.org/specification/v0.9.1-a2ui/)
 
-Cały zestaw opisów musi mieścić się w kontekście wybranego modelu; aplikacja nie pomija zgłoszeń po cichu. Uruchom serwer LLM i udostępnij modele przez ręczne wczytanie lub JIT loading przed użyciem czatu. Dane czatu są wysyłane do serwera wskazanego przez `LOCAL_CHAT_LLM_BASE_URL` (domyślnie `LOCAL_LLM_BASE_URL`), domyślnie lokalnego.
+Przy każdym pytaniu backend pobiera aktualne zgłoszenia z SQLite i przekazuje modelowi ich numery, tytuły, opisy, adresy, współrzędne, kategorie, zapisane priorytety, statusy i daty. Zdjęcia, skróty haseł i dane sesji nie są częścią kontekstu czatu. Model korzysta z ostatnich sześciu wymian rozmowy, a nowe dane zastępują informacje z wcześniejszych rozmów. Analiza priorytetu jednego zgłoszenia otrzymuje tylko wskazane zgłoszenie.
 
-Przycisk **Zaproponuj priorytety** używa tego samego endpointu `/api/ai/chat` z polem `mode: "prioritize"`. Domyślnie backend przekazuje aktualne nierozwiązane zgłoszenia; analiza wskazanych numerów obejmuje tylko te zgłoszenia, także rozwiązane. Stosowany jest [JSON Schema w `response_format`](https://lmstudio.ai/docs/developer/openai-compat/structured-output). Model zwraca `summary` oraz tablicę `reports` z polami `id`, `priority` (`critical`, `high`, `medium`, `low`) i krótkim polskim `reason`. Backend sprawdza strukturę, długości tekstów, dozwolone priorytety i dokładnie jeden wynik dla każdego przekazanego numeru. Niepełna analiza, duplikaty i wymyślone numery są odrzucane w całości (HTTP 502).
+Możesz użyć gotowych pytań lub wpisać np. „Czego dotyczą nowe zgłoszenia?”, „Co opisano w zgłoszeniu #1?” albo „Które problemy warto obsłużyć najpierw?”. Priorytety AI zatwierdzasz przyciskami **Zapisz wybrane** albo **Zapisz wszystkie**. Przycisk **Nowa rozmowa** czyści historię w przeglądarce. Historia znika też po odświeżeniu strony; zapisane priorytety pozostają w bazie. Niedostępność Gemini jest widoczna w rozmowie i pozwala ponowić pytanie. Cały zestaw opisów musi mieścić się w kontekście wybranego modelu; aplikacja nie pomija zgłoszeń po cichu.
 
-Wyniki są uzupełniane tytułem, kategorią, adresem i statusem z migawki bazy, sortowane od krytycznego do niskiego i wyświetlane jako karty z kolorowymi oznaczeniami. Brakujące dane mają czytelne opisy zastępcze. Teksty AI są wstawiane przez `textContent`. Zapis wybranych propozycji używa `/api/ai/priorities/apply-selected` i wymaga jawnej, niepustej listy numerów z zatwierdzonej analizy. Starszy endpoint `/api/ai/priorities/apply` nadal pozwala zapisać wszystkie pozostałe propozycje. Jeśli nie ma zgłoszeń do analizy, model nie jest wywoływany. Analiza bez propozycji nie pokazuje przycisków zapisu. Odznaczenie wszystkich kart wyłącza **Zapisz wybrane**, ale pozostawia dostępne **Zapisz wszystkie**.
+### Analiza priorytetów i podobieństw
+
+Przycisk **Zaproponuj priorytety** używa tego samego endpointu `/api/ai/chat` z polem `mode: "prioritize"`. Domyślnie backend przekazuje aktualne nierozwiązane zgłoszenia; analiza wskazanych numerów obejmuje tylko te zgłoszenia, także rozwiązane. Stosowany jest [JSON Schema w `response_format`](https://ai.google.dev/gemini-api/docs/structured-output). Model zwraca `summary` oraz tablicę `reports` z polami `id`, `priority` (`critical`, `high`, `medium`, `low`) i krótkim polskim `reason`. Backend sprawdza strukturę, długości tekstów, dozwolone priorytety i dokładnie jeden wynik dla każdego przekazanego numeru. Niepełna analiza, duplikaty i wymyślone numery są odrzucane w całości (HTTP 502).
+
+Wyniki są uzupełniane tytułem, kategorią, adresem i statusem z migawki bazy, sortowane od krytycznego do niskiego i wyświetlane jako karty z kolorowymi oznaczeniami. Brakujące dane mają czytelne opisy zastępcze. Teksty AI są wstawiane przez `textContent`. Wybierz **Zapisz wybrane** lub **Zapisz wszystkie**. Serwer przyjmuje wyłącznie numery należące do zweryfikowanej propozycji. Zapis wybranych propozycji używa `/api/ai/priorities/apply-selected` i wymaga jawnej, niepustej listy numerów z zatwierdzonej analizy. Starszy endpoint `/api/ai/priorities/apply` nadal pozwala zapisać wszystkie pozostałe propozycje. Jeśli nie ma zgłoszeń do analizy, model nie jest wywoływany. Analiza bez propozycji nie pokazuje przycisków zapisu. Odznaczenie wszystkich kart wyłącza **Zapisz wybrane**, ale pozostawia dostępne **Zapisz wszystkie**.
 
 Prośby wpisane w rozmowie, np. „Pokaż podobne zgłoszenia i dodaj im priorytety” lub „give me only simular reports and add priorityes for them”, automatycznie uruchamiają tryb `similar` w tym samym endpointcie. Prośby o nadanie priorytetów uruchamiają tryb `prioritize` także bez klikania gotowego pytania. Wyjaśnienia pojęć i zwykłe pytania nadal korzystają ze swobodnej rozmowy. Frontend dobiera karty według trybu zwróconego przez backend.
 
-W trybie podobieństwa model wybiera wyłącznie powiązane nierozwiązane zgłoszenia na podstawie treści opisów. Sama kategoria nie wystarcza. Opisy bez co najmniej dwóch słów liczących po trzy litery są pomijane jako niewystarczające do potwierdzenia podobieństwa. Każdy wynik zawiera własny priorytet, wzajemne odwołania `similar_to` do innych zwróconych wyników i `evidence` — dosłowny fragment opisu sprawdzany przez backend. Karty pokazują numery powiązanych zgłoszeń i ten fragment. Brak potwierdzonych podobieństw daje pustą listę z wyjaśnieniem, bez dopisywania znaczenia do testowych opisów. Jest to semantyczna sugestia modelu; sprawdzenie fragmentów potwierdza ich pochodzenie, ale nie zastępuje oceny administratora.
+W trybie podobieństwa model wybiera wyłącznie powiązane nierozwiązane zgłoszenia na podstawie treści opisów. Sama kategoria nie wystarcza. Opisy bez co najmniej dwóch słów liczących po trzy litery są pomijane jako niewystarczające do potwierdzenia podobieństwa. Każdy wynik zawiera własny priorytet, wzajemne odwołania `similar_to` do innych zwróconych wyników i `evidence` — dosłowny fragment opisu sprawdzany przez backend. Backend sprawdza numery zgłoszeń i wzajemność powiązań. Karty pokazują numery powiązanych zgłoszeń i ten fragment. Brak potwierdzonych podobieństw daje pustą listę z wyjaśnieniem. Jest to semantyczna sugestia modelu; sprawdzenie fragmentów potwierdza ich pochodzenie, ale nie zastępuje oceny administratora. Priorytety powiązanych zgłoszeń można zapisać tymi samymi przyciskami zatwierdzania.
 
-Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekstowych, bez wymuszania JSON Schema. Jeśli preset LM Studio opakowuje tekst w JSON, backend odczytuje odpowiedź tekstową z tego opakowania. Podstawowy Markdown w zwykłych odpowiedziach (tabele, pogrubienia, kursywa, nagłówki, listy, cytaty, kod i linki) jest wyświetlany przez lokalny renderer DOM bez dodatkowych zależności. Szerokie tabele i kod można przewijać poziomo. Surowy HTML pozostaje tekstem, obrazy nie są ładowane, a linki dopuszczają tylko HTTP, HTTPS i pocztę. Wiadomości użytkownika pozostają zwykłym tekstem. Dane analizy pozostają w historii jako czytelny tekst, więc można o nie dopytać. Błędy połączenia, ładowania modelu i autoryzacji LM Studio zwracają polskie komunikaty (HTTP 503) bez treści błędów serwera i kluczy. Wygaśnięcie sesji aplikacji (HTTP 401) kieruje do logowania.
+Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekstowych, bez wymuszania JSON Schema. Jeśli model opakuje tekst w JSON, backend odczytuje odpowiedź tekstową z tego opakowania. Podstawowy Markdown w zwykłych odpowiedziach (tabele, pogrubienia, kursywa, nagłówki, listy, cytaty, kod i linki) jest wyświetlany przez lokalny renderer DOM bez dodatkowych zależności. Szerokie tabele i kod można przewijać poziomo. Surowy HTML pozostaje tekstem, obrazy nie są ładowane, a linki dopuszczają tylko HTTP, HTTPS i pocztę. Wiadomości użytkownika pozostają zwykłym tekstem. Dane analizy pozostają w historii jako czytelny tekst, więc można o nie dopytać. Błędy połączenia, limitu zapytań i autoryzacji Gemini zwracają polskie komunikaty (HTTP 503) bez treści błędów serwera i kluczy. Wygaśnięcie sesji aplikacji (HTTP 401) kieruje do logowania.
 
-Testy uprawnień, aktualności kontekstu i błędów czatu (bez uruchamiania modelu):
+## Weryfikacja
 
-```bash
+Testy uprawnień, aktualności kontekstu i obsługi błędów można uruchomić bez połączenia z modelem. Obejmują m.in. błędny JSON, brakujące wyniki, nieznane numery zgłoszeń, wszystkie priorytety, pustą listę i błędy autoryzacji.
+
+```powershell
 python -m unittest discover -s tests -v
 ```
 
 Sprawdzenie w przeglądarce:
 
-1. Uruchom LM Studio z pobranymi modelami oraz `python app.py`. Zaloguj się jako administrator i otwórz **Asystent AI**.
-2. Kliknij **Zaproponuj priorytety**. Sprawdź kolejność i uzasadnienia. Przy trzech propozycjach zaznacz tylko pierwszą i trzecią, zapisz wybrane i sprawdź, że druga pozostała bez zmian. Następnie zatwierdź pozostałą propozycję lub użyj **Zapisz wszystkie**. Sprawdź też odrzucenie zmienionego wybranego zgłoszenia bez częściowego zapisu oraz brak blokady przy zmianie zgłoszenia odznaczonego.
-3. Wpisz zwykłe pytanie, np. „Co opisano w zgłoszeniu #1?”, i dopytaj o poprzednią analizę. Odpowiedzi powinny pozostać tekstem.
-4. Sprawdź szerokość mobilną (np. 390 px): karty powinny mieścić się w oknie, a rozmowa przewijać wewnątrz panelu.
-5. W formularzu zgłoszenia dodaj zdjęcie i kliknij **Zaproponuj opis ze zdjęcia**. Opis nadal powinien pochodzić z modelu wizyjnego Qwen, a kolejne pytanie w czacie z modelu GPT-OSS.
-6. Przy zatrzymanym serwerze LM Studio sprawdź czytelny błąd i możliwość ponowienia analizy. Testy automatyczne obejmują również błędny JSON, brakujące wyniki, nieznane numery, wszystkie priorytety, pustą listę i błędy autoryzacji.
-7. Wpisz „give me only simular reports and add priorityes for them”. Wynik powinien zawierać wyłącznie potwierdzone pary lub grupy, priorytet każdego wyniku, powiązane numery i fragmenty opisów. Gdy brakuje danych lub podobieństw, powinien pojawić się komunikat zamiast przypadkowych grup kategorii.
-8. W tabeli **Wszystkie zgłoszenia** sprawdź oba kierunki dla każdego pola sortowania. Zmień status lub priorytet podczas sortowania według tego pola i potwierdź, że aktualizowane jest właściwe zgłoszenie, które trafia na odpowiednie miejsce. Sprawdź kontrolkę sortowania przy szerokości 390 px i upewnij się, że linki zgłoszeń nadal otwierają właściwe szczegóły.
-9. Otwórz **Zgłoś problem** i sprawdź, czy lista zawiera skonfigurowane kategorie domyślne, w tym osobne opcje **Droga** i **Chodnik**. Wyślij zgłoszenie w każdej z nich i sprawdź jej nazwę w szczegółach oraz na liście kategorii administratora, która służy tylko do odczytu. Uruchom backend ponownie i upewnij się, że kategorie się nie duplikują, nie ma dawnej opcji **Droga i chodnik**, a migrowane zgłoszenia zachowują identyfikatory i treść.
+1. Wyślij jako mieszkaniec zgłoszenie z lokalizacją i opcjonalnym zdjęciem. Sprawdź, czy można je otworzyć na mapie w aplikacji.
+2. Jako administrator zmień ręcznie priorytet zgłoszenia i odśwież stronę, aby sprawdzić zapis. Zaloguj się jako mieszkaniec. Sprawdź, że karty i szczegóły pokazują status naprawy bez priorytetu, a odpowiedzi API pomijają pola priorytetu.
+3. Ustaw klucz Gemini i uruchom `python app.py`. Zaloguj się jako administrator i otwórz **Asystent AI**. Kliknij **Zaproponuj priorytety**. Sprawdź kolejność i uzasadnienia. Przy trzech propozycjach zaznacz tylko pierwszą i trzecią, zapisz wybrane i sprawdź, że druga pozostała bez zmian. Następnie zatwierdź pozostałą propozycję lub użyj **Zapisz wszystkie**.
+4. Po analizie zmień jedno z zaznaczonych zgłoszeń. Sprawdź, czy zapis zostaje odrzucony w całości. Następnie zmień tylko odznaczone zgłoszenie i sprawdź, czy można zapisać pozostałe propozycje.
+5. Wpisz zwykłe pytanie, np. „Co opisano w zgłoszeniu #1?”, i dopytaj o poprzednią analizę. Odpowiedzi powinny pozostać tekstem.
+6. Przy szerokości 390 px sprawdź karty zgłoszeń, dymki na mapie, karty analizy AI i widok korespondencji miejskiej.
+7. W formularzu zgłoszenia dodaj zdjęcie i kliknij **Zaproponuj opis ze zdjęcia**. Sprawdź opis zdjęcia z Gemini, a następnie zadaj pytanie w czacie i sprawdź nazwę modelu Gemini przy odpowiedzi.
+8. Uruchom backend bez klucza Gemini i sprawdź komunikat o konfiguracji. Uruchom go ponownie z kluczem i ponów analizę.
+9. Wpisz „give me only simular reports and add priorityes for them”. Wynik powinien zawierać wyłącznie potwierdzone pary lub grupy, priorytet każdego wyniku, powiązane numery i fragmenty opisów. Jeśli opisy nie dostarczają wystarczających dowodów podobieństwa, oczekuj wyjaśnienia i pustej listy.
+10. W tabeli **Wszystkie zgłoszenia** sprawdź oba kierunki dla każdego pola sortowania. Zmień status lub priorytet podczas sortowania według tego pola i potwierdź, że aktualizowane jest właściwe zgłoszenie, które trafia na odpowiednie miejsce. Sprawdź kontrolkę sortowania przy szerokości 390 px i upewnij się, że linki zgłoszeń nadal otwierają właściwe szczegóły.
+11. Otwórz **Zgłoś problem** i sprawdź, czy lista zawiera skonfigurowane kategorie domyślne, w tym osobne opcje **Droga** i **Chodnik**. Wyślij zgłoszenie w każdej z nich i sprawdź jej nazwę w szczegółach oraz na liście kategorii administratora, która służy tylko do odczytu. Uruchom backend ponownie i upewnij się, że kategorie się nie duplikują, nie ma dawnej opcji **Droga i chodnik**, a migrowane zgłoszenia zachowują identyfikatory i treść.
 
-Po aktualizacji backendu uruchom ponownie `python app.py` i odśwież stronę. Zasoby czatu mają wersjonowane adresy, a serwer wymaga ponownej walidacji pamięci podręcznej, aby przeglądarka pobierała aktualny renderer.
+Zasoby statyczne mają wersjonowane adresy i wymagają ponownej walidacji pamięci podręcznej. Po aktualizacji uruchom ponownie backend i odśwież stronę.
 
 ## Scenariusz prezentacji
 
-1. W strefie mieszkańca kliknij „Zgłoś problem”.
-2. Dodaj zdjęcie. Opis możesz wpisać samodzielnie albo zostawić pusty.
-3. Backend wyśle zdjęcie do lokalnego modelu wizyjnego i zwróci sugestię opisu. Mieszkaniec może ją zaakceptować, zmienić lub wpisać własny tekst przed wysłaniem.
-4. W strefie mieszkańca sprawdź listę własnych zgłoszeń i ich statusy. Po zmianie priorytetu przez administratora upewnij się, że karty i szczegóły mieszkańca nadal pokazują status naprawy bez priorytetu, a odpowiedzi API pomijają pola priorytetu.
-5. W panelu administratora zmień status zgłoszenia i pokaż zapis w `audit_log`.
-6. Zmień priorytet jednego zgłoszenia ręcznie, następnie otwórz Asystenta AI, sprawdź propozycje i zapisz je. Odśwież stronę, aby potwierdzić zapis.
+1. Zaloguj się jako mieszkaniec i wybierz **Zgłoś problem**.
+2. Dodaj zdjęcie i lokalizację. Aby sprawdzić propozycję Gemini przed wysłaniem zgłoszenia, wybierz **Zaproponuj opis ze zdjęcia** i w razie potrzeby popraw tekst. Możesz też wpisać własny opis lub wysłać zdjęcie z pustym opisem, aby aplikacja wygenerowała go automatycznie.
+3. Otwórz wysłane zgłoszenie na swojej liście i sprawdź stan naprawy.
+4. Zaloguj się jako administrator, zmień status naprawy i sprawdź wpis w `audit_log`.
+5. Zmień ręcznie priorytet zgłoszenia. Otwórz **Asystent AI**, sprawdź propozycje i zapisz wybrane priorytety. Odśwież stronę i sprawdź zapisane wartości.
+6. Utwórz lokalną sprawę miejską i zapisz przykładową odpowiedź służb lub zmianę etapu naprawy.
+7. Zaloguj się ponownie jako mieszkaniec. Sprawdź, czy karty i szczegóły zgłoszeń pokazują status naprawy, a odpowiedzi API dla mieszkańca pomijają pola priorytetu.
 
-## Zgodność z raportem
+## Zaimplementowane funkcje
 
-Zaimplementowano oddzielone strefy mieszkańca (przycisk dodania problemu i statusy własnych zgłoszeń) oraz administratora (wszystkie zgłoszenia, statusy, kategorie, mapa, audyt). Lokalny AI działa po stronie backendu: analizuje zdjęcie i przygotowuje edytowalną sugestię, a także obsługuje chat administratora. System udostępnia REST API i relacyjną bazę SQLite.
+Mieszkańcy wysyłają zgłoszenia i śledzą stan napraw. Administratorzy mają dostęp do wszystkich zgłoszeń, statusów, zapisanych priorytetów, kategorii, map, dziennika operacji i lokalnej korespondencji ze służbami miejskimi. Backend udostępnia endpointy REST i korzysta z relacyjnej bazy SQLite. Gemini proponuje edytowalne opisy zdjęć i obsługuje czat administratora i analizę zgłoszeń.

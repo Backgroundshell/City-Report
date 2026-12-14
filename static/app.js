@@ -2,11 +2,25 @@ let state={};let filter='all';const $=s=>document.querySelector(s);const $$=s=>d
 async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
 async function load(){try{const response=await fetch('/api/overview');if(response.status===401){window.location.replace('/login'+location.hash);return}if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');state=await response.json();render();renderAccount();renderRoute();document.body.classList.remove('auth-pending')}catch(error){toast(error.message)}}
 function renderAccount() {
+    window.renderWorkspace?.(state);
     const user = state.user;
     $('#profile-name').textContent = user.name;
     $('#profile-role').textContent = user.role;
     $('#profile-initials').textContent = user.name.split(/\s+/).map(part=>part[0]).slice(0,2).join('');
     $$('[data-role]').forEach(element => { element.hidden = element.dataset.role !== user.role; });
+}
+function renderOverviewStats() {
+    const panel = $('#admin-stats');
+    if (!panel || state.user?.role !== 'Administrator') return;
+    const items = [
+        ['Wszystkie zgłoszenia', state.reports.length, 'Pełny obraz spraw w mieście', 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h4'],
+        ['Nowe', state.reports.filter(report => report.status === 'Nowe').length, 'Oczekują na rozpatrzenie', 'M12 5v14 M5 12h14'],
+        ['W toku', state.reports.filter(report => report.status === 'W toku').length, 'Prace w Twoim mieście', 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
+        ['Rozwiązane', state.reports.filter(report => report.status === 'Rozwiązane').length, 'Zakończone sprawy', 'm6 12 4 4 8-8'],
+    ];
+    panel.innerHTML = items.map(([label, count, description, path]) =>
+        `<article class="overview-stat"><div><small>${label}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${Number(count) || 0}</strong><p>${description}</p></article>`
+    ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
 function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${c.color}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.slice(0,8).map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
@@ -35,16 +49,29 @@ function sortedAdminReports(reports, order) {
     });
 }
 function renderAdminTable() {
+    renderOverviewStats();
+    window.renderWorkspace?.(state);
     const panel = $('#admin-table');
     if (state.user.role !== 'Administrator') {
         panel.replaceChildren();
         return;
     }
-    const reports = sortedAdminReports(state.reports, $('#admin-sort').value);
+    const query = ($('#report-query')?.value || '').trim().toLocaleLowerCase('pl');
+    const statusFilter = $('#report-status-filter')?.value || 'all';
+    const matching = state.reports.filter(report =>
+        (statusFilter === 'all' || report.status === statusFilter)
+        && [report.id, report.title, report.address, report.category_name].join(' ').toLocaleLowerCase('pl').includes(query)
+    );
+    const reports = sortedAdminReports(matching, $('#admin-sort').value);
+    if ($('#report-result-count')) $('#report-result-count').textContent = matching.length + ' z ' + state.reports.length + ' zgłoszeń';
     panel.innerHTML = '<table><thead><tr><th>ID / Problem</th><th>Kategoria</th><th>Status</th><th>Priorytet</th></tr></thead><tbody>'
         + reports.map(r => `<tr><td><b><a class="report-link" href="#/reports/${r.id}">#${r.id} ${esc(r.title)}</a></b><small>${esc(r.address)}</small></td><td>${esc(r.category_name)}</td><td></td><td></td></tr>`).join('')
         + '</tbody></table>';
+    if (!reports.length) panel.innerHTML = '<p class="empty">Brak zgłoszeń spełniających wybrane kryteria.</p>';
     panel.querySelectorAll('tbody tr').forEach((row, index) => {
+        ['Zgłoszenie', 'Kategoria', 'Status', 'Priorytet'].forEach((label, column) => {
+            row.children[column].dataset.label = label;
+        });
         row.children[2].append(createStatusEditor(reports[index]));
         row.children[3].append(createPriorityEditor(reports[index]));
     });
@@ -116,7 +143,7 @@ function createPriorityEditor(report) {
     return select;
 }
 function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${r.category_color}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
-function view(name){if(['admin','ai','city'].includes(name)&&state.user?.role!=='Administrator')return;$$('.view').forEach(x=>x.classList.add('hidden'));$(`#view-${name}`).classList.remove('hidden');let names={home:'Mapa zgłoszeń',reports:'Wszystkie zgłoszenia',admin:'Panel administratora',ai:'Asystent AI',city:'Kontakt z miastem',detail:'Zgłoszenie'};$('#crumb').textContent=names[name];$('#title').innerHTML=name==='home'?`Dzień dobry, ${esc(state.user?.name.split(' ')[0]||'')} <span>✦</span>`:names[name];$$('nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===name))}
+function view(name){if(['admin','ai','city'].includes(name)&&state.user?.role!=='Administrator')return;$$('.view').forEach(x=>x.classList.add('hidden'));$(`#view-${name}`).classList.remove('hidden');let names={home:'Moje zgłoszenia',reports:'Wszystkie zgłoszenia',admin:'Pulpit',ai:'Asystent AI',city:'Kontakt z miastem',detail:'Zgłoszenie'};$('#crumb').textContent=names[name];$('#title').innerHTML=name==='home'?`Dzień dobry, ${esc(state.user?.name.split(' ')[0]||'')} <span>✦</span>`:names[name];$$('nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===name))}
 $$('[data-view]').forEach(x=>x.onclick=()=>{location.hash='/'+x.dataset.view});$$('[data-action="new-report"]').forEach(x=>x.onclick=reportModal);$('#status-filter')?.addEventListener('change',e=>{filter=e.target.value;render()});$('#search')?.addEventListener('input',render);
 function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2500)}
 let detailRequest;
@@ -227,8 +254,16 @@ async function showReport(id, signal) {
 }
 window.addEventListener('hashchange', renderRoute);
 $('#modal .close').onclick=()=>$('#modal').close();
-function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><small>NOWE ZGŁOSZENIE</small><h2>Zgłoś problem w mieście</h2><p>Opis możesz wpisać samodzielnie albo zostawić puste pole. Jeśli dodasz zdjęcie, backend poprosi lokalne AI o sugestię, którą możesz zaakceptować lub zmienić.</p><label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label><label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Możesz użyć sugestii AI poniżej."></textarea></label><button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
-    <fieldset class="location-picker">
+function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
+    <small>ZGŁOSZENIE MIESZKAŃCA</small><h2 id="modal-title">Zgłoś problem w mieście</h2>
+    <p>Opisz, co wymaga uwagi, i zaznacz miejsce na mapie. Resztą zajmiemy się wspólnie.</p>
+    <div class="report-form-grid">
+      <label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label>
+      <label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+      <div class="form-wide"><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Dodaj szczegóły, które pomogą rozwiązać problem."></textarea></label>
+      <button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button></div>
+    </div>
+    <div class="form-location-panel">    <fieldset class="location-picker">
       <legend>Lokalizacja problemu</legend>
       <label for="location-address">Adres</label>
       <div class="address-search">
@@ -242,11 +277,17 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
       <div id="location-map" role="region" aria-label="Mapa miejsca zgłoszenia" aria-describedby="location-help map-keys"></div>
       <p id="tile-error" role="status" hidden>Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</p>
       <p id="location-status" role="status"></p>
-    </fieldset>
-    <label>Zdjęcie problemu<input type="file" accept="image/*" id="photo"></label><input type="hidden" name="photo_data"><input type="hidden" name="photo_name"><button class="primary submit">Wyślij zgłoszenie</button></div>`;
+    </fieldset></div>
+    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie)</span><input type="file" accept="image/*" id="photo"></label>
+    <div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu"></div>
+    <input type="hidden" name="photo_data"><input type="hidden" name="photo_name">
+    <div class="form-actions"><p>Sugestia AI wymaga przesłania zdjęcia do Google Gemini. Zdjęcie z pustym opisem również zostanie przesłane do Gemini.</p><button class="primary submit">Wyślij zgłoszenie →</button></div>
+    </div>`;
     const modal = $('#modal');
     const form = $('#modal-form');
     const photo = $('#photo');
+    const photoPreview = $('#photo-preview');
+    const photoPreviewImage = $('#photo-preview-image');
     const description = $('#description');
     const describe = $('#describe');
     const submit = form.querySelector('button.submit');
@@ -277,6 +318,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
         const file = photo.files[0];
         photoData.value = '';
         photoName.value = '';
+        photoPreview.hidden = true;
+        photoPreviewImage.removeAttribute('src');
         reading = Boolean(file);
         updateButtons();
         if (!file) return;
@@ -287,6 +330,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner"><sm
             if (reader.result) {
                 photoData.value = reader.result;
                 photoName.value = file.name;
+                photoPreviewImage.src = reader.result;
+                photoPreview.hidden = false;
             } else toast('Nie udało się wczytać zdjęcia.');
             updateButtons();
         };
@@ -357,7 +402,8 @@ function addChatMessage(role,text,label,formatted=false){
     const element=document.createElement('div');
     element.className=`message ${role}`;
     if(label){const heading=document.createElement('b');heading.textContent=label;element.append(heading)}
-    if(formatted){element.classList.add('formatted-message');element.append(renderChatText(text))}
+    if(text instanceof Node)element.append(text);
+    else if(formatted){element.classList.add('formatted-message');element.append(renderChatText(text))}
     else{const paragraph=document.createElement('p');paragraph.textContent=text;element.append(paragraph)}
     $('#chat-messages').append(element);
     element.scrollIntoView({block:'nearest'});
@@ -370,14 +416,13 @@ function chatNode(tag,className,text){
     if(text!==undefined)element.textContent=text;
     return element;
 }
-function addChatAnalysis(result,label){
+function renderChatAnalysis(result){
     if(typeof result.summary!=='string'||!result.summary.trim()||!Array.isArray(result.reports)
         ||result.reports.some(report=>!report||!Number.isInteger(report.id)||!Object.hasOwn(chatPriorities,report.priority)||typeof report.reason!=='string'||!report.reason.trim())){
         throw new Error('Nie udało się odczytać analizy zgłoszeń. Spróbuj ponownie.');
     }
-    const element=addChatMessage('bot',result.summary,label);
-    element.classList.add('analysis-message');
-    element.querySelector('p').classList.add('analysis-summary');
+    const element=document.createElement('div');
+    element.append(chatNode('p','analysis-summary',result.summary));
     const cards=chatNode('div','analysis-reports');
     const reports=[...result.reports].sort((a,b)=>chatPriorities[a.priority].rank-chatPriorities[b.priority].rank);
     const canApprove = reports.length && typeof result.proposal_token === 'string';
@@ -422,7 +467,10 @@ function addChatAnalysis(result,label){
         }
         cards.append(card);
     }
-    element.append(chatNode('p','analysis-note','Zaznacz propozycje, które zatwierdzasz. Niezatwierdzone priorytety pozostaną bez zmian.'),cards);
+    if (canApprove) {
+        element.append(chatNode('p','analysis-note','Zaznacz propozycje, które zatwierdzasz. Niezatwierdzone priorytety pozostaną bez zmian.'));
+    }
+    element.append(cards);
     if (canApprove) {
         const approved = new Set();
         let busy = false;
@@ -502,8 +550,8 @@ function addChatAnalysis(result,label){
         actions.append(saveButtons, feedback);
         element.append(actions);
     }
-    element.scrollIntoView({block:'start'});
-    return result.summary+'\n'+reports.map(report=>`#${report.id} — ${chatPriorities[report.priority].label}: ${report.reason}${Array.isArray(report.similar_to)?' Podobne: '+report.similar_to.map(id=>`#${id}`).join(', '):''}`).join('\n');
+    const transcript = result.summary+'\n'+reports.map(report=>`#${report.id} — ${chatPriorities[report.priority].label}: ${report.reason}${Array.isArray(report.similar_to)?' Podobne: '+report.similar_to.map(id=>`#${id}`).join(', '):''}`).join('\n');
+    return {node: element, transcript};
 }
 function resetChat(){
     if(chatBusy)return;
@@ -528,7 +576,7 @@ async function sendChat(message,mode='chat',reportIds){
     const pending=addChatMessage('bot',mode==='prioritize'?'Ustalam sugerowane priorytety nierozwiązanych zgłoszeń…':'Analizuję aktualne zgłoszenia…','Asystent CityReport');
     $('#chat-messages').setAttribute('aria-busy','true');
     try{
-        const response=await api('/api/ai/chat',{message:question,history:chatHistory.slice(-12),mode,...(reportIds?{report_ids:reportIds}:{})});
+        const response=await api('/api/ai/chat',{message:question,history:chatHistory.slice(-12),mode,ui:'a2ui',...(reportIds?{report_ids:reportIds}:{})});
         if(response.status===401)throw new Error('Sesja wygasła. Zaloguj się ponownie.');
         let result;
         try{result=await response.json()}catch{throw new Error('Serwer zwrócił nieprawidłową odpowiedź. Spróbuj ponownie.')}
@@ -536,7 +584,14 @@ async function sendChat(message,mode='chat',reportIds){
         if(!response.ok)throw new Error(result.error||'Nie udało się uzyskać odpowiedzi.');
         pending.remove();
         let answer;
-        if(['prioritize','similar'].includes(result.mode||mode))answer=addChatAnalysis(result,`Asystent • ${result.model}`);
+        const analysis=['prioritize','similar'].includes(result.mode||mode);
+        if(result.a2ui || analysis){
+            const reply=result.a2ui ? renderChatSurface(result.a2ui) : renderChatAnalysis(result);
+            answer=reply.transcript;
+            const element=addChatMessage('bot',reply.node,`Asystent • ${result.model}`);
+            element.classList.add(analysis ? 'analysis-message' : 'formatted-message');
+            if(analysis)element.scrollIntoView({block:'start'});
+        }
         else{
             if(typeof result.answer!=='string'||!result.answer.trim())throw new Error('Model nie zwrócił odpowiedzi. Spróbuj ponownie.');
             answer=result.answer;
@@ -564,3 +619,5 @@ $('#chat-form').onsubmit=event=>{event.preventDefault();const question=$('#chat-
 $$('[data-chat-prompt]').forEach(button=>button.onclick=()=>sendChat(button.dataset.chatPrompt,button.dataset.chatMode||'chat'));
 $('#chat-reset').onclick=resetChat;
 load();
+
+

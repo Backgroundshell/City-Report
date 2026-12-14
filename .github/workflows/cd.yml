@@ -1,0 +1,61 @@
+name: CityReport CD
+
+on:
+  workflow_run:
+    workflows: ["CityReport CI"]
+    branches: [prod]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: cityreport-delivery
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish tested Docker images
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Download images from the successful CI run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-images-${{ github.event.workflow_run.head_sha }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the images tested by CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker image load --input docker-images.tar
+          prefix="ghcr.io/${REPOSITORY,,}"
+          for service in frontend backend database; do
+            image="${prefix}-${service}"
+            docker image tag "cityreport-ci-${service}:latest" "${image}:sha-${RELEASE_SHA}"
+            docker image push "${image}:sha-${RELEASE_SHA}"
+          done
+          # Move the convenience tag only after every versioned image was pushed.
+          for service in frontend backend database; do
+            image="${prefix}-${service}"
+            docker image tag "${image}:sha-${RELEASE_SHA}" "${image}:prod"
+            docker image push "${image}:prod"
+            echo "- `${image}:sha-${RELEASE_SHA}`" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -19,16 +19,15 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from locations import coordinates, lookup_location
+from chat_ui import reply_surface
 import city
 import priorities
 
 ROOT = Path(__file__).parent
-DB_PATH = ROOT / "cityreport.db"
+DB_PATH = Path(os.getenv("CITYREPORT_DATA_DIR", ROOT)) / "cityreport.db"
 STATIC = ROOT / "static"
-LLM_BASE_URL = os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:1234/v1").rstrip("/")
-LLM_MODEL = os.getenv("LOCAL_LLM_MODEL", "qwen2.5-vl-7b-instruct")
-CHAT_LLM_BASE_URL = os.getenv("LOCAL_CHAT_LLM_BASE_URL", LLM_BASE_URL).rstrip("/")
-CHAT_LLM_MODEL = os.getenv("LOCAL_CHAT_LLM_MODEL", "openai/gpt-oss-20b")
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 SESSION_SECONDS = 12 * 60 * 60
 CHAT_MESSAGE_LIMIT = 2000
 CHAT_HISTORY_LIMIT = 12
@@ -197,9 +196,8 @@ def prioritize_reports(messages, reports, *, similar=False):
         return {"summary": "Brak wystarczająco opisanych nierozwiązanych zgłoszeń do potwierdzenia podobieństwa.", "reports": []}
     if not reports:
         return {"summary": "Nie ma nierozwiązanych zgłoszeń do analizy.", "reports": []}
-    answer = local_llm(messages, model=CHAT_LLM_MODEL, base_url=CHAT_LLM_BASE_URL,
-                       max_tokens=max(1600, (350 if similar else 200) * len(reports) + 200),
-                       response_format=prioritization_format(reports, similar=similar))
+    answer = gemini_chat(messages, max_tokens=min(65536, max(1600, (350 if similar else 200) * len(reports) + 200)),
+                         response_format=prioritization_format(reports, similar=similar))
     invalid = "AI zwróciło nieprawidłową lub niepełną analizę zgłoszeń. Spróbuj ponownie."
     try:
         analysis = json.loads(answer)
@@ -248,7 +246,7 @@ def prioritize_reports(messages, reports, *, similar=False):
 
 
 def chat_answer(answer):
-    # Some LM Studio presets wrap even ordinary replies in a JSON message.
+    # Accept a JSON-wrapped text reply as well as plain Markdown.
     if not answer.lstrip().startswith(("{", "[", '"')):
         return answer
     try:
@@ -264,7 +262,15 @@ def chat_answer(answer):
         texts = [value.strip() for value in wrapped.values() if isinstance(value, str) and value.strip()]
         if len(texts) == 1:
             return texts[0]
-    raise RuntimeError("Model zwrócił dane zamiast odpowiedzi tekstowej. Sprawdź domyślny format odpowiedzi w LM Studio i spróbuj ponownie.")
+    raise RuntimeError("Model zwrócił dane zamiast odpowiedzi tekstowej. Spróbuj ponownie.")
+
+
+def valid_registration_password(password):
+    return (isinstance(password, str) and 8 <= len(password) <= 128
+            and any(char.isupper() for char in password)
+            and any(char.islower() for char in password)
+            and any(char.isdecimal() for char in password)
+            and any(unicodedata.category(char)[0] in "PS" for char in password))
 
 
 def hash_password(password, salt=None):
@@ -278,7 +284,10 @@ def verify_password(password, stored):
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-def db() -> sqlite3.Connection:
+def db():
+    if os.getenv("DATABASE_URL"):
+        from database import Connection
+        return Connection(os.environ["DATABASE_URL"])
     c = sqlite3.connect(DB_PATH); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON"); return c
 
 def log_event(c, kind, entity, entity_id, details):
@@ -370,45 +379,82 @@ def overview(user):
         r.status,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color{author_column}
         FROM reports r LEFT JOIN categories c ON c.id=r.category_id JOIN users u ON u.id=r.user_id"""
         + ("" if admin else " WHERE r.user_id=?") + " ORDER BY r.id DESC", () if admin else (user["id"],))
-    return {"user":user,"reports":reports,"categories":rows("SELECT * FROM categories ORDER BY name"),"events":rows("SELECT * FROM audit_log ORDER BY id DESC LIMIT 50") if admin else [],"llm":{"base_url":LLM_BASE_URL,"model":LLM_MODEL,"chat":{"base_url":CHAT_LLM_BASE_URL,"model":CHAT_LLM_MODEL}},"metrics":{"reports":len(reports),"new":sum(x["status"]=="Nowe" for x in reports),"progress":sum(x["status"]=="W toku" for x in reports),"resolved":sum(x["status"]=="Rozwiązane" for x in reports)}}
+    model_settings = {"base_url": GEMINI_BASE_URL, "model": GEMINI_MODEL}
+    return {"user":user,"reports":reports,"categories":rows("SELECT * FROM categories ORDER BY name"),"events":rows("SELECT * FROM audit_log ORDER BY id DESC LIMIT 50") if admin else [],"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status"]=="Nowe" for x in reports),"progress":sum(x["status"]=="W toku" for x in reports),"resolved":sum(x["status"]=="Rozwiązane" for x in reports)}}
 
-def local_llm(messages, image_data=None, *, model=None, base_url=None, max_tokens=400, response_format=None):
-    model = model or LLM_MODEL
-    base_url = (base_url or LLM_BASE_URL).rstrip("/")
-    if image_data:
-        messages=[*messages[:-1],{"role":"user","content":[{"type":"text","text":messages[-1]["content"]},{"type":"image_url","image_url":{"url":image_data}}]}]
-    payload={"model":model,"messages":messages,"temperature":0.2,"max_tokens":max_tokens}
+def gemini_bad_request(error):
+    """Translate recognized provider errors without returning their raw messages."""
+    try:
+        body = json.loads(error.read(65536))
+    except (ValueError, OSError):
+        body = {}
+    if isinstance(body, list):
+        body = next((item for item in body if isinstance(item, dict) and "error" in item), {})
+    detail = body.get("error") if isinstance(body, dict) else None
+    detail = detail if isinstance(detail, dict) else {}
+    message = str(detail.get("message", "")).lower()
+    details = detail.get("details")
+    reasons = [item.get("reason") for item in details if isinstance(item, dict)] if isinstance(details, list) else []
+    if any(r in ("API_KEY_INVALID", "API_KEY_EXPIRED") for r in reasons) or any(
+            phrase in message for phrase in ("api key not valid", "invalid api key", "api key expired")):
+        return "Gemini API (HTTP 400): Google odrzuciło klucz. Sprawdź GEMINI_API_KEY w terminalu, w którym uruchamiasz CityReport."
+    if "user location is not supported" in message or "free tier is not available" in message:
+        return "Gemini API (HTTP 400): sprawdź dostępność usługi i planu rozliczeń dla swojego regionu w Google AI Studio."
+    if "schema" in message:
+        return "Gemini API (HTTP 400): Google odrzuciło schemat odpowiedzi. Spróbuj analizy jednego zgłoszenia."
+    if "token" in message and any(term in message for term in ("limit", "exceed", "too large")):
+        return "Gemini API (HTTP 400): żądanie przekracza limit tokenów. Spróbuj analizy mniejszej liczby zgłoszeń."
+    return "Gemini API (HTTP 400): Google odrzuciło żądanie. Sprawdź klucz i model poleceniem python dev.py check-gemini."
+
+
+def gemini_chat(messages, *, max_tokens=1600, response_format=None):
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("Brak klucza Gemini. Ustaw GEMINI_API_KEY i uruchom ponownie CityReport.")
+    payload = {"model": GEMINI_MODEL, "messages": messages, "max_tokens": max_tokens}
     if response_format is not None:
         payload["response_format"] = response_format
-    headers = {"Content-Type": "application/json"}
-    if os.getenv("LOCAL_LLM_API_KEY"):
-        headers["Authorization"] = "Bearer " + os.environ["LOCAL_LLM_API_KEY"]
-    request=urllib.request.Request(f"{base_url}/chat/completions",data=json.dumps(payload).encode(),headers=headers,method="POST")
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
+    request = urllib.request.Request(f"{GEMINI_BASE_URL}/chat/completions",
+                                     data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        # Allow LM Studio to load/switch models through its existing JIT mechanism.
         with urllib.request.urlopen(request,timeout=180) as response:
             result = json.loads(response.read())
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":
-            raise RuntimeError("Model nie ukończył odpowiedzi w dostępnym limicie. Spróbuj ponownie lub sprawdź rozmiar kontekstu w LM Studio.")
+            raise RuntimeError("Gemini API: model nie ukończył odpowiedzi w dostępnym limicie. Spróbuj zawęzić pytanie.")
         answer = choice["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("empty content")
         return answer
     except urllib.error.HTTPError as error:
-        if error.code in (401, 403):
-            message = "LM Studio odrzuciło autoryzację. Sprawdź klucz API w konfiguracji aplikacji."
+        if error.code == 400:
+            message = gemini_bad_request(error)
+        elif error.code in (401, 403):
+            message = "Gemini API: odrzucono autoryzację. Sprawdź klucz API w konfiguracji aplikacji."
         elif error.code == 404:
-            message = "Wybrany model jest niedostępny w LM Studio. Sprawdź identyfikator i pobranie modelu."
+            message = "Gemini API: wybrany model jest niedostępny. Sprawdź jego identyfikator."
+        elif error.code == 429:
+            message = "Gemini API: przekroczono limit zapytań lub tokenów. Sprawdź dostępny limit i spróbuj ponownie."
         else:
-            message = "LM Studio nie mogło wczytać modelu lub wykonać żądania. Sprawdź model, dostępną pamięć, kontekst i obsługę JSON Schema."
+            message = f"Gemini API: nie udało się wykonać żądania (HTTP {error.code}). Sprawdź konfigurację modelu."
         raise RuntimeError(message) from error
     except TimeoutError as error:
-        raise RuntimeError("Przekroczono czas oczekiwania na LM Studio. Model może się ładować. Spróbuj ponownie.") from error
+        raise RuntimeError("Przekroczono czas oczekiwania na Gemini API. Spróbuj ponownie.") from error
     except (urllib.error.URLError, OSError) as error:
-        raise RuntimeError("Nie można połączyć się z LM Studio. Uruchom serwer lokalnego AI i spróbuj ponownie.") from error
+        raise RuntimeError("Nie można połączyć się z Gemini API. Sprawdź połączenie i spróbuj ponownie.") from error
     except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
-        raise RuntimeError("LM Studio zwróciło nieprawidłową lub pustą odpowiedź. Spróbuj ponownie.") from error
+        raise RuntimeError("Gemini API: otrzymano nieprawidłową lub pustą odpowiedź. Spróbuj ponownie.") from error
+
+
+def describe_photo(image_data):
+    if not isinstance(image_data, str) or not re.fullmatch(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/]+=*", image_data):
+        raise ValueError("Wybierz zdjęcie do analizy.")
+    prompt = ("Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. "
+              "Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych.")
+    content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image_data}}]
+    return gemini_chat([{"role": "user", "content": content}], max_tokens=400)
+
 
 class Handler(BaseHTTPRequestHandler):
     def send_json(self,payload,status=200,cookie=None):
@@ -432,6 +478,15 @@ class Handler(BaseHTTPRequestHandler):
     def redirect(self, location):
         self.send_response(303); self.send_header("Location",location); self.send_header("Cache-Control","no-store"); self.send_header("Content-Length","0"); self.end_headers()
     def read_json(self): return json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
+    def sign_in(self, user, status=200):
+        token = secrets.token_urlsafe(32)
+        with closing(db()) as c, c:
+            c.execute("DELETE FROM sessions WHERE expires_at<=CAST(strftime('%s','now') AS INTEGER)")
+            c.execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(self.session_token().encode()).hexdigest(),))
+            c.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)",
+                      (hashlib.sha256(token.encode()).hexdigest(), user["id"], SESSION_SECONDS))
+        return self.send_json({"user": user}, status,
+                              cookie=f"cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
     def do_GET(self):
         path=urlparse(self.path).path
         if path.startswith("/api/") or path in ("/", "/index.html", "/login", "/login.html"):
@@ -467,6 +522,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error":"Nie znaleziono zasobu"},404)
             if path in ("/", "/index.html") and not user: return self.redirect("/login")
             if path in ("/login", "/login.html") and user: return self.redirect("/")
+            if os.getenv("CITYREPORT_FRONTEND") and not path.startswith("/api/"):
+                page = "login.html" if path in ("/login", "/login.html") else "index.html"
+                self.send_response(200)
+                self.send_header("X-Accel-Redirect", "/_pages/" + page)
+                self.end_headers()
+                return
         file=(STATIC/("index.html" if path=="/" else "login.html" if path=="/login" else path.lstrip("/"))).resolve()
         if STATIC.resolve() in file.parents and file.is_file():
             typ={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"application/javascript; charset=utf-8",".png":"image/png"}.get(file.suffix,"application/octet-stream"); body=file.read_bytes(); self.send_response(200); self.send_header("Content-Type",typ); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-cache"); self.end_headers(); self.wfile.write(body); return
@@ -477,17 +538,37 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
+            if path == "/api/register":
+                name, email, password = (data.get(key) for key in ("name", "email", "password"))
+                if not all(isinstance(value, str) for value in (name, email, password)):
+                    return self.send_json({"error": "Podaj imię i nazwisko, adres e-mail oraz hasło."}, 400)
+                name = " ".join(name.split())
+                email = email.strip().lower()
+                if not 1 <= len(name) <= 100:
+                    return self.send_json({"error": "Imię i nazwisko musi mieć od 1 do 100 znaków."}, 400)
+                if len(email) > 254 or not re.fullmatch(r"[^\s@<>\"(),:;]+@[^\s@<>\"(),:;]+\.[^\s@<>\"(),:;]+", email):
+                    return self.send_json({"error": "Podaj poprawny adres e-mail."}, 400)
+                if not valid_registration_password(password):
+                    return self.send_json({"error": "Hasło musi mieć 8–128 znaków oraz zawierać małą i wielką literę, cyfrę i znak specjalny (np. %, @ lub !)."}, 400)
+                if rows("SELECT id FROM users WHERE lower(email)=?", (email,)):
+                    return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
+                with closing(db()) as c, c:
+                    cursor = c.execute(
+                        "INSERT INTO users(name,email,role,password_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING",
+                        (name, email, "Mieszkaniec", hash_password(password)),
+                    )
+                    if not cursor.rowcount:
+                        return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
+                    user = {"id": cursor.lastrowid, "name": name, "email": email, "role": "Mieszkaniec"}
+                    log_event(c, "CREATE", "user", user["id"], "Utworzono konto mieszkańca")
+                return self.sign_in(user, 201)
             if path=="/api/login":
                 email=str(data.get("email", "")).strip().lower(); password=str(data.get("password", ""))
                 matches=rows("SELECT id,name,email,role,password_hash FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
-                user={k:matches[0][k] for k in ("id","name","email","role")}; token=secrets.token_urlsafe(32)
-                with db() as c:
-                    c.execute("DELETE FROM sessions WHERE expires_at<=CAST(strftime('%s','now') AS INTEGER)")
-                    c.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(self.session_token().encode()).hexdigest(),))
-                    c.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)",(hashlib.sha256(token.encode()).hexdigest(),user["id"],SESSION_SECONDS))
-                return self.send_json({"user":user},cookie=f"cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
+                user={k:matches[0][k] for k in ("id","name","email","role")}
+                return self.sign_in(user)
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             if path=="/api/logout":
@@ -554,7 +635,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif mode == "prioritize":
                         result = prioritize_reports(messages, snapshot["reports"])
                     else:
-                        result = {"answer": chat_answer(local_llm(messages, model=CHAT_LLM_MODEL, base_url=CHAT_LLM_BASE_URL, max_tokens=1600))}
+                        result = {"answer": chat_answer(gemini_chat(messages))}
                 except ValueError as error:
                     return self.send_json({"error":str(error)},502)
                 except RuntimeError as error:
@@ -562,13 +643,15 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as c, c:
                     if mode in ("prioritize", "similar"):
                         result["proposal_token"] = priorities.create_proposal(c, user, result, snapshot)
-                    log_event(c,"AI","chat",None,"Przeanalizowano sugerowane priorytety" if mode!="chat" else "Wysłano pytanie do lokalnego LLM")
-                return self.send_json({**result,"mode":mode,"model":CHAT_LLM_MODEL,
+                    log_event(c,"AI","chat",None,"Przeanalizowano sugerowane priorytety" if mode!="chat" else "Wysłano pytanie do Gemini API")
+                if data.get("ui") == "a2ui":
+                    result = {"a2ui": reply_surface(result, snapshot["reports"])}
+                return self.send_json({**result,"mode":mode,"model":GEMINI_MODEL,
                     "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
             if path=="/api/ai/describe":
-                answer=local_llm([{"role":"user","content":"Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych."}],data.get("image_data"))
-                with db() as c: log_event(c,"AI","report",None,"Wygenerowano opis zdjęcia przez lokalny LLM")
-                return self.send_json({"description":answer,"model":LLM_MODEL})
+                answer = describe_photo(data.get("image_data"))
+                with db() as c: log_event(c,"AI","report",None,"Wygenerowano opis zdjęcia przez Gemini API")
+                return self.send_json({"description":answer,"model":GEMINI_MODEL})
             with db() as c:
                 if path=="/api/reports":
                     if not all(data.get(k) for k in ["title","address","category_id"]): return self.send_json({"error":"Tytuł, adres i kategoria są wymagane"},400)
@@ -583,9 +666,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error":"Nieprawidłowe źródło opisu."},400)
                     generate_from_photo = not description and bool(data.get("photo_data"))
                     if generate_from_photo:
-                        description=local_llm([{"role":"user","content":"Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych."}],data["photo_data"])
+                        description = describe_photo(data["photo_data"])
                         source = "ai"
-                    if not description: return self.send_json({"error":"Wpisz opis problemu albo dodaj zdjęcie, aby lokalny AI przygotował sugestię"},400)
+                    if not description: return self.send_json({"error":"Wpisz opis problemu albo dodaj zdjęcie, aby Gemini przygotował sugestię"},400)
                     cur=c.execute("""INSERT INTO reports(user_id,category_id,title,description,description_source,address,
                         latitude,longitude,status,photo_name,photo_data,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -604,7 +687,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=="/api/categories":
                     name=data.get("name","").strip(); cur=c.execute("INSERT INTO categories(name,color) VALUES(?,?)",(name,data.get("color","#2f80ed"))); log_event(c,"CREATE","category",cur.lastrowid,f"Dodano kategorię „{name}”"); return self.send_json({"ok":True})
         except (city.CityError, priorities.PriorityError) as error: return self.send_json({"error":str(error)},error.status)
-        except (ValueError,sqlite3.Error,RuntimeError) as error: return self.send_json({"error":str(error)},400)
+        except RuntimeError as error: return self.send_json({"error":str(error)},503)
+        except (ValueError,sqlite3.Error) as error: return self.send_json({"error":str(error)},400)
         self.send_json({"error":"Nieznana operacja"},404)
     def log_message(self,*_): pass
 
@@ -612,6 +696,9 @@ if __name__=="__main__":
     # Windows can default redirected output to an encoding without Polish letters.
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
-    init_db(); server=ThreadingHTTPServer(("127.0.0.1",8000),Handler); print(f"CityReport działa na http://127.0.0.1:8000 | zdjęcia: {LLM_BASE_URL} ({LLM_MODEL}) | czat: {CHAT_LLM_BASE_URL} ({CHAT_LLM_MODEL})")
+    host = os.getenv("CITYREPORT_HOST", "127.0.0.1")
+    init_db()
+    server = ThreadingHTTPServer((host, 8000), Handler)
+    print(f"CityReport działa na http://{host}:8000 | czat i zdjęcia: Gemini API ({GEMINI_MODEL})")
     try: server.serve_forever()
     except KeyboardInterrupt: server.server_close()

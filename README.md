@@ -2,7 +2,7 @@
 
 **Language / Język:** [English](README.md) | [Polski](README.pl.md)
 
-CityReport is a web application for reporting urban infrastructure problems, including potholes, broken streetlights, damaged pavements, overflowing bins, and maintenance issues. Residents submit reports with locations and optional photos; administrators manage repairs, priorities, city-service correspondence, and a local AI assistant. The interface uses Polish labels.
+CityReport is a web application for reporting urban infrastructure problems, including potholes, broken streetlights, damaged pavements, overflowing bins, and maintenance issues. Residents submit reports with locations and optional photos; administrators manage repairs, priorities, city-service correspondence, and a Gemini-powered AI assistant. The interface uses Polish labels.
 
 ## Run locally
 
@@ -12,19 +12,101 @@ python app.py
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000/). Restart the Python process after backend updates, then refresh the browser. Startup adds missing database tables and columns without deleting existing reports or accounts. On Windows, startup logs use UTF-8, including when redirected to a file.
 
-## Top navigation
+## Run with Docker
 
-All blue **CR** logo badges use a fixed 32 × 32 px square with rounded corners and centered initials on the login page and in the top navigation, including on narrow screens.
+Docker Compose starts three services, each with its own Dockerfile.
 
-Navigation stays at the top while scrolling. Desktop screens show the available navigation links, account profile, and **Wyloguj się** (Log out) in one row. Residents can open their reports or submit a problem; administrators can switch between the dashboard, city correspondence, and AI assistant.
+| Service | Dockerfile | Purpose |
+| --- | --- | --- |
+| frontend | Dockerfile.frontend | Nginx serves static files and forwards API requests |
+| backend | Dockerfile.backend | Python 3.13 application with PostgreSQL support |
+| database | Dockerfile.database | PostgreSQL 17 with persistent storage |
 
-At widths up to 1050 px, use **Menu** to show or hide the links and account controls. The button supports Enter and Space; Escape closes the menu and returns focus to the button. Choosing a section or opening the report form also closes the menu. The logo and Menu button stay visible above the page content.
+Install Docker with Compose support (Docker Desktop with Linux containers on Windows), then run from the project directory.
+
+```powershell
+docker compose up --build --wait --remove-orphans
+docker compose ps
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000/). Only the frontend port is published, bound to localhost. Backend and database communicate over the Compose network. Stop any other server using port 8000 first. Startup waits for database and backend health checks.
+
+PostgreSQL starts with a fresh database in the `cityreport_postgres_data` volume. Existing SQLite databases, including the previous Docker `cityreport_data` volume, remain separate and are not automatically imported. Data survives container recreation and `docker compose down`. The command `docker compose down -v` deletes the PostgreSQL volume.
+
+Optional settings belong in a local `.env` file, excluded from Git and Docker images.
+
+```dotenv
+POSTGRES_PASSWORD=cityreport-local
+GEMINI_API_KEY=your-key
+GEMINI_MODEL=gemini-3.5-flash-lite
+CITYREPORT_RESIDENT_PASSWORD=CityReport123!
+CITYREPORT_ADMIN_PASSWORD=CityReportAdmin123!
+CITYREPORT_PHOTON_URL=https://photon.komoot.io
+```
+
+Omit settings to use application defaults. Use a URL-safe PostgreSQL password because Compose includes it in `DATABASE_URL`. Set it before the first database startup. Changing it later also requires updating the database user's password. Demo account passwords are set only when their password hashes are missing. Gemini needs a valid API key and internet access. Maps and address lookup also use external services.
+
+```powershell
+docker compose logs --tail 50 backend
+docker compose exec backend python dev.py --help
+docker compose down
+```
+
+Rebuild after source or configuration changes using the startup command above. To run the existing SQLite regression suite inside the backend image from PowerShell, disable the PostgreSQL connection and frontend delegation for that test process.
+
+```powershell
+docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
+```
+
+The SQLite suite has 69 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+
+```powershell
+Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
+```
+
+Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_HOST` defaults to `127.0.0.1`, and `CITYREPORT_DATA_DIR` defaults to the project directory. A custom data directory must exist and be writable. For PostgreSQL outside Docker, install `requirements.txt` and set `DATABASE_URL`. `CITYREPORT_FRONTEND=1` delegates HTML delivery to Nginx and is enabled only in the backend image.
+
+## CI and CD
+
+GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
+
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 69 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+
+`compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
+
+```powershell
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml up --build --wait --wait-timeout 180
+Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml exec -T backend python -
+docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
+```
+
+**CD delivery** runs after successful CI for a push to `prod`, the release branch used when these workflows were added. Pull requests, failed runs, and manually dispatched CI runs do not publish images. CI saves the three tested images as an artifact, and CD downloads that artifact from the successful run. CD uses the repository's `GITHUB_TOKEN` with `packages: write` to publish them to GitHub Container Registry without rebuilding. No Docker Hub account or registry password secret is needed.
+
+For this repository the published images are `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend`, and `ghcr.io/backgroundshell/city-report-database`. Each receives `sha-<full-commit-SHA>` and `prod` tags. The commit tag identifies the source revision, and `prod` tracks the latest delivered images. Only Linux AMD64 images are built. The image references are listed in the CD job summary.
+
+Commit both workflows to the GitHub default branch (`main`) as well as the release branch. GitHub requires the CD `workflow_run` workflow to exist on the default branch. Actions and package publishing must be allowed in the repository or organization settings. Existing packages may also need to grant this repository Actions access. The workflow files pin third-party actions to commit hashes.
+
+Cloud deployment is pending selection of the hosting service and target. The current CD workflow publishes images and does not deploy to a server or create cloud resources. No hosting credentials are included in the repository. Local validation covers workflow linting, JavaScript syntax, the regression suite, Docker builds, and integration checks. A GitHub-hosted run and registry publication require the workflows to be committed and pushed.
+
+References are available in the [GitHub image publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run), and [Compose merge documentation](https://docs.docker.com/reference/compose-file/merge/).
+
+## Dashboard appearance and navigation
+
+The page structure follows the [Themesberg Figma Admin Dashboard template](https://themesberg.com/product/figma/admin-dashboard-template). The exact linked Figma node could not be inspected, so the author's published preview and dashboard examples guide the layout. The application retains its original blue and dark navy palette. Inter is hosted locally with its license in `static/fonts/LICENSE.txt`. Shared visual rules are in `static/dashboard.css`, and dashboard interactions are in `static/workspace.js`.
+
+The desktop shell has a fixed sidebar with section icons, a report count, and links to the dashboard, reports, map, city correspondence, assistant, and audit history. The sticky header contains the 32 × 32 px **CR** logo, report search, account profile, and logout. Search covers only reports visible to the signed-in user and opens report details. It is hidden on phones. Administrator report search and status filtering remain available in the report workspace on phones.
+
+The administrator dashboard starts with an accessible activity chart for the last 14 local calendar days and a list of the five latest reports. Both use actual report records. Zero days remain zero. Four summary cards show report totals and status counts. The report workspace includes title/address/number/category search, a status filter, existing sorting, and editable status and priority controls. The map and category summary follow in two columns, followed by audit history.
+
+The resident page puts status summaries and the report list first, with a guide and submission button alongside. Report details separate the description and photo documentation from a case information sidebar. Submission forms group problem details, location, and photo upload with a separate action footer. City correspondence uses a combined inbox and conversation panel. The assistant has a prompt sidebar and a conversation area with its own composer. Sign-in uses a centered card.
+
+At widths up to 1050 px, **Menu** expands section links and account controls. Enter and Space activate it. Escape closes it and restores focus. Choosing a section or opening the report form also closes it. Sidebar shortcuts to reports, map, and audit history navigate to the corresponding dashboard panel and focus its heading.
 
 ## Responsive layout
 
-Resident and administrator pages fill the available width below the top navigation, including on ultrawide monitors. Tablet and mobile layouts use smaller page padding and stack panels vertically. Maps automatically resize with the window without changing the zoom level.
+Content is limited to 1800 px on wide monitors. Smaller screens stack the dashboard panels, inbox, assistant, and case details. At widths up to 650 px, summary cards form two columns and administrator report rows become labeled cards with visible status and priority controls. Forms use one column, inputs use 16 px text, and principal mobile actions are at least 44 px tall. Categories scroll within their panel. Long dialogs scroll internally and lock background scrolling.
 
-To verify, resize the browser to 390, 950, 1440, 2560, and 3840 px. Check the resident dashboard, administrator dashboard, city correspondence, AI assistant, and report details: content should extend to both page paddings, with wide tables scrolling inside their panels. On smaller screens, check the menu with pointer and keyboard, including closing it after navigation. Scroll the page and confirm the top bar stays visible without covering the page heading.
+Verify at 320, 390, 768, 1024, and 1440 px. Check both account roles, each administrator section, report details, resident submission, city compose, and sign-in. Confirm there is no horizontal page overflow. Check report search, empty search results, status filtering, sorting, status save, and summary updates. Check sidebar shortcuts, keyboard navigation, Escape, and focus restoration. Reduced-motion preferences disable transitions.
 
 ## Categories
 
@@ -59,13 +141,15 @@ The selected order stays active when navigating within the app or saving status 
 
 The **Nowe zgłoszenie** (New report) dialog is up to 800 px wide and fits smaller screens with space around its edges.
 
-In the report form, enter a street and city, click **Szukaj** (Search), and choose an address if several matches appear. You can also click the map or use **Użyj mojej lokalizacji (GPS)**. GPS requires browser permission and HTTPS or localhost. A selected point can be saved even if no nearby address is available. The form shows the nearest address while preserving the exact coordinates you selected.
+In the report form, enter a street and city, click **Szukaj** (Search), and choose an address if several matches appear. You can also click the map or use **Użyj mojej lokalizacji (GPS)**. GPS requires browser permission and HTTPS or localhost. A selected point can be saved even if no nearby address is available. The form shows the nearest address in the address field and at the pin while preserving the exact coordinates you selected.
 
 In report details, **Otwórz lokalizację na mapie** opens an interactive map inside CityReport. Close it with the close button or Esc to return to the report.
 
-The administrator map includes reports from all residents. Pins show report status; a numbered pin groups reports at identical coordinates. Nearby points with different coordinates remain separate pins. Click a pin to open its report list, or **Pokaż wszystkie** to fit all reports. Reports without coordinates are listed below the map. Saved priorities appear in report popups.
+When a resident selects a photo in **Zgłoś problem w mieście**, the form shows a thumbnail preview. After submission, the uploaded photo is displayed under **Zdjęcie problemu** on the report details page. Reports without a photo show a clear empty-state message.
 
-The dashboard map grows with window height: 65% of the viewport height on desktop (420–900 px), and 60% on screens up to 650 px wide (360–520 px). Resize the window vertically to check the height adjustment; map controls and markers remain usable after resizing or opening the navigation menu.
+The administrator map includes reports from all residents. Individual pins show report status; a numbered pin groups reports at identical coordinates. Nearby points with different coordinates remain separate pins. Click a pin to open its report list, or **Pokaż wszystkie** to fit all reports. Reports without coordinates are listed below the map. Saved priorities appear in report popups.
+
+The dashboard map is 300 px tall and sits next to category summaries on desktop. On phones these panels stack. Resize the window to check the map, controls, and markers after resizing or opening navigation.
 
 Map tiles come from OpenStreetMap. The backend sends address searches and selected points to Photon. Set `CITYREPORT_PHOTON_URL` to use your own Photon instance.
 
@@ -116,11 +200,19 @@ Run these commands from the project directory:
 | Delete audit entry 12 | `python dev.py delete-log-entry 12` |
 | Clear the audit log | `python dev.py clear-log` |
 
-Replace IDs with numbers shown in the application. Report deletion is audited and preserves accounts and categories. Audit cleanup permanently removes the selected log entries. Refresh the page after running a command.
+Replace the example ID with the report number from the dashboard or the entry number from the audit log. Report deletion is audited and preserves accounts and categories. Audit cleanup permanently removes the selected log entries. Refresh the page after running a command.
 
 ## Sign-in
 
-Demo accounts:
+On the sign-in page, choose **Utwórz konto** (Create account) to register with a name, email address, password, and repeated password. New passwords must contain 8–128 characters, an uppercase letter, a lowercase letter, a decimal digit, and a punctuation character or symbol such as `%`, `@`, or `!`. Spaces alone do not satisfy the special-character requirement. A live checklist shows the requirements, and the backend enforces them even when the form is bypassed. Existing accounts can continue signing in with their saved passwords.
+
+Names must contain 1–100 characters and email addresses at most 254 characters. Successful registration signs you in automatically. New accounts always receive the resident role and initially have no reports.
+
+The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed. Emails are trimmed and converted to lowercase. Duplicate emails are rejected regardless of capitalization, including simultaneous registration attempts. Submitted role fields cannot grant administrator access. The endpoint returns HTTP 201 and a session cookie on success, HTTP 400 for invalid fields, and HTTP 409 for an existing email.
+
+Verify registration on desktop and at 320–390 px. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
+
+The sign-in screen lists these demo accounts.
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -129,57 +221,50 @@ Demo accounts:
 
 The login page includes buttons that fill these demo credentials. Residents see their own reports; administrators can access all reports, city communication, and AI. **Wyloguj się** ends the session. Sessions expire after 12 hours.
 
-Passwords use PBKDF2 hashes and sessions use HttpOnly cookies. Before the first initialization of demo passwords, you can set `CITYREPORT_RESIDENT_PASSWORD` and `CITYREPORT_ADMIN_PASSWORD`. Changing those variables later does not overwrite saved passwords. The login hints describe the default demo passwords.
+Passwords use PBKDF2 hashes and sessions use HttpOnly cookies. Startup adds passwords to existing demo accounts and preserves their reports. Before the first initialization of demo passwords, you can set `CITYREPORT_RESIDENT_PASSWORD` and `CITYREPORT_ADMIN_PASSWORD`. Changing those variables later does not overwrite saved passwords. The login hints describe the default demo passwords.
 
-## Local AI configuration
+## Gemini chat and photo analysis
 
-The backend uses an OpenAI-compatible `/v1/chat/completions` server. Defaults are LM Studio at `http://127.0.0.1:1234/v1`, the `qwen2.5-vl-7b-instruct` model for photos, and `openai/gpt-oss-20b` for administrator chat and priority analysis.
+Administrator chat, priority suggestions, similarity analysis and photo descriptions use one Google Gemini model. The default model is `gemini-3.5-flash-lite`. To select another Gemini model that supports image input and structured output, set `GEMINI_MODEL` before starting CityReport. The backend calls Google's [OpenAI-compatible Gemini API](https://ai.google.dev/gemini-api/docs/openai).
 
-Example configuration for Ollama photo analysis:
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey). Stop any running CityReport server. In PowerShell, enter the key at the hidden prompt and start the backend in the same terminal:
 
 ```powershell
-$env:LOCAL_LLM_BASE_URL = "http://127.0.0.1:11434/v1"
-$env:LOCAL_LLM_MODEL = "llama3.2-vision"
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'GEMINI_API_KEY' -AsSecureString)).Password
 python app.py
 ```
 
-Configure chat independently:
+Open **Asystent AI** and ask about an existing report number. The reply shows the configured model and links to reports it mentions. The backend sends the current report snapshot, the question and recent conversation history to Google. A missing key produces a setup message in chat.
 
-```powershell
-$env:LOCAL_CHAT_LLM_BASE_URL = "http://127.0.0.1:1234/v1"
-$env:LOCAL_CHAT_LLM_MODEL = "openai/gpt-oss-20b"
-python app.py
-```
-
-`LOCAL_LLM_BASE_URL` and `LOCAL_LLM_MODEL` configure photo analysis. If `LOCAL_CHAT_LLM_BASE_URL` is unset, chat uses the photo server URL with its own chat model. For Ollama chat, also set `LOCAL_CHAT_LLM_MODEL` to an installed text model. Use model identifiers available on your server and restart the application after changing variables.
-
-The application passes the model ID with each request and waits up to 180 seconds. Model loading and switching are handled by the local server; LM Studio's [JIT loading and Auto-Evict](https://lmstudio.ai/docs/developer/core/ttl-and-auto-evict) support automatic switching. Start the server and make both models available before using AI features.
-
-If the server requires authentication, set `LOCAL_LLM_API_KEY`. It is sent only by the backend in the `Authorization` header and is not exposed to the browser.
+When a resident selects **Zaproponuj opis ze zdjęcia** or submits a photo with an empty description, the backend sends the photo to Google Gemini. Submitting a photo with a written description skips automatic analysis. Photo requests use the same `GEMINI_API_KEY` and `GEMINI_MODEL` as chat.
 
 ## Administrator AI assistant
 
-Open **Asystent AI** while signed in as an administrator. Unauthenticated chat requests return 401; resident requests return 403.
+Open **Asystent AI** while signed in as an administrator. The chat is hidden from residents. Requests to `/api/ai/chat` return 401 without a session and 403 for resident accounts.
 
-Each question receives a fresh database snapshot containing report IDs, titles, descriptions, addresses, coordinates, categories, saved priorities, statuses, and dates. Photos, password hashes, and sessions are excluded. The model receives the last six conversation exchanges; the current snapshot takes precedence over older discussion. Single-report priority analysis receives only the selected report.
+Ask “Czego dotyczy zgłoszenie #1?” using an existing report number. When a reply mentions that number, a link below the answer shows the report title and status. Select it to open the report, then use **← Asystent AI** to return to the conversation.
 
-Ask about reports, request summaries, or ask which issues should be handled first. **Nowa rozmowa** resets browser conversation history. Refreshing clears conversation history but keeps saved priorities. The full report descriptions must fit the selected model's context window; reports are not silently omitted. Data goes to the configured chat server, which is local by default.
+The browser sends `"ui": "a2ui"` to `POST /api/ai/chat`. Each successful response contains an `a2ui` array with one complete surface from the CityReport catalog (`urn:cityreport:chat:v1`). The backend builds Markdown replies, report links and interactive priority reviews from the model answer and the current report snapshot. API clients can omit `ui` to receive the original text or analysis response. [A2UI v0.9.1 protocol](https://a2ui.org/specification/v0.9.1-a2ui/)
+
+Each question receives a fresh SQLite snapshot containing report IDs, titles, descriptions, addresses, coordinates, categories, saved priorities, statuses, and dates. Photos, password hashes, and sessions are excluded. The model receives the last six conversation exchanges; the current snapshot takes precedence over older discussion. Single-report priority analysis receives only the selected report.
+
+Use a suggested question or type your own, such as “Czego dotyczą nowe zgłoszenia?”, “Co opisano w zgłoszeniu #1?” or “Które problemy warto obsłużyć najpierw?”. Approve suggested priorities with **Zapisz wybrane** or **Zapisz wszystkie**. **Nowa rozmowa** resets browser conversation history. Refreshing clears the history and keeps saved priorities. If Gemini is unavailable, the chat shows an error and lets you retry. All report descriptions must fit the model’s context window. The application does not silently omit reports.
 
 ### Structured priority and similarity analysis
 
-**Zaproponuj priorytety** uses `/api/ai/chat` with `mode: "prioritize"` and [JSON Schema structured output](https://lmstudio.ai/docs/developer/openai-compat/structured-output). The response contains a `summary` and a `reports` array with `id`, `priority`, and a short Polish `reason`. The backend requires one valid result per selected report and rejects incomplete responses, duplicates, unknown IDs, or invalid levels as a whole (HTTP 502).
+**Zaproponuj priorytety** uses `/api/ai/chat` with `mode: "prioritize"` and requests [JSON Schema structured output](https://ai.google.dev/gemini-api/docs/structured-output) through `response_format`. By default it analyses unresolved reports. An explicit selection can include resolved reports. The analysis contains a `summary` and a `reports` array with `id`, `priority` (`critical`, `high`, `medium`, `low`), and a short Polish `reason`. The backend checks the structure and text lengths, requires one valid result per selected report and rejects incomplete responses, duplicates, unknown IDs, or invalid levels as a whole (HTTP 502).
 
-Results are enriched with database metadata and shown as cards from Critical to Low. Missing metadata has fallback labels, and AI text is rendered as text rather than HTML. Approve a subset with **Zapisz wybrane**, or all remaining suggestions with **Zapisz wszystkie**. The server accepts only report IDs belonging to its validated proposal; selected saves use `/api/ai/priorities/apply-selected`, which requires an explicit, nonempty selection. The older `/api/ai/priorities/apply` endpoint still supports applying all remaining suggestions. If there are no reports to analyse, the model is not called. An analysis without suggestions has no save controls; unchecking every result disables Save selected while Save all remains available.
+Results are enriched with the title, category, address and status from the database and shown as colour-coded cards from Critical to Low. Missing metadata has fallback labels, and the cards insert AI text using `textContent`. Approve a subset with **Zapisz wybrane**, or all remaining suggestions with **Zapisz wszystkie**. The server accepts only report IDs belonging to its validated proposal; selected saves use `/api/ai/priorities/apply-selected`, which requires an explicit, nonempty selection. The older `/api/ai/priorities/apply` endpoint still supports applying all remaining suggestions. If there are no reports to analyse, the model is not called. An analysis without suggestions has no save controls; unchecking every result disables Save selected while Save all remains available.
 
-Requests such as “Show similar reports and assign priorities” automatically select `similar` mode. Other assignment requests select `prioritize`; ordinary explanations and questions remain conversational.
+Typed requests such as “Pokaż podobne zgłoszenia i dodaj im priorytety” or “give me only simular reports and add priorityes for them” automatically select `similar` mode on the same endpoint. Other assignment requests select `prioritize`. Ordinary explanations and questions remain conversational. The browser chooses the cards using the mode returned by the backend.
 
-Similarity analysis uses unresolved reports and must be supported by their descriptions. Category alone is insufficient. Descriptions without at least two words of three letters are excluded. Each result includes a priority, mutual `similar_to` references, and `evidence` copied from its own description. The backend verifies IDs, mutual relationships, and quoted evidence. No supported matches produces an empty list. These checks validate evidence origin; administrators still review the model's judgement. Priorities for the returned matching reports can be saved with the same approval button.
+Similarity analysis uses unresolved reports and must be supported by their descriptions. Category alone is insufficient. Descriptions without at least two words of three letters are excluded. Each result includes a priority, mutual `similar_to` references, and `evidence` copied from its own description. The backend verifies IDs, mutual relationships, and quoted evidence. The cards show the related report IDs and the quoted evidence. If there are no supported matches, the assistant returns an empty list with an explanation. These checks validate evidence origin; administrators still review the model's judgement. Priorities for the returned matching reports can be saved with the same approval button.
 
-Ordinary answers support basic Markdown: tables, emphasis, headings, lists, quotes, code, and links. Wide tables and code can scroll horizontally. Raw HTML remains text, images are not loaded, and links are restricted to HTTP, HTTPS, and email. JSON-wrapped ordinary text from model presets is unwrapped before rendering. Connection, loading, and authentication failures produce readable errors without exposing upstream error bodies or API keys; expired app sessions return to login.
+Ordinary questions and prompts return text without a required JSON Schema. The backend unwraps JSON-wrapped text before rendering. The local DOM renderer supports Markdown tables, emphasis, headings, lists, quotes, code, and links without extra dependencies. Wide tables and code scroll horizontally. Raw HTML appears as text, images are not loaded, and links are restricted to HTTP, HTTPS, and email. User messages stay plain text. Analysis results stay in conversation history as readable text for follow-up questions. Gemini connection, quota, and authentication failures return Polish messages (HTTP 503) without exposing upstream error bodies or API keys. An expired app session (HTTP 401) returns the user to sign-in.
 
 ## Verification
 
-Run the tests without a live model:
+Run the tests for permissions, context freshness and error handling without a live model. They cover malformed JSON, missing results, unknown report IDs, all priority levels, empty results and authorization failures.
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -189,23 +274,28 @@ Browser checks:
 
 1. Submit a resident report with a location and optional photo. Verify that it opens on the in-app map.
 2. Change its priority manually as an administrator and refresh to confirm persistence. Sign in as the resident and verify that report cards and details still show repair status without priority information, and that report API responses omit priority fields.
-3. Generate three AI suggestions, approve only the first and third, and verify the second report remains unchanged. Then approve the remaining suggestion or use Save all, and check persistence.
+3. Set the Gemini key, start `python app.py`, sign in as an administrator and open **Asystent AI**. Select **Zaproponuj priorytety** and check the order and reasons. Generate three AI suggestions, approve only the first and third, and verify the second report remains unchanged. Then approve the remaining suggestion or use Save all, and check persistence.
 4. Change a selected report after analysis and verify that its save is rejected without partial updates. Change only an unchecked report and verify it does not block saving other suggestions.
-5. Check report cards, map popups, AI cards, and the city conversation view at a narrow viewport such as 390 px.
-6. Test photo suggestions with the vision model and chat/priority analysis with the chat model.
-7. Stop the model server and verify that a failed analysis preserves saved priorities and can be retried.
-8. In **Wszystkie zgłoszenia**, check both directions for each sort field. Change a status or priority while sorting by that field and confirm the correct report is updated and moves to its new position. Check the sorting control at 390 px and verify that report links still open the correct details.
-9. Open **Zgłoś problem** and check that the category selector includes the configured default categories, with separate **Droga** and **Chodnik** options. Submit a report in each and verify its label in report details and the administrator's read-only category list. Restart the backend and check that categories are not duplicated, the old **Droga i chodnik** option is absent, and migrated reports keep their IDs and content.
+5. Ask an ordinary question such as “Co opisano w zgłoszeniu #1?” and then ask about the previous analysis. Both replies should be conversational.
+6. Check report cards, map popups, AI cards, and the city conversation view at a narrow viewport such as 390 px.
+7. In the report form, add a photo and select **Zaproponuj opis ze zdjęcia**. Check the photo suggestion from Gemini, then ask a chat question and check the Gemini model name beside the answer.
+8. Start the backend without a Gemini key and verify the chat setup message. Restart with the key and retry the analysis.
+9. Type “give me only simular reports and add priorityes for them”. Check that each matched report shows its priority, related IDs and quoted evidence. When the descriptions provide insufficient evidence, expect an explanation and an empty list.
+10. In **Wszystkie zgłoszenia**, check both directions for each sort field. Change a status or priority while sorting by that field and confirm the correct report is updated and moves to its new position. Check the sorting control at 390 px and verify that report links still open the correct details.
+11. Open **Zgłoś problem** and check that the category selector includes the configured default categories, with separate **Droga** and **Chodnik** options. Submit a report in each and verify its label in report details and the administrator's read-only category list. Restart the backend and check that categories are not duplicated, the old **Droga i chodnik** option is absent, and migrated reports keep their IDs and content.
 
 Static assets have versioned URLs and require cache revalidation. Restart the backend and refresh the browser after updates.
 
 ## Demonstration walkthrough
 
 1. Sign in as a resident and select **Zgłoś problem**.
-2. Add a photo and location; write a description or request an editable AI suggestion.
-3. Submit the report and inspect its saved status.
-4. Sign in as an administrator, update repair status and priority, and inspect the audit log.
-5. Review and save AI priority proposals, then refresh to confirm persistence.
+2. Add a photo and location. To review a Gemini suggestion before submitting, select **Zaproponuj opis ze zdjęcia** and edit the result if needed. You can also write your own description or submit the photo with an empty description for automatic generation.
+3. Open the submitted report in your list and check its repair status.
+4. Sign in as an administrator, update the repair status and inspect the entry in `audit_log`.
+5. Change a priority manually, then open **Asystent AI**, review its proposals and save the selected priorities. Refresh to confirm the saved values.
 6. Create a local city case and record a demo reply or repair update.
+7. Sign back in as the resident. Confirm that report cards and details show the repair status and that resident API responses omit priority fields.
 
-The application provides separate resident and administrator views, REST endpoints, a relational SQLite database, location maps, local city-service correspondence, saved priorities, and backend AI for photo descriptions and administrator analysis.
+## Implemented features
+
+Residents submit reports and track their repair status. Administrators have access to all reports, statuses, saved priorities, categories, maps, the audit log and local city-service correspondence. The backend uses REST endpoints and a relational SQLite database. Gemini suggests editable photo descriptions and handles administrator chat and report analysis.
