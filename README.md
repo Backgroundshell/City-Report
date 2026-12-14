@@ -56,10 +56,10 @@ docker compose down
 Rebuild after source or configuration changes using the startup command above. To run the existing SQLite regression suite inside the backend image from PowerShell, disable the PostgreSQL connection and frontend delegation for that test process.
 
 ```powershell
-docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -W ignore::ResourceWarning -m unittest discover -s tests
+docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-The SQLite suite has 104 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 109 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -71,7 +71,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 104 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 10 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 109 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 12 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -308,7 +308,7 @@ Ordinary questions and prompts return text without a required JSON Schema. The b
 
 ## Verification
 
-The complete regression set contains 104 Python tests and 10 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, and photo description success/failure.
+The complete regression set contains 109 Python tests and 12 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, and photo description success/failure.
 
 In a Python 3.13 environment, install and run the browser checks separately.
 
@@ -360,6 +360,10 @@ Residents submit reports and track their repair status. Administrators have acce
 
 The audit findings and complete changed-file inventory are in [AUDIT.md](AUDIT.md). Only local files and isolated test services were changed. Git and GitHub writes, production deployment, and live AWS changes remain under the user's control.
 
+Read-only inspection confirmed that the public main tree includes `cityreport.db` and `projektflow.db`. New SQLite snapshots and sidecar files are ignored, but ignore rules do not remove already tracked or published files. The owner must review those snapshots and manage any repository/history cleanup while retaining private copies of needed data.
+
+Docker contexts explicitly exclude database snapshots, sidecars and dumps even inside permitted source directories. Run `python docker/verify_context.py` with Docker available to test those exclusions using synthetic files; CI runs the same check.
+
 New photographs must be valid JPEG, PNG, WebP or GIF images, at most 8 MiB and 25 megapixels. Pillow verifies actual content and declared MIME type before storage or Gemini forwarding. Existing photographs and database rows are preserved. The frontend rejects unsupported or oversized files while keeping the description draft. Reports require a title of 1–160 characters, a description of 1–6000 characters (or a photo for Gemini generation), an address of 1–250 characters, and an existing category. Category names are limited to 80 characters and colors to `#RRGGBB`. Status updates require an existing report and a supported status.
 
 JSON bodies are limited to 12 MiB. Browser POST requests with a different Origin are rejected, and cookie-authenticated requests still require JSON. Production cookies use Secure, HttpOnly and SameSite=Strict; local HTTP remains available. Nginx preserves the forwarded Host port for same-origin validation behind Caddy. CSP, framing and MIME headers and static-file restrictions apply without exposing keys. Database connections close after requests.
@@ -369,3 +373,25 @@ CD accepts only successful, same-repository push runs on main. Existing SHA tags
 Container builds install available OS security updates. The backend runtime omits pip and unused build tools after installing requirements; rebuild the image to change dependencies. PostgreSQL remains version 17 and retains the same storage path and volume identity; its entrypoint drops privileges with Alpine su-exec instead of the vulnerable bundled Go helper. The local Trivy scan found no advisories in the final frontend/database images and no Python package advisories, but 11 high backend OS advisories (47 package findings) still have no fixed vendor version listed. Full scanner output is retained under `.artifacts/audit/`; this does not establish that production is patched.
 
 The custom-format PostgreSQL archive was restored into a separate disposable database and compared with its source. A rollback to a previous SHA changes application images only and cannot undo schema or data changes. Keep verified backups outside the server using existing storage and retain the previous SHA. The active AWS volume, Caddy configuration, firewall, live Gemini credentials and backup retention still require owner review. Never use volume-removal commands against the production project.
+
+## Reproduce the complete CI pipeline locally
+
+From the project directory in PowerShell, with Docker Desktop running Linux containers:
+
+```powershell
+powershell -NoProfile -File .\scripts\validate-local-ci.ps1
+```
+
+The default validation runs two fresh Ubuntu 24.04 environments. It uses Python 3.13.18 and Node.js 24.24.0 pinned in `.python-version` and `.node-version`, Playwright 1.60.0 with headless Chromium and Linux dependencies, and actionlint 1.7.12. CI reads the same SDK version files. The toolchain image may reuse its build layers; project packages and browsers are installed without a shared package cache in each new runner, and all three application images are rebuilt with `--no-cache --pull` in separate disposable Docker engines.
+
+The launcher copies an allowlisted snapshot without `.git`, private environments, keys, existing databases, Python caches, virtual environments or other local artifacts. It checks source credential patterns and fingerprints any existing local SQLite databases. The test engines use unique isolated networks, mount no host Docker socket or application volumes, and publish no host ports. Docker must support privileged Linux containers for these temporary engines. The command downloads public tooling/dependencies and stores sizeable image archives and browser traces locally; it does not deploy, publish images or perform Git/GitHub operations.
+
+Each pipeline checks dependency advisories, all 109 Python tests, JavaScript and Bash syntax, all 12 browser cases, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
+
+Clean run 1 additionally executes ten consecutive complete browser suites as separate Python processes, with no automatic retries. Each test has its own temporary database, server and provider state. Browser requests permit only the fixture server and mocked map tiles; Gemini/location responses are mocked. Unexpected external traffic, JavaScript errors, unhandled rejections, server exceptions and leaked database connections fail the tests. Report-card interactions wait for fonts and use normal locator actionability for scrolling, mouse and touch; no forced clicks or CSP bypass are used.
+
+Browser diagnostics contain screenshots, Playwright traces, console/error JSON and test logs from synthetic fixtures only. A separate diagnostic self-test intentionally fails one synthetic case, then requires its artifacts and complete cleanup; this is separate from the required application suites. A real failure still fails validation. Artifacts, installed dependency versions, the source manifest and PASS markers are under `.artifacts/local-ci/<run-id>/`. Review per-stage logs when a run fails; failed or interrupted runs do not count toward acceptance.
+
+`-CleanRuns` and `-BrowserRuns` can change the number of repeated environments/suites; their defaults are 2 and 10. `-SnapshotOnly` creates just the sanitized source snapshot. These options do not skip any cases inside the normal full browser suite. The current CI repair report is [CI_VALIDATION.md](CI_VALIDATION.md); continuation status is in [codex.md](codex.md).
+
+Verified on 14 December 2026: both clean pipelines passed (109 Python tests and 12 browser tests each), plus ten consecutive additional 12-test browser suites. The exact results, preservation checks and remaining verification limits are in [CI_VALIDATION.md](CI_VALIDATION.md).

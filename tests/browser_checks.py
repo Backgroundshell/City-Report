@@ -12,9 +12,12 @@ import struct
 import sys
 import tempfile
 import threading
+import traceback
 import unittest
 from unittest.mock import patch
 import urllib.error
+from urllib.parse import urlsplit
+import warnings
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -33,84 +36,141 @@ def image_fixture():
 class InterfaceChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
         cls.environment = patch.dict(os.environ, {
             "DATABASE_URL":"", "CITYREPORT_FRONTEND":"", "GEMINI_API_KEY":"browser-only-fake-key",
             "CITYREPORT_ADMIN_PASSWORD":"CityReportAdmin123!", "CITYREPORT_RESIDENT_PASSWORD":"CityReport123!",
         })
         cls.environment.start()
-        cls.database = patch.object(app, "DB_PATH", Path(cls.temp.name) / "browser.db")
-        cls.database.start()
+        cls.addClassCleanup(cls.environment.stop)
+        cls.playwright = sync_playwright().start()
+        cls.addClassCleanup(cls.playwright.stop)
+        cls.browser = cls.playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.contexts = []
+        self.errors = []
+        self.console = []
+        self.network_errors = []
+        self.server_errors = []
+        self.diagnostic_errors = []
+        self.screenshots = set()
+        warning_guard = warnings.catch_warnings(record=True)
+        self.resource_warnings = warning_guard.__enter__()
+        warnings.simplefilter('always',ResourceWarning)
+        self.addCleanup(warning_guard.__exit__,None,None,None)
+        self.addCleanup(self.finish_test)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        database = patch.object(app,'DB_PATH',Path(self.temp.name)/'browser.db')
+        database.start()
+        self.addCleanup(database.stop)
         app.init_db()
-        cls.images = []
-        cls.vision_error = False
+        self.images = []
+        self.vision_error = False
         def provider(request, **kwargs):
             if not request.full_url.startswith(app.GEMINI_BASE_URL):
                 raise AssertionError("Unexpected upstream request")
             data = json.loads(request.data)
             for message in data["messages"]:
                 if isinstance(message["content"], list):
-                    cls.images.extend(part["image_url"]["url"] for part in message["content"] if part["type"] == "image_url")
-            if cls.vision_error:
+                    self.images.extend(part["image_url"]["url"] for part in message["content"] if part["type"] == "image_url")
+            if self.vision_error:
                 raise urllib.error.HTTPError(request.full_url, 429, "private provider detail", {}, io.BytesIO(b"private"))
             return io.BytesIO(json.dumps({"choices":[{"message":{"content":"Uszkodzona nawierzchnia wymaga naprawy."},
                                                      "finish_reason":"stop"}]}).encode())
-        cls.upstream = patch.object(app.urllib.request, "urlopen", side_effect=provider)
-        cls.upstream.start()
-        cls.locations = patch.object(app, "lookup_location", return_value=[
+        upstream = patch.object(app.urllib.request, "urlopen", side_effect=provider)
+        upstream.start()
+        self.addCleanup(upstream.stop)
+        locations = patch.object(app, "lookup_location", return_value=[
             {"address":"Test location", "latitude":50.07, "longitude":19.95}
         ])
-        cls.locations.start()
-        cls.server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.base = "http://127.0.0.1:" + str(cls.server.server_port)
-        cls.playwright = sync_playwright().start()
-        cls.browser = cls.playwright.chromium.launch()
+        locations.start()
+        self.addCleanup(locations.stop)
+        owner = self
+        class FixtureServer(app.ThreadingHTTPServer):
+            daemon_threads = False
+            def handle_error(self,request,client_address):
+                owner.server_errors.append(traceback.format_exc())
+        self.server = FixtureServer(('127.0.0.1',0),app.Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.playwright.stop()
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join()
-        cls.locations.stop()
-        cls.upstream.stop()
-        cls.database.stop()
-        cls.environment.stop()
-        gc.collect()
-        cls.temp.cleanup()
+    def close_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=10)
+        self.assertFalse(self.thread.is_alive(),'Fixture HTTP server did not stop')
 
-    def setUp(self):
-        self.contexts = []
-        self.errors = []
-        self.screenshots = set()
-
-    def tearDown(self):
+    def close_context(self,context,index):
         directory = os.getenv('CITYREPORT_BROWSER_ARTIFACTS')
-        for index, context in enumerate(self.contexts):
+        try:
             if directory:
                 path = Path(directory)
                 path.mkdir(parents=True, exist_ok=True)
                 stem = self._testMethodName + '-' + str(index)
                 if context.pages:
-                    context.pages[-1].screenshot(path=str(path / (stem + '.png')), full_page=True)
-                context.tracing.stop(path=str(path / (stem + '.zip')))
+                    try:
+                        context.pages[-1].screenshot(path=str(path / (stem + '.png')),full_page=True,timeout=5000)
+                    except Exception as error:
+                        self.diagnostic_errors.append('Screenshot: '+str(error))
+                try:
+                    context.tracing.stop(path=str(path / (stem + '.zip')))
+                except Exception as error:
+                    self.diagnostic_errors.append('Trace: '+str(error))
+        finally:
             context.close()
+
+    def finish_test(self):
+        gc.collect()
+        leaks = [str(item.message) for item in self.resource_warnings if item.category is ResourceWarning]
+        directory = os.getenv('CITYREPORT_BROWSER_ARTIFACTS')
+        if directory:
+            path = Path(directory)
+            path.mkdir(parents=True,exist_ok=True)
+            (path/(self._testMethodName+'-errors.json')).write_text(json.dumps({
+                'page_errors':self.errors,'console':self.console,'unexpected_network':self.network_errors,
+                'server_errors':self.server_errors,'diagnostic_errors':self.diagnostic_errors,
+                'resource_warnings':leaks},indent=2),encoding='utf-8')
         self.assertEqual(self.errors, [])
+        self.assertEqual(self.network_errors, [])
+        self.assertEqual(self.server_errors, [])
+        self.assertEqual(self.diagnostic_errors, [])
+        self.assertEqual(leaks, [])
+
+    def route_request(self,route):
+        url = urlsplit(route.request.url)
+        if url.hostname == '127.0.0.1' and url.port == self.server.server_port:
+            route.continue_()
+        elif url.hostname == 'tile.openstreetmap.org' or (url.hostname or '').endswith('.tile.openstreetmap.org'):
+            route.fulfill(body=image_fixture(),content_type='image/png')
+        else:
+            self.network_errors.append(url.scheme+'://'+url.netloc)
+            route.abort()
+
+    def capture_console(self,message):
+        text=message.text
+        for secret in ('CityReportAdmin123!','CityReport123!','BrowserResident123!','browser-only-fake-key'):
+            text=text.replace(secret,'[fixture credential]')
+        self.console.append({'type':message.type,'text':text})
+        if text.startswith('[unhandledrejection]'):
+            self.errors.append(text)
 
     def open_page(self, width=1440, route=''):
         mobile = width < 650
         context = self.browser.new_context(viewport={"width":width,"height":900},
                                            is_mobile=mobile, has_touch=mobile)
         self.contexts.append(context)
+        self.addCleanup(self.close_context,context,len(self.contexts)-1)
         if os.getenv('CITYREPORT_BROWSER_ARTIFACTS'):
             context.tracing.start(screenshots=True, snapshots=True)
-        context.route("**/tile.openstreetmap.org/**", lambda route: route.fulfill(
-            body=image_fixture(), content_type="image/png"))
+        context.route('**/*',self.route_request)
         page = context.new_page()
         page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on('console',self.capture_console)
+        page.add_init_script("window.addEventListener('unhandledrejection', event => console.error('[unhandledrejection] ' + String(event.reason)));")
         page.goto(self.base + "/login" + route)
         return page
 
@@ -131,9 +191,10 @@ class InterfaceChecks(unittest.TestCase):
         expect(page.locator('body')).to_have_attribute('data-view', name)
 
     def assert_section(self, page, name):
+        expect(page.locator('#view-'+name)).to_be_visible()
         self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)
         self.assertTrue(page.locator("#view-" + name).is_visible())
-        self.assertEqual(page.title(), {
+        expect(page).to_have_title({
             "admin":"Pulpit", "admin-reports":"Zgłoszenia",
             "admin-map":"Mapa miasta", "admin-audit":"Dziennik operacji",
         }[name] + " — CityReport")
@@ -196,11 +257,7 @@ class InterfaceChecks(unittest.TestCase):
                 page = self.login(role="resident", width=width)
                 card = page.locator("#recent .report-card").first
                 href = card.locator(".report-card-link").get_attribute("href")
-                point = card.locator("p").bounding_box()
-                if width == 390:
-                    page.touchscreen.tap(point["x"] + 10, point["y"] + 5)
-                else:
-                    page.mouse.click(point["x"] + 10, point["y"] + 5)
+                self.activate_card_body(page,card)
                 page.wait_for_selector("#detail-description")
                 self.assertEqual(page.evaluate("location.hash"), href)
                 page.go_back()
@@ -224,6 +281,52 @@ class InterfaceChecks(unittest.TestCase):
                 page.keyboard.press("Enter")
                 self.assertEqual(page.evaluate("window.independentClicks"), 2)
                 self.assertEqual(page.evaluate("location.hash"), "#/home")
+
+    def activate_card_body(self,page,card):
+        page.evaluate('() => document.fonts.ready')
+        description=card.locator('p')
+        description.scroll_into_view_if_needed()
+        point=description.bounding_box()
+        bounds=card.bounding_box()
+        position={'x':point['x']-bounds['x']+min(10,point['width']/2),
+                  'y':point['y']-bounds['y']+point['height']/2}
+        if page.viewport_size['width'] < 650:
+            card.tap(position=position)
+        else:
+            card.click(position=position)
+
+    def test_report_card_body_activation_when_initially_below_viewport(self):
+        for width in (390,1440):
+            with self.subTest(width=width):
+                page=self.login(role='resident',width=width)
+                page.set_viewport_size({'width':width,'height':300})
+                card=page.locator('#recent .report-card').last
+                href=card.locator('.report-card-link').get_attribute('href')
+                self.assertGreater(card.locator('p').bounding_box()['y'],300)
+                self.activate_card_body(page,card)
+                expect(page.locator('#detail-description')).to_be_visible()
+                self.assertEqual(page.evaluate('location.hash'),href)
+
+    def test_keyboard_link_focus_survives_route_settle(self):
+        page=self.login(role='resident',width=1440)
+        href=page.locator('#recent .report-card-link').first.get_attribute('href')
+        page.goto(self.base+'/'+href)
+        expect(page.locator('#detail-description')).to_be_visible()
+        focus=page.evaluate("""() => new Promise(resolve => {
+            window.addEventListener('hashchange', () => {
+                const link=document.querySelector('#recent .report-card-link');
+                link.focus();
+                requestAnimationFrame(() => resolve({
+                    retained:document.activeElement===link,
+                    active:document.activeElement.id || document.activeElement.tagName
+                }));
+            }, {once:true});
+            location.hash='/home';
+        })""")
+        self.assertTrue(focus['retained'],f"Route callback stole link focus: {focus['active']}")
+        page.keyboard.press('Enter')
+        expect(page.locator('#detail-description')).to_be_visible()
+        self.assertEqual(page.evaluate('location.hash'),href)
 
     def test_photo_upload_suggestion_and_submission(self):
         for width in (390, 1440):
@@ -256,7 +359,7 @@ class InterfaceChecks(unittest.TestCase):
         page.locator("#photo").set_input_files({"name":"fixture.png", "mimeType":"image/png",
                                                "buffer":image_fixture()})
         expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
-        type(self).vision_error = True
+        self.vision_error = True
         try:
             page.locator("#describe").click()
             expect(page.locator('#photo-ai-feedback')).to_contain_text('Gemini')
@@ -264,7 +367,7 @@ class InterfaceChecks(unittest.TestCase):
             self.assertTrue(page.locator("#photo-preview").is_visible())
             self.assertTrue(page.locator("#modal").is_visible())
         finally:
-            type(self).vision_error = False
+            self.vision_error = False
 
     def test_registration_on_phone_and_desktop(self):
         for width in (390,1440):

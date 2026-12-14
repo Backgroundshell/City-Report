@@ -459,7 +459,7 @@ class AuthenticationTests(unittest.TestCase):
             "category_id": overview["categories"][0]["id"], "user_id": 1,
         }, cookie)
         self.assertEqual(status, 200, body)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             report = connection.execute("SELECT user_id FROM reports WHERE title='Ownership test'").fetchone()
             self.assertEqual(report["user_id"], user_id)
 
@@ -576,14 +576,14 @@ class AuthenticationTests(unittest.TestCase):
     def test_report_source_migration_only_labels_documented_ai(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "older-reports.db"):
             app.init_db()
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("ALTER TABLE reports DROP COLUMN description_source")
                 app.log_event(connection, "AI", "report", None, "Wygenerowano opis zdjęcia przez lokalny LLM")
                 app.log_event(connection, "CREATE", "report", 1, "Utworzono zgłoszenie „Duża dziura na jezdni” z opisem AI")
                 app.log_event(connection, "CREATE", "report", 2, "Utworzono zgłoszenie „Niedziałająca latarnia”")
             app.init_db()
             app.init_db()
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 sources = [row[0] for row in connection.execute("SELECT description_source FROM reports ORDER BY id")]
             self.assertEqual(sources, ["ai", None])
 
@@ -604,7 +604,7 @@ class AuthenticationTests(unittest.TestCase):
     def test_expired_session(self):
         cookie = self.login()
         token = cookie.split("=", 1)[1]
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             connection.execute("UPDATE sessions SET expires_at=0 WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
         self.assertEqual(self.request("GET", "/api/session", cookie=cookie)[0], 401)
 
@@ -620,7 +620,7 @@ class AuthenticationTests(unittest.TestCase):
 
     def test_chat_reads_all_reports_and_refreshes_context(self):
         cookie = self.login(admin=True)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             report_id = connection.execute("""INSERT INTO reports
                 (user_id,category_id,title,description,address,status,photo_data,created_at,updated_at)
                 VALUES(1,1,'Admin report','Broken pavement','Test address','Nowe','private-image',?,?)""",
@@ -654,7 +654,7 @@ class AuthenticationTests(unittest.TestCase):
                 fresh = json.loads(llm.call_args[0][0][1]["content"].split("\n", 1)[1])
                 self.assertEqual(next(r for r in fresh["reports"] if r["id"] == report_id)["status"], "Rozwiązane")
         finally:
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("DELETE FROM reports WHERE id=?", (report_id,))
 
     def test_chat_surface_links_only_to_known_reports_in_order_of_mention(self):
@@ -766,7 +766,7 @@ class AuthenticationTests(unittest.TestCase):
 
     def test_prioritization_covers_unresolved_reports_and_keeps_database_unchanged(self):
         cookie = self.login(admin=True)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             resolved_id = connection.execute("""INSERT INTO reports
                 (user_id,category_id,title,description,address,status,created_at,updated_at)
                 VALUES(2,1,'Resolved report','Fixed','Test address','Rozwiązane',?,?)""",
@@ -805,7 +805,7 @@ class AuthenticationTests(unittest.TestCase):
                              {r["id"] for r in expected})
             self.assertEqual(before, app.rows("SELECT * FROM reports ORDER BY id"))
         finally:
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("DELETE FROM reports WHERE id=?", (resolved_id,))
 
     def test_prioritization_rejects_invalid_json_ids_and_incomplete_results(self):
@@ -1052,11 +1052,11 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertNotIn('"answer"', body.decode())
 
     def test_migration_preserves_existing_reports_and_passwords(self):
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             before = [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")]
             passwords = [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")]
         app.init_db()
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             self.assertEqual(before, [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")])
             self.assertEqual(passwords, [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")])
 

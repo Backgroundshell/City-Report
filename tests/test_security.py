@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -134,6 +134,8 @@ class SecurityBoundaryTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.request('POST','/api/reports',{**report,**change},cookie)[0],400)
         self.assertEqual(app.rows('SELECT * FROM reports ORDER BY id'),before)
+        for report_id in (0,2147483648,9223372036854775808):
+            self.assertEqual(self.request('GET','/api/reports/'+str(report_id),cookie=cookie)[0],404)
 
     def test_quoted_text_round_trips_as_literal_data(self):
         cookie = self.login()
@@ -199,3 +201,15 @@ class SecurityBoundaryTests(unittest.TestCase):
             self.assertEqual(headers['X-Content-Type-Options'],'nosniff')
             self.assertEqual(headers['X-Frame-Options'],'DENY')
             self.assertIn("script-src 'self'",headers['Content-Security-Policy'])
+
+    def test_static_client_disconnect_is_handled_without_a_server_exception(self):
+        fixture = self.root/'disconnect.txt'
+        fixture.write_text('Synthetic static fixture')
+        handler = object.__new__(app.Handler)
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = BrokenPipeError()
+        handler.send_static_file(fixture)
+        handler.send_header.assert_any_call('Content-Type','text/plain')

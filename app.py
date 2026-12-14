@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -458,6 +459,21 @@ def describe_photo(image_data):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def send_static_file(self, file):
+        body = file.read_bytes()
+        content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+        if file.suffix in ('.html', '.css', '.js'):
+            content_type = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript'}[file.suffix] + '; charset=utf-8'
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-cache')
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            return
+
     def end_headers(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
@@ -534,12 +550,15 @@ class Handler(BaseHTTPRequestHandler):
                 if path=="/api/overview": return self.send_json(overview(user))
                 match = re.fullmatch(r"/api/reports/([0-9]{1,19})", path)
                 if match:
+                    report_id = int(match[1])
+                    if not 1 <= report_id <= 2**63 - 1:
+                        return self.send_json({'error':'Nie znaleziono zgłoszenia.'},404)
                     admin_columns = ",u.name author_name,r.description_source,r.priority,r.priority_source,r.priority_reason,r.priority_version" if user["role"] == "Administrator" else ""
                     reports = rows(f"""SELECT r.id,r.title,r.address,r.latitude,r.longitude,r.description,
                         r.photo_data,r.status,c.name category_name{admin_columns}
                         FROM reports r JOIN users u ON u.id=r.user_id LEFT JOIN categories c ON c.id=r.category_id
                         WHERE r.id=? AND (r.user_id=? OR ?='Administrator')""",
-                        (match[1], user["id"], user["role"]))
+                        (report_id, user["id"], user["role"]))
                     if reports:
                         return self.send_json(reports[0])
                     return self.send_json({"error":"Nie znaleziono zgłoszenia."},404)
@@ -556,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
         allowed = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.woff', '.woff2', '.ttf', '.txt'}
         if (STATIC.resolve() in file.parents and file.is_file() and file.suffix.lower() in allowed
                 and not any(part.startswith('.') for part in file.relative_to(STATIC.resolve()).parts)):
-            typ={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"application/javascript; charset=utf-8",".png":"image/png"}.get(file.suffix,"application/octet-stream"); body=file.read_bytes(); self.send_response(200); self.send_header("Content-Type",typ); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-cache"); self.end_headers(); self.wfile.write(body); return
+            return self.send_static_file(file)
         self.send_json({"error":"Nie znaleziono zasobu"},404)
     def do_POST(self):
         path=urlparse(self.path).path
