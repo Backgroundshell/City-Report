@@ -20,6 +20,12 @@ The language selector is available on sign-in and application pages. A new brows
 
 Shared catalogs provide translated status/category labels, plural forms, locale-aware dates/numbers and the selected-language Gemini photo prompt. Original report text, custom category names, account roles and legacy API fields remain unchanged. Full resident and administrator screen translations are separate backlog work. Migration 4 adds account preferences and stable domain identifiers; generated report status codes also follow compatible older writers. See [localization contracts and verification](LOCALIZATION.md).
 
+## Resident report management
+
+Residents have separate **Pulpit** (`#/home`) and **Moje zgłoszenia** (`#/my-reports`) pages. The report list supports search, stable status filters and sorting by creation time, latest activity or status. Search/filter/sort/page choices stay in the URL through refresh, login and browser back/forward. Cards retain mouse, touch and keyboard activation, with report history inside report details. Loading failures offer a retry; empty results keep the filters available.
+
+Authenticated `GET /api/reports?q=...&status=all&sort=created&page=1` returns only the current account's reports, 50 per page. Sort identifiers are `created`, `activity` and `status`; latest activity includes report creation, messages and status events, excluding migration snapshots. Responses include no full photo data. Authorized `/api/reports/{id}/thumbnail` provides a JPEG preview bounded to 320 × 240 with metadata removed, without changing the original. Other residents receive 404; expired sessions cannot preview images. Focused API checks: `python -B -m unittest discover -s tests -p test_resident_reports.py -v`. Browser routing/card regressions cover 320, 390, 768 and 1440 px.
+
 ## Run locally
 
 ```powershell

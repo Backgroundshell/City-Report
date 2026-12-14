@@ -20,6 +20,12 @@ Wybór języka jest dostępny na stronie logowania i w aplikacji. Nowa przegląd
 
 Wspólne katalogi obsługują etykiety statusów i kategorii, odmianę liczebników, lokalne formaty dat i liczb oraz polecenie opisu zdjęcia Gemini w wybranym języku. Oryginalna treść zgłoszeń, własne nazwy kategorii, role kont i dotychczasowe pola API pozostają zachowane. Pełne tłumaczenia ekranów mieszkańca i administratora są osobnymi zadaniami backlogu. Migracja 4 dodaje preferencje kont i stałe identyfikatory domenowe; generowane kody statusów zgłoszeń śledzą również zapis przez zgodne starsze wersje. [Kontrakty lokalizacji i weryfikacja](LOCALIZATION.md) opisują szczegóły.
 
+## Zarządzanie zgłoszeniami mieszkańca
+
+Mieszkaniec ma osobne strony **Pulpit** (`#/home`) i **Moje zgłoszenia** (`#/my-reports`). Lista obsługuje wyszukiwanie, filtry o stałych kodach statusów oraz sortowanie według daty utworzenia, ostatniej aktywności lub statusu. Wyszukiwanie, filtry, sortowanie i numer strony pozostają w adresie po odświeżeniu, logowaniu oraz przejściu wstecz/dalej. Karty zachowują obsługę myszy, dotyku i klawiatury, a historia pozostaje wewnątrz szczegółów zgłoszenia. Błąd ładowania umożliwia ponowienie; pusty wynik nie ukrywa filtrów.
+
+Uwierzytelniony `GET /api/reports?q=...&status=all&sort=created&page=1` zwraca wyłącznie zgłoszenia bieżącego konta, po 50 na stronę. Identyfikatory sortowania to `created`, `activity` i `status`; ostatnia aktywność obejmuje utworzenie, wiadomości i zmiany statusu, bez migawek migracji. Odpowiedź nie zawiera pełnych zdjęć. Autoryzowany `/api/reports/{id}/thumbnail` udostępnia podgląd JPEG do 320 × 240 bez metadanych i bez zmiany oryginału. Inny mieszkaniec otrzymuje 404; wygasła sesja nie umożliwia podglądu. Testy API: `python -B -m unittest discover -s tests -p test_resident_reports.py -v`. Regresje tras i kart w przeglądarce obejmują 320, 390, 768 i 1440 px.
+
 ## Uruchomienie
 
 ```powershell

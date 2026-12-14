@@ -10,6 +10,7 @@
 !/tests/test_source_guard.py
 !/tests/test_image_security.py
 !/tests/test_localization.py
+!/tests/test_resident_reports.py
 !/tests/browser_checks.py
 __pycache__/
 *.pyc

@@ -1,4 +1,4 @@
-<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CityReport — problemy w mieście</title><link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/resident.css"><link rel="stylesheet" href="/maps.css?v=6"><link rel="stylesheet" href="/chat.css?v=8"><link rel="stylesheet" href="/city.css?v=1"><link rel="stylesheet" href="/priorities.css?v=3"><link rel="stylesheet" href="/dashboard.css?v=8"><link rel="stylesheet" href="/localization.css?v=1"></head><body class="auth-pending">
+<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CityReport — problemy w mieście</title><link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/resident.css?v=2"><link rel="stylesheet" href="/maps.css?v=6"><link rel="stylesheet" href="/chat.css?v=8"><link rel="stylesheet" href="/city.css?v=1"><link rel="stylesheet" href="/priorities.css?v=3"><link rel="stylesheet" href="/dashboard.css?v=8"><link rel="stylesheet" href="/localization.css?v=1"></head><body class="auth-pending">
 <a class="skip-link" href="#workspace-main">Przejdź do treści</a>
 <header id="app-navigation" class="app-topbar" aria-label="Panel nawigacji">
   <a class="brand" href="/" aria-label="CityReport — strona główna"><b>CR</b><strong>CityReport</strong></a>
@@ -21,7 +21,8 @@
         <button type="button" data-view="admin-audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H4v18h16V3h-4 M8 3h8v4H8z M8 12h8 M8 16h6"/></svg><span>Dziennik operacji</span></button>
       </nav>
       <nav data-role="Mieszkaniec" aria-label="Nawigacja mieszkańca">
-        <button type="button" data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Moje zgłoszenia</span></button>
+        <button type="button" data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Pulpit</span></button>
+        <button type="button" data-view="resident-reports"><span>Moje zgłoszenia</span></button>
         <button type="button" data-action="new-report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg><span>Zgłoś problem</span></button>
       </nav>
       <div class="sidebar-note"><span class="sidebar-monogram">CR</span><strong>Twoje miasto.<br>Wspólna sprawa.</strong><p>Jedno miejsce, wiele dobrych zmian.</p></div>
@@ -41,6 +42,17 @@
     <section class="panel my-reports"><div class="panel-head"><div><h2>Moje zgłoszenia</h2><p>Bądź na bieżąco z postępem swoich spraw.</p></div><button class="primary" id="my-report-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg>Dodaj zgłoszenie</button></div><div id="recent"></div></section>
     <aside class="resident-guide"><div class="resident-guide-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg></div><p class="overline">DOBRE MIEJSCE ZACZYNA SIĘ OD NAS</p><h2>Zauważasz problem?<br>Daj nam znać.</h2><p>Uszkodzona ławka, dziura w jezdni czy niedziałająca latarnia — każde zgłoszenie ma znaczenie.</p><ol><li><b>Opisz problem</b><span>Krótki opis pomaga działać szybciej.</span></li><li><b>Wskaż lokalizację</b><span>Zaznacz punkt na mapie lub podaj adres.</span></li><li><b>Śledź postępy</b><span>Status sprawdzisz w swoich zgłoszeniach.</span></li></ol><button class="primary" id="hero-report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg>Zgłoś problem</button></aside>
   </div>
+</section>
+<section id="view-resident-reports" class="view hidden" data-role="Mieszkaniec">
+  <section class="panel my-reports"><div class="panel-head"><div><h2>Moje zgłoszenia</h2><p>Filtruj sprawy i sprawdzaj ich postępy.</p></div><button type="button" class="primary" data-action="new-report">Dodaj zgłoszenie</button></div>
+    <form id="resident-report-filters" class="resident-report-filters" role="search">
+      <label>Szukaj zgłoszenia<input name="q" type="search" maxlength="200" placeholder="Tytuł, adres lub numer"></label>
+      <label>Status<select name="status"><option value="all">Wszystkie statusy</option><option value="new">Nowe</option><option value="in_progress">W toku</option><option value="resolved">Rozwiązane</option><option value="rejected">Odrzucone</option></select></label>
+      <label>Sortuj według<select name="sort"><option value="created">Daty utworzenia</option><option value="activity">Ostatniej aktywności</option><option value="status">Statusu</option></select></label><button type="submit" class="primary">Szukaj</button>
+    </form>
+    <p id="resident-report-feedback" role="status" aria-live="polite"></p><button type="button" id="resident-report-retry" class="ghost" hidden>Spróbuj ponownie</button>
+    <div id="resident-report-results" aria-busy="false"></div><nav id="resident-report-pagination" aria-label="Strony zgłoszeń"></nav>
+  </section>
 </section>
 <section id="view-admin" class="view hidden" data-role="Administrator">
   <div class="dashboard-overview">
@@ -206,4 +218,4 @@
   <div id="report-location-map" role="region" aria-labelledby="report-location-title" aria-describedby="report-location-address"></div>
   <p id="report-location-error" role="status" hidden>Nie udało się wczytać mapy. Adres zgłoszenia znajdziesz powyżej.</p>
 </dialog>
-<dialog id="modal" aria-labelledby="modal-title"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/localization.js?v=20-1"></script><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=7"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=3"></script><script src="/app.js?v=26"></script><script src="/workspace.js?v=3"></script></body></html>
+<dialog id="modal" aria-labelledby="modal-title"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/localization.js?v=20-1"></script><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=7"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=3"></script><script src="/resident-reports.js?v=1"></script><script src="/app.js?v=27"></script><script src="/workspace.js?v=4"></script></body></html>

@@ -256,6 +256,57 @@ class InterfaceChecks(unittest.TestCase):
         page.locator('nav[data-role="Administrator"] [data-view="' + name + '"]').click()
         expect(page.locator('body')).to_have_attribute('data-view', name)
 
+    def test_resident_report_route_filters_refresh_history_and_card_accessibility(self):
+        for width in (320,390,768,1440):
+            with self.subTest(width=width):
+                page=self.login(role='resident',width=width,route='#/my-reports?status=new&sort=status')
+                expect(page.locator('body')).to_have_attribute('data-view','resident-reports')
+                results=page.locator('#resident-report-results')
+                expect(results.locator('.report-card')).to_have_count(1)
+                self.assertEqual(page.locator('.view:not(.hidden)').count(),1)
+                expect(page.locator('#resident-report-filters [name=status]')).to_have_value('new')
+                card=results.locator('.report-card').first
+                href=card.locator('.report-card-link').get_attribute('href')
+                self.activate_card_body(page,card)
+                expect(page.locator('body')).to_have_attribute('data-view','detail')
+                expect(page.locator('#detail-back')).to_have_attribute('href','#/my-reports?status=new&sort=status')
+                page.go_back()
+                expect(results.locator('.report-card')).to_have_count(1)
+                card.locator('.report-card-link').focus();page.keyboard.press('Enter')
+                expect(page.locator('body')).to_have_attribute('data-view','detail')
+                page.go_back();expect(results.locator('.report-card')).to_have_count(1)
+                page.reload();expect(results.locator('.report-card')).to_have_count(1)
+                form=page.locator('#resident-report-filters')
+                form.locator('[name=status]').select_option('all')
+                expect(results.locator('.report-card')).to_have_count(2)
+                page.go_back();expect(form.locator('[name=status]')).to_have_value('new')
+                expect(results.locator('.report-card')).to_have_count(1)
+                page.go_forward();expect(results.locator('.report-card')).to_have_count(2)
+                form.locator('[name=q]').fill('No such report')
+                form.locator('[type=submit]').click()
+                expect(results.locator('.report-card')).to_have_count(0)
+                expect(page.locator('#resident-report-feedback')).to_contain_text('Brak zgłoszeń')
+                page.reload();expect(form.locator('[name=q]')).to_have_value('No such report')
+                expect(page.locator('#resident-report-feedback')).to_contain_text('Brak zgłoszeń')
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+
+    def test_resident_report_loading_retry_and_dashboard_remain_independent(self):
+        page=self.login(role='resident',width=390)
+        pattern='**/api/reports?*'
+        page.route(pattern,lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
+        page.goto(self.base+'/#/my-reports?sort=activity')
+        expect(page.locator('body')).to_have_attribute('data-view','resident-reports')
+        expect(page.locator('#resident-report-retry')).to_be_visible()
+        expect(page.locator('#resident-report-results')).to_have_attribute('aria-busy','false')
+        page.unroute(pattern);page.locator('#resident-report-retry').click()
+        expect(page.locator('#resident-report-results .report-card')).to_have_count(2)
+        expect(page.locator('#resident-report-retry')).to_be_hidden()
+        self.assertIn('sort=activity',page.evaluate('location.hash'))
+        page.goto(self.base+'/#/home')
+        expect(page.locator('body')).to_have_attribute('data-view','home')
+        expect(page.locator('#recent .report-card')).to_have_count(2)
+        self.assertEqual(page.locator('.view:not(.hidden)').count(),1)
+
     def assert_section(self, page, name):
         expect(page.locator('#view-'+name)).to_be_visible()
         self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)

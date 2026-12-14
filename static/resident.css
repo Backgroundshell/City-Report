@@ -51,3 +51,13 @@
 .map-report-list small{display:block;margin-top:3px;color:#526976}
 .admin-map-panel details ul{margin-top:10px}
 @media(max-width:750px){.detail-body{grid-template-columns:minmax(0,1fr);gap:22px}}
+.resident-report-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:15px 0}
+.resident-report-filters label{display:grid;gap:5px;flex:1;min-width:145px}
+.resident-report-filters input,.resident-report-filters select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:7px;padding:8px;font:inherit;background:var(--white)}
+#resident-report-results{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));min-height:80px}
+#resident-report-results .report-card{min-width:0;overflow-wrap:anywhere}
+.report-thumbnail{float:left;max-width:40%;object-fit:cover;border-radius:8px;margin:0 12px 10px 0}
+#resident-report-results time{display:block;color:#526976;margin-top:12px;font-size:.8rem}
+.report-history-link{position:relative;z-index:2;display:inline-block;padding:10px 0;color:#175fa9}
+#resident-report-pagination{display:flex;justify-content:space-between;margin-top:16px;gap:12px}
+@media(max-width:650px){#resident-report-results{grid-template-columns:minmax(0,1fr)}.resident-report-filters label{min-width:100%}.resident-report-filters button{min-height:44px}}

@@ -6,6 +6,7 @@ const submit = document.querySelector('#login-submit');
 const passwordToggles = document.querySelectorAll('[data-password-toggle]');
 
 function postLoginRoute() {
+  if (/^#\/my-reports(?:\?[^#]*)?$/.test(location.hash)) return location.hash;
   return /^#\/(?:home|admin(?:\/(?:reports|map|audit))?|ai|city(?:\/[1-9]\d{0,18})?|reports\/[1-9]\d{0,18})$/.test(location.hash)
     ? location.hash : '';
 }

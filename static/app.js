@@ -222,11 +222,11 @@ function createPriorityEditor(report) {
 }
 function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(categoryText(r))}</small><span class="${statusBadgeClass(r.status)}">${esc(statusText(r))}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
 const viewRoutes = {
-    home:'/home', admin:'/admin', 'admin-reports':'/admin/reports',
+    home:'/home', 'resident-reports':'/my-reports', admin:'/admin', 'admin-reports':'/admin/reports',
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
 };
 const viewNames = {
-    home:'Moje zgłoszenia', admin:'Pulpit', 'admin-reports':'Zgłoszenia',
+    home:'Pulpit', 'resident-reports':'Moje zgłoszenia', admin:'Pulpit', 'admin-reports':'Zgłoszenia',
     'admin-map':'Mapa miasta', 'admin-audit':'Dziennik operacji',
     ai:'Asystent AI', city:'Kontakt z miastem', detail:'Zgłoszenie',
 };
@@ -332,10 +332,13 @@ $('#gemini-check').addEventListener('click', async () => {
 function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2500)}
 let detailRequest;
 let previousSection;
+let previousResidentRoute;
 function renderRoute() {
     if (!state.user) return;
     detailRequest?.abort();
     const route = location.hash.slice(1);
+    const residentRoute = /^\/my-reports(?:\?[^#]*)?$/.test(route) && state.user.role==='Mieszkaniec';
+    if (!residentRoute) window.ResidentReports?.cancel();
     const cityRoute = /^\/city(?:\/([1-9]\d{0,18}))?$/.exec(route);
     if (!cityRoute) cancelCityView();
     const match = /^\/reports\/([1-9]\d{0,18})$/.exec(route);
@@ -347,12 +350,16 @@ function renderRoute() {
     const admin = state.user.role === 'Administrator';
     previousSection = admin
         ? cityRoute ? 'city' : Object.keys(viewRoutes).find(name => name !== 'home' && viewRoutes[name] === route) || 'admin'
-        : 'home';
-    if (!cityRoute || !admin) {
+        : residentRoute ? 'resident-reports' : 'home';
+    if ((!cityRoute || !admin) && !residentRoute) {
         const canonical = viewRoutes[previousSection];
         if (route !== canonical) history.replaceState(null, '', '#' + canonical);
     }
     view(previousSection);
+    if (residentRoute) {
+        previousResidentRoute=location.hash;
+        window.ResidentReports?.render();
+    }
     if (previousSection === 'admin-map') renderAdminMap(state.reports);
     if (previousSection === 'city') renderCityView(cityRoute[1] || null);
     document.title = viewNames[previousSection] + ' — CityReport';
@@ -365,8 +372,8 @@ async function showReport(id, signal) {
     $('#title').textContent = label;
     document.title = label + ' — CityReport';
     const back = $('#detail-back');
-    const origin = previousSection || (state.user.role === 'Administrator' ? 'admin-reports' : 'home');
-    back.href = '#' + viewRoutes[origin];
+    const origin = previousSection || (state.user.role === 'Administrator' ? 'admin-reports' : 'resident-reports');
+    back.href = origin==='resident-reports' ? previousResidentRoute || '#/my-reports' : '#' + viewRoutes[origin];
     back.textContent = '← ' + viewNames[origin];
     const body = $('#detail-body');
     const feedback = $('#detail-feedback');

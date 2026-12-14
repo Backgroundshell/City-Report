@@ -9,6 +9,7 @@
         'admin-map': 'Sprawdź lokalizacje zgłoszeń i rozmieszczenie problemów w mieście.',
         'admin-audit': 'Przeglądaj historię działań i zmian w systemie.',
         home: 'Sprawdź postępy swoich spraw i pomóż zadbać o okolicę.',
+        'resident-reports': 'Przeglądaj własne zgłoszenia, filtruj sprawy i sprawdzaj historię.',
         city: 'Korespondencja, ustalenia i postępy prac służb miejskich.',
         ai: 'Pytaj o zgłoszenia, analizuj podobne problemy i ustalaj priorytety.',
         detail: 'Szczegóły sprawy, lokalizacja i aktualny stan zgłoszenia.',

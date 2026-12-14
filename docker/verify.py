@@ -477,6 +477,13 @@ def verify_audit_identity():
                 with closing(connect()) as connection, connection:
                     connection.execute('DROP TRIGGER reject_locale_audit ON audit_log')
                 assert request('POST','/api/preferences/language',{'locale':'en'},resident)[0]==200
+                own_list=request('GET','/api/reports?sort=activity',cookie=resident)[2]
+                assert own_list['total']==2 and all(row['user_id']==2 for row in own_list['reports'])
+                assert own_list['reports'][0]['id']==1
+                assert not any('photo_data' in row for row in own_list['reports'])
+                assert request('GET','/api/reports?q=Private%20resident%20fixture',cookie=other)[2]['total']==0
+                assert request('GET','/api/reports/1/thumbnail',cookie=other)[0]==404
+                assert request('GET','/api/reports?user_id=2',cookie=other)[0]==400
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:2])
@@ -498,6 +505,7 @@ def verify_audit_identity():
         print('PASS PostgreSQL audit actors, UTC/context, privacy, resident denial, atomic failure, restart persistence and older-writer gate')
         print('PASS PostgreSQL owned report history, immutable roles, pagination, concurrent idempotency, combined status/city/audit rollback and restart')
         print('PASS PostgreSQL generated status codes, owned cross-session languages, localized labels, content preservation and atomic preference rollback')
+        print('PASS PostgreSQL owned resident list, activity sorting, private search, preview authorization and image-free payloads')
     finally:
         with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
             connection.execute('DROP SCHEMA '+schema+' CASCADE')

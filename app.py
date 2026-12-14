@@ -28,6 +28,7 @@ import validation
 import security
 import database
 import localization
+import reports as resident_reports
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -692,6 +693,35 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error":str(error)},error.status)
                     return self.send_json({"error":"Nie znaleziono zasobu"},404)
                 if path=="/api/overview": return self.send_json(overview(user,self.request_locale(user)))
+                if path=='/api/reports':
+                    try:
+                        query=parse_qs(urlparse(self.path).query,keep_blank_values=True)
+                        with closing(db()) as connection:
+                            result=resident_reports.list_reports(connection,user,query,self.request_locale(user))
+                        return self.send_json(result)
+                    except ValueError as error:
+                        return self.send_json({'error':str(error)},400)
+                thumbnail_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/thumbnail',path)
+                if thumbnail_match:
+                    try:
+                        with closing(db()) as connection:
+                            photo=resident_reports.photo_for_report(connection,int(thumbnail_match[1]),user)
+                        with security.expensive_operation(db,'image',maximum=2):
+                            body=resident_reports.thumbnail(photo)
+                        self.send_response(200)
+                        self.send_header('Content-Type','image/jpeg')
+                        self.send_header('Content-Length',str(len(body)))
+                        self.send_header('Cache-Control','private, no-store')
+                        self.end_headers()
+                        try:self.wfile.write(body)
+                        except ConnectionError:pass
+                        return
+                    except security.RateLimited as error:
+                        return self.rate_limited(error)
+                    except database.HistoryError as error:
+                        return self.send_json({'error':str(error)},error.status)
+                    except ValueError:
+                        return self.send_json({'error':'Nie można wyświetlić podglądu zdjęcia.'},404)
                 history_match = re.fullmatch(r'/api/reports/([0-9]{1,19})/history',path)
                 if history_match:
                     try:
