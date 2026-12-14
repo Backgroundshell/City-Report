@@ -135,6 +135,15 @@ def verify_proxy_origin_and_headers():
     with urllib.request.urlopen(request,timeout=10) as response:
         assert response.status == 200
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
+        cookie = response.headers['Set-Cookie'].split(';',1)[0]
+    for report_id in (0,2147483648,9223372036854775808):
+        try:
+            urllib.request.urlopen(urllib.request.Request('http://frontend/api/reports/'+str(report_id),
+                headers={'Cookie':cookie}),timeout=10)
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError('An invalid or nonexistent report ID was accepted')
     for path in ('/.env','/server.key','/snapshot.db','/_pages/index.html'):
         try:
             urllib.request.urlopen('http://frontend'+path,timeout=10)
