@@ -127,3 +127,11 @@ All remaining package findings are in the backend OS. None lists a fixed vendor 
 | [CVE-2026-9538](https://avd.aquasec.com/nvd/cve-2026-9538) | perl-base |
 
 The full remaining findings, including lower and unknown severities, are in the local [backend scan JSON](.artifacts/audit/backend-final-vulnerabilities.json). The frontend and database scan JSON files are in the same directory. Re-scan after upstream updates; a clean requirements audit cannot resolve OS advisories.
+
+## Issue #15: database source safeguards
+
+Published current/history versions of the two known database paths were inventoried read-only in a restricted private directory outside the repository. Only aggregate schema/data-class information is recorded in the private summary; no raw rows, hashes, tokens, photographs or sensitive assessment evidence are copied into public source documentation. Manual content classification and any credential-reuse decision remain owner work. The inventory covers reachable `main`/`prod` path histories, not every deleted ref, rename, fork or cached copy.
+
+The new clean-checkout source guard rejects database artifacts, recognizable renamed/compressed exports and local `codex.md` coordination state. It runs in CI before dependency installation and in sanitized local validation. Expanded ignore/build-context rules protect backups, sidecars and coordination files. An optional owner-enabled pre-commit hook reuses the same guard; it is not installed into Git metadata by the assistant. Synthetic guard tests and database-free application fixtures validate these controls.
+
+Both database paths are removed from tracked source in this change, while the existing working database files remain unchanged. The issue-only branch and worktree isolate these changes from other work; the owner authorized review, selective staging and a local commit. No shared-checkout switch, production data change, push or history rewrite is included. Manual data classification and any historical cleanup remain separate owner actions. See [SECURITY_DATA.md](SECURITY_DATA.md) for owner guidance and coverage limits. Earlier audit sections describe their original review and predate this source cleanup.

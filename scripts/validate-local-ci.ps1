@@ -51,12 +51,13 @@ function Invoke-Docker {
 }
 function Copy-SourceFile {
     param([System.IO.FileInfo]$File)
+    if ($File.Name -ieq 'codex.md') { return }
     $relative = $File.FullName.Substring($root.Length + 1)
     $parts = $relative -split '[\\/]'
-    if ($parts | Where-Object { $_ -in @('.git', '.aws', '__pycache__', '.venv', 'node_modules', '.artifacts', 'backups') }) { return }
+    if ($parts | Where-Object { $_ -in @('.git', '.aws', '__pycache__', '.venv', 'node_modules', '.artifacts', '.private', 'private-reviews', 'backups') }) { return }
     if (($File.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Source symlinks are not allowed: $relative" }
     if ($File.Name -match '^\.env' -and $File.Name -ne '.env.production.example') { return }
-    if ($File.Name -match '\.(db|db-shm|db-wal|sqlite|sqlite3|dump|pem|key|pyc)$') { return }
+    if ($File.Name -match '\.(db|sqlite|sqlite3|dump|backup|bak)([-.].*)?$|\.(sql\.(gz|bz2|xz|zip)|pem|key|pyc)$') { return }
     if ($File.Extension -in @('.py','.js','.html','.yaml','.yml','.sh','.ps1','.example','.md','.txt','.json','.css')) {
         $content = [IO.File]::ReadAllText($File.FullName)
         if ($content -match 'AIza[0-9A-Za-z_-]{35}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\b(?:ghp_|github_pat_)[A-Za-z0-9_]{30,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----') {
@@ -73,14 +74,14 @@ function Copy-SourceDirectory {
     foreach ($item in Get-ChildItem -LiteralPath $Directory -Force) {
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Source symlink is not allowed: $($item.Name)" }
         if ($item.PSIsContainer) {
-            if ($item.Name -notin @('.git','.aws','__pycache__','.venv','node_modules','.artifacts','backups')) { Copy-SourceDirectory $item.FullName }
+            if ($item.Name -notin @('.git','.aws','__pycache__','.venv','node_modules','.artifacts','.private','private-reviews','backups')) { Copy-SourceDirectory $item.FullName }
         } else { Copy-SourceFile $item }
     }
 }
 foreach ($file in Get-ChildItem -LiteralPath $root -File -Force) {
     if ($file.Extension -in @('.py','.yaml','.yml','.txt','.md') -or $file.Name -in @('.dockerignore','.gitignore','.gitattributes','.python-version','.node-version','.env.production.example','Dockerfile.backend','Dockerfile.frontend','Dockerfile.database')) { Copy-SourceFile $file }
 }
-foreach ($directory in @('static','tests','docker','deploy','scripts','.github')) { Copy-SourceDirectory (Join-Path $root $directory) }
+foreach ($directory in @('static','tests','docker','deploy','scripts','.github','.githooks')) { Copy-SourceDirectory (Join-Path $root $directory) }
 $manifest = @(Get-ChildItem -LiteralPath $snapshot -File -Recurse | Sort-Object FullName | ForEach-Object {
     [ordered]@{ path = $_.FullName.Substring($snapshot.Length + 1).Replace([char]92,[char]47); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
 })

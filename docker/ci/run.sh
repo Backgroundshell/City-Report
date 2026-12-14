@@ -11,6 +11,8 @@ stage() {
   "$@" 2>&1 | tee "/artifacts/stages/${name}.log"
 }
 stage environment bash -c 'cat /etc/os-release; python --version; node --version; docker version --format "{{.Server.Version}}"'
+stage source-safeguards python scripts/check_source_tree.py
+stage source-hook-syntax bash -n .githooks/pre-commit
 stage python-dependencies python -m pip install -r requirements.txt
 stage audit-install python -m pip install pip-audit==2.10.1
 stage dependency-audit python -m pip_audit -r requirements.txt
