@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import textwrap
+from itertools import takewhile
 
 spec = importlib.util.spec_from_file_location(
     "configure_gemini", Path(__file__).resolve().parents[1] / "deploy/configure_gemini.py"
@@ -152,6 +153,40 @@ class DeploymentScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertEqual((self.root/'.deployed-image-tag').read_text(),'sha-'+'a'*40+'\n')
 
+    def test_automatic_deployment_requires_existing_database_even_without_marker(self):
+        (self.root/'.deployed-image-tag').unlink()
+        with patch.dict(os.environ, {'CITYREPORT_REQUIRE_EXISTING':'1'}):
+            result, calls = self.run_script('missing')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any('up' in call for call in calls))
+        self.assertFalse((self.root/'.deployed-image-tag').exists())
+
+    def test_versioned_source_keeps_backups_and_marker_in_existing_project(self):
+        bundle = self.root/'.releases/tested'
+        (bundle/'deploy').mkdir(parents=True)
+        source = bundle/'deploy/deploy.sh'
+        source.write_bytes(self.script.read_bytes())
+        self.script = source
+        with patch.dict(os.environ, {'CITYREPORT_DEPLOY_ROOT':str(self.root)}):
+            result, calls = self.run_script('success')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(list((self.root/'backups').glob('*.dump')))
+        self.assertFalse((bundle/'backups').exists())
+        self.assertEqual((self.root/'.deployed-image-tag').read_text(), 'sha-'+'b'*40+'\n')
+        compose_calls = [call for call in calls if '--file' in call]
+        self.assertTrue(compose_calls)
+        self.assertTrue(all(call[call.index('--file')+1] == str(bundle/'compose.production.yaml') for call in compose_calls))
+
+    def test_concurrent_deployment_stops_before_docker_operations(self):
+        import fcntl
+        with (self.root/'.deploy.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = subprocess.run(['bash',str(self.script),'sha-'+'b'*40],capture_output=True,text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Another deployment', result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertEqual((self.root/'.deployed-image-tag').read_text(), 'sha-'+'a'*40+'\n')
+
 
 @unittest.skipUnless(os.name != 'nt' and shutil.which('bash'), 'Runs in the Linux container and CI')
 class ImagePublicationTests(unittest.TestCase):
@@ -161,7 +196,9 @@ class ImagePublicationTests(unittest.TestCase):
         root = Path(directory.name)
         workflow = (Path(__file__).resolve().parents[1]/'.github/workflows/cd.yml').read_text()
         script = root/'publish.sh'
-        script.write_text(textwrap.dedent(workflow.split('run: |\n',1)[1]))
+        body = workflow.split('        run: |\n', 1)[1].splitlines()
+        script.write_text(textwrap.dedent('\n'.join(takewhile(
+            lambda line: not line.strip() or line.startswith('          '), body))) + '\n')
         mock = root/'docker'
         mock.write_text(textwrap.dedent('''\
             #!/usr/bin/env python3
@@ -224,3 +261,111 @@ class ImagePublicationTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(len(pushes),3)
         self.assertTrue(all(':sha-' in tag for tag in pushes))
+
+
+@unittest.skipUnless(os.name != 'nt' and shutil.which('bash'), 'Runs in the Linux container and CI')
+class AutomaticDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.temporary = self.root/'temporary'
+        self.temporary.mkdir()
+        self.log = self.root/'calls.jsonl'
+        self.env = {**os.environ, 'PATH':str(self.root)+os.pathsep+os.environ['PATH'],
+            'RUNNER_TEMP':str(self.temporary), 'MOCK_LOG':str(self.log),
+            'RELEASE_SHA':'b'*40, 'AWS_HOST':'example.test', 'AWS_USER':'ubuntu',
+            'AWS_DEPLOY_PATH':'/home/ubuntu/cityreport', 'AWS_SSH_PORT':'22',
+            'AWS_SSH_PRIVATE_KEY':'synthetic-private-fixture', 'AWS_SSH_KNOWN_HOSTS':'synthetic-public-fixture'}
+        self.script = Path(__file__).resolve().parents[1]/'deploy/deploy-from-ci.sh'
+        keygen = self.root/'ssh-keygen'
+        keygen.write_text("#!/usr/bin/env python3\nimport os,sys\nsys.exit(1 if os.environ.get('MOCK_BAD_KEY') or ('-F' in sys.argv and os.environ.get('MOCK_BAD_PIN')) else 0)\n")
+        keygen.chmod(0o755)
+        ssh = self.root/'ssh'
+        ssh.write_text(textwrap.dedent('''\
+            #!/usr/bin/env python3
+            import io, json, os, stat, sys, tarfile
+            from pathlib import Path
+            args = sys.argv[1:]
+            private = Path(args[args.index('-i')+1])
+            assert stat.S_IMODE(private.stat().st_mode) == 0o600
+            upload = 'tar -xzf' in args[-1]
+            if upload:
+                with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode='r:gz') as archive:
+                    assert set(archive.getnames()) == {'compose.production.yaml','deploy/deploy.sh'}
+            with open(os.environ['MOCK_LOG'],'a') as log:
+                log.write(json.dumps(args)+'\\n')
+            mode = os.environ.get('MOCK_MODE','success')
+            if mode == ('upload-failed' if upload else 'deploy-failed'): sys.exit(1)
+        '''))
+        ssh.chmod(0o755)
+
+    def run_script(self, **changes):
+        result = subprocess.run(['bash',str(self.script)],env={**self.env,**changes},capture_output=True,text=True)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        self.assertEqual(list(self.temporary.iterdir()), [], 'Temporary SSH credentials leaked')
+        self.assertNotIn(self.env['AWS_SSH_PRIVATE_KEY'],result.stdout+result.stderr)
+        return result, calls
+
+    def test_pinned_ssh_transfers_only_deployment_files_then_updates_existing_stack(self):
+        result, calls = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertIn('StrictHostKeyChecking=yes',call)
+            self.assertIn('BatchMode=yes',call)
+            self.assertIn('ubuntu@example.test',call)
+        self.assertIn('CITYREPORT_REQUIRE_EXISTING=1',calls[1][-1])
+        self.assertIn("CITYREPORT_DEPLOY_ROOT='/home/ubuntu/cityreport'",calls[1][-1])
+        self.assertIn('sudo -n',calls[1][-1])
+        self.assertIn('/.releases/sha-'+'b'*40,calls[1][-1])
+
+    def test_missing_secret_fails_without_connecting(self):
+        result, calls = self.run_script(AWS_SSH_PRIVATE_KEY='')
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Missing deployment setting: AWS_SSH_PRIVATE_KEY',result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_invalid_remote_parameters_fail_before_ssh(self):
+        for change in ({'AWS_HOST':'-bad'}, {'AWS_HOST':'host;echo bad'}, {'AWS_USER':'root;id'},
+                       {'AWS_DEPLOY_PATH':'/'}, {'AWS_DEPLOY_PATH':'/home/../root'},
+                       {'AWS_DEPLOY_PATH':"/home/user'"}, {'AWS_SSH_PORT':'65536'}, {'RELEASE_SHA':'main'}):
+            with self.subTest(change=change):
+                result, calls = self.run_script(**change)
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(calls, [])
+
+    def test_invalid_key_or_host_pin_aborts_and_cleans_credentials(self):
+        for mode in ('MOCK_BAD_KEY','MOCK_BAD_PIN'):
+            with self.subTest(mode=mode):
+                result, calls = self.run_script(**{mode:'1'})
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(calls, [])
+
+    def test_failed_upload_does_not_attempt_activation(self):
+        result, calls = self.run_script(MOCK_MODE='upload-failed')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(len(calls), 1)
+
+    def test_failed_remote_deployment_is_not_reported_as_success(self):
+        result, calls = self.run_script(MOCK_MODE='deploy-failed')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('Deployed sha-',result.stdout)
+
+    def test_stale_main_check_controls_deployment_output(self):
+        workflow = (self.script.parents[1]/'.github/workflows/cd.yml').read_text()
+        block = workflow.split('      - name: Check that the release is still current\n',1)[1]
+        body = block.split('        run: |\n',1)[1].splitlines()
+        script = self.root/'check-main.sh'
+        script.write_text(textwrap.dedent('\n'.join(takewhile(
+            lambda line: not line.strip() or line.startswith('          '),body)))+'\n')
+        curl = self.root/'curl'
+        curl.write_text("#!/usr/bin/env python3\nimport json,os\nprint(json.dumps({'object':{'sha':os.environ['MOCK_HEAD']}}))\n")
+        curl.chmod(0o755)
+        for head, expected in (('a'*40,'deploy=false'), ('b'*40,'deploy=true')):
+            output = self.root/('output-'+head)
+            env = {**self.env,'MOCK_HEAD':head,'GH_TOKEN':'synthetic-token','REPOSITORY':'local/test','GITHUB_OUTPUT':str(output)}
+            result = subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(output.read_text().strip(),expected)

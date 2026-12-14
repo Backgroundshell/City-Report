@@ -41,7 +41,9 @@ def main():
     if not re.fullmatch('[0-9a-f]{40}',sha):
         raise ValueError('Validation SHA must be 40 lowercase hex digits.')
     workflow = Path('.github/workflows/cd.yml').read_text()
-    condition = workflow.split('    if: >-\n',1)[1].split('    runs-on:',1)[0].strip().replace('&&','and')
+    conditions = [workflow.split(f'  {job}:\n',1)[1].split('    if: >-\n',1)[1]
+                  .split('    runs-on:',1)[0].strip().replace('&&','and') for job in ('publish','deploy')]
+    assert '    needs: publish\n' in workflow
     variables = ['github.event.workflow_run.conclusion','github.event.workflow_run.event',
                  'github.event.workflow_run.head_branch','github.event.workflow_run.head_repository.full_name','github.repository']
     for conclusion in ('success','failure','cancelled','skipped'):
@@ -49,15 +51,16 @@ def main():
             for branch in ('main','prod'):
                 for owner in ('local/CityReport','fork/CityReport'):
                     values = (conclusion,event,branch,owner,'local/CityReport')
-                    expression=condition
-                    for variable,value in zip(variables,values):
-                        expression=expression.replace(variable,repr(value))
-                    expression=' '.join(expression.split())
-                    tree=ast.parse(expression,mode='eval')
-                    if any(not isinstance(node,(ast.Expression,ast.BoolOp,ast.And,ast.Or,ast.Compare,ast.Eq,ast.Constant)) for node in ast.walk(tree)):
-                        raise ValueError('Unsupported release policy expression.')
                     expected=conclusion=='success' and event=='push' and branch=='main' and owner=='local/CityReport'
-                    assert bool(eval(compile(tree,'release-policy','eval'),{'__builtins__':{}})) == expected
+                    for condition in conditions:
+                        expression=condition
+                        for variable,value in zip(variables,values):
+                            expression=expression.replace(variable,repr(value))
+                        expression=' '.join(expression.split())
+                        tree=ast.parse(expression,mode='eval')
+                        if any(not isinstance(node,(ast.Expression,ast.BoolOp,ast.And,ast.Or,ast.Compare,ast.Eq,ast.Constant)) for node in ast.walk(tree)):
+                            raise ValueError('Unsupported release policy expression.')
+                        assert bool(eval(compile(tree,'release-policy','eval'),{'__builtins__':{}})) == expected
     ci=Path('.github/workflows/ci.yml').read_text()
     assert ci.count("if: github.event_name == 'push' && github.ref == 'refs/heads/main'") == 2
     assert 'docker-images-${{ github.sha }}' in ci

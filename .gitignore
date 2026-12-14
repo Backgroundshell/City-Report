@@ -24,3 +24,5 @@ __pycache__/
 .artifacts/
 backups/
 .deployed-image-tag
+.deploy.lock
+.releases/
