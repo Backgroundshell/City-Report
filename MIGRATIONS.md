@@ -1,5 +1,12 @@
 # Migration and restore contract
 
+Migration 5 adds `reports.status_version` without rewriting report/history/photo
+data. It requires schema reader 5: older applications do not enforce rejection
+reasons or optimistic status versions and must not run as writers after this
+upgrade. Rejection explanations use the existing report-history body field;
+earlier migration callbacks/checksums are unchanged. Restore a verified full
+pre-upgrade backup before attempting an incompatible older release.
+
 CityReport applies ordered, append-only feature migrations through `database.migrate()`
 before serving HTTP requests. `schema_migrations` records version, unique name,
 SHA-256 definition checksum, minimum compatible reader version and UTC application

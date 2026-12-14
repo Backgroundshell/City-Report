@@ -409,7 +409,8 @@ def migration_registry():
         database.Migration(3, "report-history", database.migrate_report_history, 3,
                            dependencies=(database.initialize_report_history,)),
         database.Migration(4, "localization-foundation", localization.migrate, 3,
-                           dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)))
+                           dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)),
+        database.Migration(5, "report-status-policy", database.migrate_status_policy, 5))
 
 
 def init_db():
@@ -426,7 +427,7 @@ def overview(user, language=None):
     admin = user["role"] == "Administrator"
     author_column = ",u.name author_name,r.priority,r.priority_source,r.priority_reason,r.priority_version" if admin else ""
     reports=rows(f"""SELECT r.id,r.user_id,r.category_id,r.title,r.description,r.address,r.latitude,r.longitude,
-        r.status,r.status_code,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color,
+        r.status,r.status_code,r.status_version,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color,
         c.translation_key category_key{author_column}
         FROM reports r LEFT JOIN categories c ON c.id=r.category_id JOIN users u ON u.id=r.user_id"""
         + ("" if admin else " WHERE r.user_id=?") + " ORDER BY r.id DESC", () if admin else (user["id"],))
@@ -439,7 +440,7 @@ def overview(user, language=None):
         report['category_label'] = localization.category_label({'name':report['category_name'], 'translation_key':report['category_key']}, language)
     for category in categories:
         category['label'] = localization.category_label(category, language)
-    return {"user":user,"locale":language,"reports":reports,"categories":categories,"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status_code"]=="new" for x in reports),"progress":sum(x["status_code"]=="in_progress" for x in reports),"resolved":sum(x["status_code"]=="resolved" for x in reports)}}
+    return {"user":user,"locale":language,"reports":reports,"categories":categories,"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status_code"]=="new" for x in reports),"progress":sum(x["status_code"]=="in_progress" for x in reports),"resolved":sum(x["status_code"]=="resolved" for x in reports),"rejected":sum(x["status_code"]=="rejected" for x in reports)}}
 
 def gemini_bad_request(error):
     """Translate recognized provider errors without returning their raw messages."""
@@ -744,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({'error':'Nie znaleziono zgłoszenia.'},404)
                     admin_columns = ",u.name author_name,r.description_source,r.priority,r.priority_source,r.priority_reason,r.priority_version" if user["role"] == "Administrator" else ""
                     reports = rows(f"""SELECT r.id,r.title,r.address,r.latitude,r.longitude,r.description,
-                        r.photo_data,r.status,r.status_code,c.name category_name,c.translation_key category_key{admin_columns}
+                        r.photo_data,r.status,r.status_code,r.status_version,c.name category_name,c.translation_key category_key{admin_columns}
                         FROM reports r JOIN users u ON u.id=r.user_id LEFT JOIN categories c ON c.id=r.category_id
                         WHERE r.id=? AND (r.user_id=? OR ?='Administrator')""",
                         (report_id, user["id"], user["role"]))
@@ -996,18 +997,11 @@ class Handler(BaseHTTPRequestHandler):
                     report_id = validation.identifier(int(match[1]))
                     status = data.get('status')
                     status_code = localization.status_code(status)
-                    if status_code not in ('new','in_progress','resolved'):
+                    if status_code not in localization.STATUS_LABELS:
                         raise ValueError('Wybierz poprawny status zgłoszenia.')
-                    status = localization.STATUS_LABELS[status_code]
-                    current = c.execute('SELECT status FROM reports WHERE id=?', (report_id,)).fetchone()
-                    if not current:
-                        return self.send_json({'error':'Nie znaleziono zgłoszenia.'}, 404)
-                    c.execute('UPDATE reports SET status=?,updated_at=? WHERE id=?', (status,now(),report_id))
-                    city.sync_report_status(c,report_id,status,user,now())
-                    database.write_audit(c, 'report.status_changed', report_id, actor=user,
-                                         context={'report_status': database.report_status_code(status),
-                                                  'previous_report_status': database.report_status_code(current['status'])})
-                    return self.send_json({'ok':True})
+                    result=database.change_report_status(c,report_id,user,status_code,data.get('reason'),
+                                                        expected_version=data.get('expected_status_version'))
+                    return self.send_json(result)
                 if path=="/api/categories":
                     name = validation.text(data, 'name', 'Nazwa kategorii', 80)
                     color = validation.color(data.get('color', '#2f80ed'))

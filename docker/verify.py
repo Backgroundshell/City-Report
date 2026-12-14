@@ -484,6 +484,31 @@ def verify_audit_identity():
                 assert request('GET','/api/reports?q=Private%20resident%20fixture',cookie=other)[2]['total']==0
                 assert request('GET','/api/reports/1/thumbnail',cookie=other)[0]==404
                 assert request('GET','/api/reports?user_id=2',cookie=other)[0]==400
+                version=app.rows('SELECT status_version FROM reports WHERE id=1')[0]['status_version']
+                assert request('POST','/api/reports/1/status',{'status':'rejected','reason':'  '},first)[0]==400
+                reason='<b>Outside city remit</b>'
+                payload={'status':'rejected','reason':reason,'expected_status_version':version}
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    rejected=list(pool.map(lambda _:request('POST','/api/reports/1/status',payload,first),range(2)))
+                assert sorted(result[0] for result in rejected)==[200,409]
+                detail=request('GET','/api/reports/1',cookie=resident)[2]
+                assert detail['status_code']=='rejected' and detail['status_version']==version+1
+                saved_reason=request('GET',history_path,cookie=resident)[2]['events'][-1]
+                assert saved_reason['body']==reason and saved_reason['actor_ref']==1 and saved_reason['new_status']=='rejected'
+                assert reason not in json.dumps(app.rows('SELECT * FROM audit_log'))
+                assert request('POST',path+'/settings',{'department':'roads','status':'resolved'},first)[0]==409
+                assert request('POST','/api/reports/1/status',{'status':'in_progress'},first)[0]==200
+                before_rejection={name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}
+                with closing(connect()) as connection,connection:
+                    connection.execute('CREATE TRIGGER reject_status_fixture BEFORE INSERT ON report_events FOR EACH ROW EXECUTE FUNCTION reject_report_history()')
+                assert request('POST','/api/reports/1/status',{'status':'rejected','reason':'Rollback'},first)[0]==400
+                assert {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}==before_rejection
+                with closing(connect()) as connection,connection:
+                    connection.execute('DROP TRIGGER reject_status_fixture ON report_events')
+                with closing(connect()) as connection:
+                    try:database.migration_status(connection,app.migration_registry()[:4])
+                    except database.MigrationError:pass
+                    else:raise AssertionError('An older writer bypassed rejection-policy preflight')
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:2])
@@ -506,6 +531,7 @@ def verify_audit_identity():
         print('PASS PostgreSQL owned report history, immutable roles, pagination, concurrent idempotency, combined status/city/audit rollback and restart')
         print('PASS PostgreSQL generated status codes, owned cross-session languages, localized labels, content preservation and atomic preference rollback')
         print('PASS PostgreSQL owned resident list, activity sorting, private search, preview authorization and image-free payloads')
+        print('PASS PostgreSQL rejection reasons, concurrent status versions, private history, city-policy guard and atomic rollback')
     finally:
         with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
             connection.execute('DROP SCHEMA '+schema+' CASCADE')

@@ -154,6 +154,8 @@
 .map-status--new { background: #edf3ff; color: #235bc5; }
 .map-status--progress { background: #fff4df; color: #94530a; }
 .map-status--resolved { background: #e7f6ef; color: #176d53; }
+.map-status--rejected,.map-legend-symbol--rejected { background: #fff0f0; color: #a52a36; }
+.report-marker--rejected .report-marker-face { background: #a52a36; }
 .map-report-title { display: inline-block; color: #203b53; font-weight: 700; line-height: 1.5; }
 .map-report-list small { margin-top: 6px; color: #5e7180; font-size: .8125rem; line-height: 1.5; }
 .map-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding-top: 18px; }

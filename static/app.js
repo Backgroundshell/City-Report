@@ -33,13 +33,14 @@ function renderOverviewStats() {
         ['Nowe', state.reports.filter(report => report.status === 'Nowe').length, 'Oczekują na rozpatrzenie', 'M12 5v14 M5 12h14'],
         ['W toku', state.reports.filter(report => report.status === 'W toku').length, 'Prace w Twoim mieście', 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
         ['Rozwiązane', state.reports.filter(report => report.status === 'Rozwiązane').length, 'Zakończone sprawy', 'm6 12 4 4 8-8'],
+        [I18n.t('status.rejected'),state.reports.filter(report=>report.status_code==='rejected').length,'Z uzasadnieniem dla mieszkańca','m6 6 12 12 M18 6 6 18'],
     ];
     panel.innerHTML = items.map(([label, count, description, path]) =>
         `<article class="overview-stat"><div><small>${label}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${Number(count) || 0}</strong><p>${description}</p></article>`
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
+function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych'],[I18n.t('status.rejected'),m.rejected,'Z uzasadnieniem']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
 const auditLabels = {
     'system.initialized':'Utworzono dane demonstracyjne', 'system.fixtures_created':'Dodano zgłoszenia testowe AI',
     'system.reports_deleted':'Usunięto zgłoszenia', 'account.registered':'Utworzono konto mieszkańca',
@@ -75,7 +76,7 @@ function renderAudit() {
             link.textContent = 'Zgłoszenie #' + data.report_id;
             context.append(link);
         }
-        const status = {new:'Nowe',open:'Otwarta',in_progress:'W toku',resolved:'Rozwiązane'};
+        const status = {new:'Nowe',open:'Otwarta',in_progress:'W toku',resolved:'Rozwiązane',rejected:I18n.t('status.rejected')};
         const values = [];
         if (data.case_id) values.push('Sprawa #' + data.case_id);
         if (data.report_status) values.push('Status: ' + (status[data.report_status] || data.report_status));
@@ -103,7 +104,7 @@ function renderAudit() {
 let adminReportCollator = new Intl.Collator(I18n.locale(), {numeric: true, sensitivity: 'base'});
 function sortedAdminReports(reports, order) {
     const [field, direction] = order.split('-');
-    const statuses = {'Nowe': 0, 'W toku': 1, 'Rozwiązane': 2};
+    const statuses = {'Nowe': 0, 'W toku': 1, 'Rozwiązane': 2, 'Odrzucone':3};
     const sign = direction === 'asc' ? 1 : -1;
     return [...reports].sort((a, b) => {
         let comparison;
@@ -112,7 +113,7 @@ function sortedAdminReports(reports, order) {
                 comparison = chatPriorities[reportPriority(a.priority)].rank - chatPriorities[reportPriority(b.priority)].rank;
                 break;
             case 'status':
-                comparison = (statuses[a.status] ?? 3) - (statuses[b.status] ?? 3);
+                comparison = (statuses[a.status] ?? 99) - (statuses[b.status] ?? 99);
                 break;
             case 'title':
             case 'category_name':
@@ -158,7 +159,7 @@ function createStatusEditor(report) {
     select.className = 'status';
     select.dataset.id = report.id;
     select.setAttribute('aria-label', `Status zgłoszenia #${report.id}`);
-    const statuses = ['Nowe', 'W toku', 'Rozwiązane'];
+    const statuses = ['Nowe', 'W toku', 'Rozwiązane', 'Odrzucone'];
     let saved = report.status;
     if (!statuses.includes(saved)) {
         const previous = new Option(saved || 'Brak danych', saved || '');
@@ -166,29 +167,51 @@ function createStatusEditor(report) {
         select.add(previous);
     }
     for (const [index, status] of statuses.entries()) {
-        select.add(new Option(I18n.t('status.' + ['new','in_progress','resolved'][index]), status));
+        select.add(new Option(I18n.t('status.' + ['new','in_progress','resolved','rejected'][index]), status));
     }
     select.value = saved || '';
     select.onchange = async () => {
         if (select.disabled || select.value === saved) return;
         const next = select.value;
+        if (next==='Odrzucone') { select.value=saved;openRejectionDialog(report);return; }
         select.disabled = true;
         try {
-            const response = await api(`/api/reports/${report.id}/status`, {status:next});
-            if (!response.ok) throw new Error();
+            const response = await api(`/api/reports/${report.id}/status`, {status:next,expected_status_version:report.status_version});
+            const result=await response.json();
+            if (!response.ok) throw new Error(result.error);
             saved = next;
             toast('Status zapisany');
             await load();
-        } catch {
+        } catch (error) {
             select.value = saved || '';
-            toast('Nie udało się zapisać statusu. Spróbuj ponownie.');
+            toast(error.message || 'Nie udało się zapisać statusu. Spróbuj ponownie.');
         } finally {
             select.disabled = false;
         }
     };
     return select;
 }
+function openRejectionDialog(report) {
+    const modal=$('#modal');
+    $('#modal-body').innerHTML='<div class="modal-inner"><h2 id="modal-title"></h2><label><span id="rejection-reason-label"></span><textarea name="reason" id="rejection-reason" maxlength="2000" required></textarea></label><p id="rejection-feedback" role="status"></p><button class="primary submit" type="submit" id="rejection-save"></button></div>';
+    $('#modal-title').textContent=I18n.t('rejection.title');
+    $('#rejection-reason-label').textContent=I18n.t('rejection.reason');
+    const button=$('#rejection-save');button.textContent=I18n.t('rejection.confirm');
+    $('#modal-form').onsubmit=async event=>{
+        event.preventDefault();if(button.disabled)return;
+        button.disabled=true;$('#rejection-feedback').textContent='';
+        try {
+            const response=await api('/api/reports/'+report.id+'/status',{status:'rejected',reason:$('#rejection-reason').value,expected_status_version:report.status_version});
+            const result=await response.json();
+            if(!response.ok)throw new Error(result.error || I18n.t('rejection.failed'));
+            modal.close();await load();
+        } catch(error) { $('#rejection-feedback').textContent=error instanceof TypeError ? I18n.t('rejection.failed') : error.message; }
+        finally {button.disabled=false;}
+    };
+    modal.showModal();$('#rejection-reason').focus();
+}
 function statusBadgeClass(status) {
+    if (status === 'Odrzucone') return 'badge rejected';
     if (status === 'W toku') return 'badge progress';
     if (status === 'Rozwiązane') return 'badge done';
     return 'badge';
@@ -457,7 +480,8 @@ function openReportHistory(id, signal) {
     list.replaceChildren();
     more.hidden = true;
     let cursor = null, loading = false;
-    const statusLabels = {new:'Nowe',in_progress:'W toku',resolved:'Rozwiązane',legacy:'Status archiwalny'};
+    const statusLabels = Object.fromEntries(['new','in_progress','resolved','rejected'].map(code=>[code,I18n.t('status.'+code)]));
+    statusLabels.legacy='Status archiwalny';
     const messageLabels = {message:'Wiadomość',progress:'Informacja o postępie',work_planned:'Planowane prace',
         work_completed:'Wykonane prace',repair_confirmed:'Potwierdzenie naprawy',
         rejection_explanation:'Wyjaśnienie odrzucenia',information_request:'Prośba o informacje'};

@@ -52,6 +52,8 @@
 .admin-map-panel details ul{margin-top:10px}
 @media(max-width:750px){.detail-body{grid-template-columns:minmax(0,1fr);gap:22px}}
 .resident-report-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:15px 0}
+.badge.rejected{background:#fff0f0;color:#a52a36}
+.resident-stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 .resident-report-filters label{display:grid;gap:5px;flex:1;min-width:145px}
 .resident-report-filters input,.resident-report-filters select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:7px;padding:8px;font:inherit;background:var(--white)}
 #resident-report-results{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));min-height:80px}

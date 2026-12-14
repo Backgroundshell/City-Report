@@ -74,6 +74,10 @@ def create_case(connection, user, data, timestamp):
     report = connection.execute("SELECT status FROM reports WHERE id=?", (report_id,)).fetchone()
     if report is None:
         raise CityError("Nie znaleziono zgłoszenia.", 404)
+    connection.execute('UPDATE reports SET id=id WHERE id=?',(report_id,))
+    report=connection.execute('SELECT status FROM reports WHERE id=?',(report_id,)).fetchone()
+    if report['status']=='Odrzucone':
+        raise CityError('Najpierw otwórz ponownie odrzucone zgłoszenie.',409)
     existing = connection.execute("SELECT id FROM city_cases WHERE report_id=?", (report_id,)).fetchone()
     if existing:
         raise CityError(f"To zgłoszenie ma już sprawę miejską #{existing['id']}.", 409)
@@ -112,18 +116,23 @@ def add_message(connection, case_id, user, data, timestamp):
 
 def update_case(connection, case_id, user, data, timestamp):
     current = get_case(connection, case_id)
+    report=database.authorized_report(connection,current['report_id'],user,lock=True)
+    current['report_status']=report['status']
     department = choice(data, "department", DEPARTMENTS, "służba miejska")
     status = choice(data, "status", STATUSES, "etap naprawy")
+    rejected=current['report_status']=='Odrzucone'
+    if rejected and status!=current['status']:
+        raise CityError('Najpierw otwórz ponownie odrzucone zgłoszenie.',409)
     connection.execute("UPDATE city_cases SET department=?,status=?,updated_at=? WHERE id=?",
                        (department, status, timestamp, case_id))
     report_status = REPORT_STATUSES[status]
-    if current["report_status"] != report_status:
-        connection.execute("UPDATE reports SET status=?,updated_at=? WHERE id=?",
+    if not rejected and current["report_status"] != report_status:
+        connection.execute("UPDATE reports SET status=?,updated_at=?,status_version=status_version+1 WHERE id=?",
                            (report_status, timestamp, current["report_id"]))
         database.write_audit(connection, 'report.status_changed', current['report_id'], actor=user,
                              timestamp=timestamp, context={'case_id': case_id,
                              'report_status': 'new' if status == 'open' else status,
-                             'previous_report_status': {'Nowe':'new','W toku':'in_progress','Rozwiązane':'resolved'}[current['report_status']]})
+                             'previous_report_status': database.report_status_code(current['report_status'])})
     database.write_audit(connection, 'city.case_updated', case_id, actor=user, timestamp=timestamp,
                          context={'case_id': case_id, 'report_id': current['report_id'],
                                   'department': department, 'case_status': status})

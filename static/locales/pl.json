@@ -33,5 +33,9 @@
     "few": "{count} zgłoszenia",
     "many": "{count} zgłoszeń",
     "other": "{count} zgłoszenia"
-  }
+  },
+  "rejection.title": "Odrzuć zgłoszenie",
+  "rejection.reason": "Uzasadnienie odrzucenia",
+  "rejection.confirm": "Odrzuć z uzasadnieniem",
+  "rejection.failed": "Nie udało się zapisać odrzucenia. Spróbuj ponownie."
 }

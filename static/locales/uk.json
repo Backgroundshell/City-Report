@@ -33,5 +33,9 @@
     "few": "{count} звернення",
     "many": "{count} звернень",
     "other": "{count} звернення"
-  }
+  },
+  "rejection.title": "Відхилити звернення",
+  "rejection.reason": "Причина відхилення",
+  "rejection.confirm": "Відхилити з причиною",
+  "rejection.failed": "Не вдалося зберегти відхилення. Спробуйте ще раз."
 }

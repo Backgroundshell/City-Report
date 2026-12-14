@@ -307,6 +307,34 @@ class InterfaceChecks(unittest.TestCase):
         expect(page.locator('#recent .report-card')).to_have_count(2)
         self.assertEqual(page.locator('.view:not(.hidden)').count(),1)
 
+    def test_rejection_requires_reason_and_is_visible_as_literal_resident_history(self):
+        for width in (320,768,1440):
+            with self.subTest(width=width):
+                admin=self.login(width=width,route='#/reports/1')
+                editor=admin.locator('#detail-status-value select')
+                # Reset between viewports with the same authorized editor.
+                if editor.input_value()!='W toku':editor.select_option('W toku')
+                expect(editor).to_have_value('W toku')
+                editor.select_option('Odrzucone')
+                expect(admin.locator('#modal')).to_be_visible()
+                admin.locator('#rejection-save').click()
+                expect(admin.locator('#modal')).to_be_visible()
+                self.assertEqual(app.rows('SELECT status_code FROM reports WHERE id=1')[0]['status_code'],'in_progress')
+                reason='<b>Outside city remit</b> — contact the owner.'
+                admin.locator('#rejection-reason').fill(reason)
+                admin.locator('#rejection-save').click()
+                expect(admin.locator('#modal')).not_to_be_visible()
+                expect(editor).to_have_value('Odrzucone')
+                resident=self.login(role='resident',width=width,route='#/reports/1')
+                expect(resident.locator('#detail-status-value')).to_have_text('Odrzucone')
+                history=resident.locator('#report-history-list')
+                expect(history.locator('.report-history-body').last).to_have_text(reason)
+                expect(history.locator('.report-history-body b')).to_have_count(0)
+                resident.goto(self.base+'/#/my-reports?status=rejected')
+                expect(resident.locator('#resident-report-results .report-card')).to_have_count(1)
+                expect(resident.locator('#resident-report-results .badge')).to_have_text('Odrzucone')
+                self.assertLessEqual(resident.evaluate('document.documentElement.scrollWidth'),width)
+
     def assert_section(self, page, name):
         expect(page.locator('#view-'+name)).to_be_visible()
         self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)

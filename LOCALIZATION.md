@@ -39,7 +39,8 @@ or custom labels remain literal. Existing numeric IDs remain stable.
 Migration 4 adds account preference columns, category keys and a generated report
 status code (SQLite virtual, PostgreSQL stored). It preserves all original text,
 password hashes, photos, authors and IDs. Generated codes follow changes made by
-compatible older writers; schema reader 3 remains compatible. Earlier migration
+compatible older writers; migration 4 alone allows schema reader 3. Migration 5
+requires reader 5 to enforce rejection reasons and status-version checks. Earlier migration
 callbacks and checksums stay unchanged. Follow [MIGRATIONS.md](MIGRATIONS.md)
 before upgrading persistent data.
 

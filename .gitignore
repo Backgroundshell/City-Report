@@ -11,6 +11,7 @@
 !/tests/test_image_security.py
 !/tests/test_localization.py
 !/tests/test_resident_reports.py
+!/tests/test_report_status.py
 !/tests/browser_checks.py
 __pycache__/
 *.pyc

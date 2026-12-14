@@ -33,5 +33,9 @@
     "few": "{count} reports",
     "many": "{count} reports",
     "other": "{count} reports"
-  }
+  },
+  "rejection.title": "Reject report",
+  "rejection.reason": "Reason for rejection",
+  "rejection.confirm": "Reject with reason",
+  "rejection.failed": "Unable to save the rejection. Please retry."
 }

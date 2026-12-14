@@ -4,6 +4,7 @@ const reportMapSymbols = {
     new: '<path d="M12 7v10M7 12h10"/>',
     progress: '<circle cx="12" cy="12" r="7"/><path d="M12 8v4l3 2"/>',
     resolved: '<path d="m6 12 4 4 8-8"/>',
+    rejected: '<path d="m7 7 10 10M17 7 7 17"/>',
     selected: '<circle cx="12" cy="12" r="4"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/>',
 };
 
@@ -12,6 +13,7 @@ function reportMapStatus(status) {
         case 'Nowe': return 'new';
         case 'W toku': return 'progress';
         case 'Rozwiązane': return 'resolved';
+        case 'Odrzucone': return 'rejected';
         default: return 'selected';
     }
 }
