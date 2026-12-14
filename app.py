@@ -24,6 +24,9 @@ from chat_ui import map_reply, reply_surface
 import city
 import priorities
 import validation
+import security
+
+ThreadingHTTPServer = security.BoundedHTTPServer
 
 ROOT = Path(__file__).parent
 DB_PATH = Path(os.getenv("CITYREPORT_DATA_DIR", ROOT)) / "cityreport.db"
@@ -295,7 +298,7 @@ def db():
     if os.getenv("DATABASE_URL"):
         from database import Connection
         return Connection(os.environ["DATABASE_URL"])
-    c = sqlite3.connect(DB_PATH); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON"); return c
+    c = sqlite3.connect(DB_PATH, timeout=30); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON"); return c
 
 def log_event(c, kind, entity, entity_id, details):
     c.execute("INSERT INTO audit_log (event_type,entity,entity_id,details,created_at) VALUES (?,?,?,?,?)", (kind, entity, entity_id, details, now()))
@@ -375,6 +378,7 @@ def init_db():
             user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
             if user:
                 c.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user["id"]))
+        security.initialize(c)
 
 def rows(query, args=()):
     with closing(db()) as c, c: return [dict(r) for r in c.execute(query,args).fetchall()]
@@ -415,6 +419,13 @@ def gemini_bad_request(error):
 
 
 def gemini_chat(messages, *, max_tokens=1600, response_format=None):
+    if not os.getenv('GEMINI_API_KEY','').strip():
+        return _gemini_chat(messages,max_tokens=max_tokens,response_format=response_format)
+    with security.expensive_operation(db):
+        return _gemini_chat(messages,max_tokens=max_tokens,response_format=response_format)
+
+
+def _gemini_chat(messages, *, max_tokens=1600, response_format=None):
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("Brak klucza Gemini. Ustaw GEMINI_API_KEY i uruchom ponownie CityReport.")
@@ -426,7 +437,10 @@ def gemini_chat(messages, *, max_tokens=1600, response_format=None):
                                      data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request,timeout=180) as response:
-            result = json.loads(response.read())
+            raw = response.read(2 * 1024 * 1024 + 1)
+            if len(raw) > 2 * 1024 * 1024:
+                raise ValueError('Provider response exceeds limit')
+            result = json.loads(raw)
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":
             raise RuntimeError("Gemini API: model nie ukończył odpowiedzi w dostępnym limicie. Spróbuj zawęzić pytanie.")
@@ -455,14 +469,31 @@ def gemini_chat(messages, *, max_tokens=1600, response_format=None):
 
 
 def describe_photo(image_data):
-    validation.photo(image_data)
+    validate_photo(image_data)
     prompt = ("Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. "
               "Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych.")
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image_data}}]
     return gemini_chat([{"role": "user", "content": content}], max_tokens=400)
 
 
+def validate_photo(image_data):
+    with security.expensive_operation(db,'image',maximum=2):
+        return validation.photo(image_data)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(30)
+
+    def consume_limit(self, policy, identity):
+        with closing(db()) as connection,connection:
+            security.consume(connection,policy,identity)
+
+    def rate_limited(self,error):
+        return self.send_json({'error':'Zbyt wiele żądań. Spróbuj ponownie później.'},429,
+                              headers={'Retry-After':error.retry_after})
+
     def send_static_file(self, file):
         body = file.read_bytes()
         content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
@@ -489,9 +520,10 @@ class Handler(BaseHTTPRequestHandler):
         secure = '; Secure' if os.getenv('CITYREPORT_SECURE_COOKIES') == '1' else ''
         return f'cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}'
 
-    def send_json(self,payload,status=200,cookie=None):
+    def send_json(self,payload,status=200,cookie=None,headers=None):
         body=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store")
         if cookie: self.send_header("Set-Cookie",cookie)
+        for key,value in (headers or {}).items(): self.send_header(key,str(value))
         try:
             self.end_headers()
             self.wfile.write(body)
@@ -528,6 +560,12 @@ class Handler(BaseHTTPRequestHandler):
                               cookie=self.session_cookie(token, SESSION_SECONDS))
     def do_GET(self):
         path=urlparse(self.path).path
+        if path.startswith('/api/'):
+            try:
+                client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
+                self.consume_limit('READ','client:'+client)
+            except security.RateLimited as error:
+                return self.rate_limited(error)
         if path.startswith("/api/") or path in ("/", "/index.html", "/login", "/login.html"):
             user = self.current_user()
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
@@ -593,8 +631,14 @@ class Handler(BaseHTTPRequestHandler):
         elif self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
+            policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
+                    'AI' if path in ('/api/ai/chat','/api/ai/describe') else 'WRITE')
+            client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
+            self.consume_limit(policy,'client:'+client)
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
+            if policy in ('LOGIN','REGISTER') and isinstance(data.get('email'),str):
+                self.consume_limit(policy,'account:'+data['email'][:254].strip().casefold())
             if path == "/api/register":
                 name, email, password = (data.get(key) for key in ("name", "email", "password"))
                 if not all(isinstance(value, str) for value in (name, email, password)):
@@ -631,6 +675,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.sign_in(user)
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
+            self.consume_limit(policy,'user:'+str(user['id']))
+            if path=='/api/reports' and data.get('photo_data'):
+                self.consume_limit('UPLOAD','user:'+str(user['id']))
+                if not data.get('description'):
+                    self.consume_limit('AI','user:'+str(user['id']))
             if path=="/api/logout":
                 with closing(db()) as c, c: c.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(self.session_token().encode()).hexdigest(),))
                 return self.send_json({"ok":True},cookie=self.session_cookie('', 0))
@@ -726,7 +775,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Wybierz istniejącą kategorię.')
                     photo_data = data.get('photo_data')
                     if photo_data is not None and photo_data != '':
-                        validation.photo(photo_data)
+                        validate_photo(photo_data)
                     photo_name = validation.text(data, 'photo_name', 'Nazwa zdjęcia', 255, required=False) if data.get('photo_name') is not None else None
                     latitude, longitude = data.get("latitude"), data.get("longitude")
                     if latitude in (None, "") and longitude in (None, ""):
@@ -777,6 +826,7 @@ class Handler(BaseHTTPRequestHandler):
                     cur=c.execute('INSERT INTO categories(name,color) VALUES(?,?)',(name,color))
                     log_event(c,'CREATE','category',cur.lastrowid,f'Dodano kategorię „{name}”')
                     return self.send_json({'ok':True})
+        except security.RateLimited as error: return self.rate_limited(error)
         except (city.CityError, priorities.PriorityError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
         except OverflowError as error: return self.send_json({'error':str(error)},413)

@@ -21,6 +21,11 @@ PHOTO_FIXTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd
 
 
 class AuthenticationTests(unittest.TestCase):
+    def setUp(self):
+        # Each synthetic test receives its own rate budget rather than consuming
+        # requests left by previous cases in this shared database fixture.
+        with closing(app.db()) as connection,connection:
+            connection.execute('DELETE FROM security_counters')
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
@@ -209,6 +214,9 @@ class AuthenticationTests(unittest.TestCase):
                        {"password": None}, {"password": 123456789}, {"password": "short"},
                        {"password": "x" * 129}]
             for fields in invalid:
+                # These are independent input-validation cases, not a rate-limit probe.
+                with closing(app.db()) as connection,connection:
+                    connection.execute('DELETE FROM security_counters')
                 payload = {} if not fields else {**valid, **fields}
                 with self.subTest(fields=fields):
                     status, headers, body = self.request("POST", "/api/register", payload)

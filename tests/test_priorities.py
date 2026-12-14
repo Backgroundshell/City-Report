@@ -54,6 +54,7 @@ class ReportPriorityTests(unittest.TestCase):
 
     def setUp(self):
         with closing(app.db()) as connection, connection:
+            connection.execute('DELETE FROM security_counters')
             connection.execute("DELETE FROM reports")
             connection.execute("DELETE FROM priority_proposals")
             connection.execute("DELETE FROM audit_log")

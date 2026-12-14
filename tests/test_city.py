@@ -56,6 +56,7 @@ class CityCommunicationTests(unittest.TestCase):
 
     def setUp(self):
         with closing(app.db()) as connection, connection:
+            connection.execute('DELETE FROM security_counters')
             connection.execute("DELETE FROM reports")
             connection.execute("DELETE FROM audit_log")
         self.admin = self.login(admin=True)

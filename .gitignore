@@ -6,6 +6,7 @@
 !/tests/test_deployment.py
 !/tests/test_security.py
 !/tests/test_ci_validation.py
+!/tests/test_rate_limits.py
 !/tests/browser_checks.py
 __pycache__/
 *.pyc
