@@ -1,4 +1,5 @@
 let state={};let filter='all';const $=s=>document.querySelector(s);const $$=s=>document.querySelectorAll(s);const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const safeColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#2f80ed';
 async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
 async function load(){try{const response=await fetch('/api/overview');if(response.status===401){window.location.replace('/login'+location.hash);return}if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');state=await response.json();render();renderAccount();renderRoute();document.body.classList.remove('auth-pending')}catch(error){toast(error.message)}}
 function renderAccount() {
@@ -23,7 +24,7 @@ function renderOverviewStats() {
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${c.color}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
+function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
 const adminReportCollator = new Intl.Collator('pl', {numeric: true, sensitivity: 'base'});
 function sortedAdminReports(reports, order) {
     const [field, direction] = order.split('-');
@@ -142,7 +143,7 @@ function createPriorityEditor(report) {
     };
     return select;
 }
-function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${r.category_color}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
+function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
 const viewRoutes = {
     home:'/home', admin:'/admin', 'admin-reports':'/admin/reports',
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
@@ -171,11 +172,11 @@ function view(name) {
     });
     document.dispatchEvent(new CustomEvent('cityreport:viewchange', {detail:name}));
     if (name === 'admin') refreshGeminiStatus();
-    if (changed) requestAnimationFrame(() => {
+    if (changed) {
         window.scrollTo(0, 0);
         $('#title').tabIndex = -1;
         $('#title').focus({preventScroll:true});
-    });
+    }
 }
 $$('[data-view]').forEach(button => button.onclick = () => { location.hash = viewRoutes[button.dataset.view]; });
 $$('[data-action="new-report"]').forEach(button => button.onclick = reportModal);
@@ -342,7 +343,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
       <p id="tile-error" role="status" hidden>Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</p>
       <p id="location-status" role="status"></p>
     </fieldset></div>
-    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie)</span><input type="file" accept="image/*" id="photo"></label>
+    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie; JPEG, PNG, WebP lub GIF, do 8 MB i 25 megapikseli)</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" id="photo"></label>
     <div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu"></div>
     <input type="hidden" name="photo_data"><input type="hidden" name="photo_name">
     <div class="form-actions"><p>Sugestia AI wymaga przesłania zdjęcia do Google Gemini. Zdjęcie z pustym opisem również zostanie przesłane do Gemini.</p><button class="primary submit">Wyślij zgłoszenie →</button></div>
@@ -366,9 +367,11 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     let resolvingAddress = false;
 
     function updateButtons() {
-        describe.disabled = reading || generating || saving;
-        submit.disabled = describe.disabled || resolvingAddress;
+        const busy = reading || generating || saving;
+        describe.disabled = busy || !photoData.value;
+        submit.disabled = busy || resolvingAddress;
     }
+    updateButtons();
     description.onbeforeinput = event => {
         if (description.selectionStart === 0 && description.selectionEnd === description.value.length
                 && (event.inputType.startsWith('insert') || event.inputType.startsWith('delete'))) {
@@ -389,6 +392,13 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         reading = Boolean(file);
         updateButtons();
         if (!file) return;
+        if (!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024) {
+            reading = false;
+            photo.value = '';
+            photoFeedback.textContent = 'Wybierz zdjęcie JPEG, PNG, WebP lub GIF, do 8 MB.';
+            updateButtons();
+            return;
+        }
         const reader = new FileReader();
         reader.onloadend = () => {
             if (photo.files[0] !== file) return;

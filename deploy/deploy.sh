@@ -23,8 +23,12 @@ compose=(docker compose --project-name cityreport-production
 "${compose[@]}" pull
 
 # Back up an existing database before restarting the application.
-database_id="$("${compose[@]}" ps --quiet database)"
-if [[ -n "$database_id" ]] && [[ "$(docker inspect --format '{{.State.Running}}' "$database_id")" == true ]]; then
+database_id="$("${compose[@]}" ps --all --quiet database)"
+if [[ -n "$database_id" ]]; then
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$database_id")" != true ]]; then
+    echo "The existing database is stopped. Start it and make a verified backup before deploying." >&2
+    exit 1
+  fi
   umask 077
   mkdir -p "$root/backups"
   backup="$root/backups/postgres-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM.dump"
@@ -32,6 +36,13 @@ if [[ -n "$database_id" ]] && [[ "$(docker inspect --format '{{.State.Running}}'
     echo "Database backup failed. Deployment was stopped before replacing containers." >&2
     exit 1
   fi
+  if [[ ! -s "$backup" ]] || ! "${compose[@]}" exec -T database pg_restore --list < "$backup" >/dev/null; then
+    echo "Database backup validation failed. Deployment was stopped before replacing containers." >&2
+    exit 1
+  fi
+elif [[ -f "$root/.deployed-image-tag" ]]; then
+  echo "A previous release is recorded but its database container is missing. Verify the existing volume and make a backup before deploying." >&2
+  exit 1
 fi
 
 "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180

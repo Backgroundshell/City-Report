@@ -34,6 +34,10 @@ jobs:
           node-version: "24"
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
+      - name: Check Python dependencies for known vulnerabilities
+        run: |
+          python -m pip install pip-audit==2.10.1
+          python -m pip_audit -r requirements.txt
       - name: Run SQLite regression tests
         run: python -W ignore::ResourceWarning -m unittest discover -s tests -v
       - name: Check application JavaScript
@@ -45,7 +49,17 @@ jobs:
           python -m pip install playwright==1.60.0
           python -m playwright install --with-deps chromium
       - name: Run desktop and mobile interface regressions
+        env:
+          CITYREPORT_BROWSER_ARTIFACTS: ${{ runner.temp }}/cityreport-browser-checks
         run: python tests/browser_checks.py
+      - name: Save browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cityreport-browser-checks
+          if-no-files-found: ignore
+          retention-days: 7
 
   docker:
     name: Three-container integration

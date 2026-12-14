@@ -4,6 +4,7 @@
 !/tests/test_city.py
 !/tests/test_priorities.py
 !/tests/test_deployment.py
+!/tests/test_security.py
 !/tests/browser_checks.py
 __pycache__/
 *.pyc

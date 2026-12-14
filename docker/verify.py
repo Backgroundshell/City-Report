@@ -127,6 +127,25 @@ def verify_registration():
                 connection.execute("DELETE FROM users WHERE id=?", (user["id"],))
 
 
+def verify_proxy_origin_and_headers():
+    request = urllib.request.Request('http://frontend/api/login',
+        data=json.dumps({'email':'anna@cityreport.local',
+                         'password':os.getenv('CITYREPORT_ADMIN_PASSWORD','CityReportAdmin123!')}).encode(),
+        headers={'Content-Type':'application/json','Host':'frontend:8080','Origin':'http://frontend:8080'})
+    with urllib.request.urlopen(request,timeout=10) as response:
+        assert response.status == 200
+        assert response.headers['X-Content-Type-Options'] == 'nosniff'
+    for path in ('/.env','/server.key','/snapshot.db','/_pages/index.html'):
+        try:
+            urllib.request.urlopen('http://frontend'+path,timeout=10)
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        else:
+            raise AssertionError('Sensitive or internal resource was exposed')
+    print('PASS forwarded host port, same-origin login, response headers, sensitive resource denial')
+
+
 if __name__ == "__main__":
     main()
     verify_registration()
+    verify_proxy_origin_and_headers()

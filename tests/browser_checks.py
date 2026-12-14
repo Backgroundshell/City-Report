@@ -6,6 +6,7 @@ import gc
 import io
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import sys
@@ -18,7 +19,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 def image_fixture():
@@ -87,24 +88,39 @@ class InterfaceChecks(unittest.TestCase):
         self.screenshots = set()
 
     def tearDown(self):
-        for context in self.contexts:
+        directory = os.getenv('CITYREPORT_BROWSER_ARTIFACTS')
+        for index, context in enumerate(self.contexts):
+            if directory:
+                path = Path(directory)
+                path.mkdir(parents=True, exist_ok=True)
+                stem = self._testMethodName + '-' + str(index)
+                if context.pages:
+                    context.pages[-1].screenshot(path=str(path / (stem + '.png')), full_page=True)
+                context.tracing.stop(path=str(path / (stem + '.zip')))
             context.close()
         self.assertEqual(self.errors, [])
 
-    def login(self, role="admin", width=1440, route=""):
+    def open_page(self, width=1440, route=''):
         mobile = width < 650
         context = self.browser.new_context(viewport={"width":width,"height":900},
                                            is_mobile=mobile, has_touch=mobile)
         self.contexts.append(context)
+        if os.getenv('CITYREPORT_BROWSER_ARTIFACTS'):
+            context.tracing.start(screenshots=True, snapshots=True)
         context.route("**/tile.openstreetmap.org/**", lambda route: route.fulfill(
             body=image_fixture(), content_type="image/png"))
         page = context.new_page()
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.goto(self.base + "/login" + route)
+        return page
+
+    def login(self, role="admin", width=1440, route=""):
+        page = self.open_page(width=width,route=route)
         page.locator("#email").fill("anna@cityreport.local" if role == "admin" else "jan@cityreport.local")
         page.locator("#password").fill("CityReportAdmin123!" if role == "admin" else "CityReport123!")
         page.locator("#login-submit").click()
-        page.wait_for_function("document.body.dataset.view && !document.body.classList.contains('auth-pending')")
+        expect(page.locator('body')).to_have_attribute('data-view', re.compile('.+'))
+        expect(page.locator('body')).not_to_have_class(re.compile(r'\bauth-pending\b'))
         return page
 
     def navigate(self, page, name):
@@ -112,7 +128,7 @@ class InterfaceChecks(unittest.TestCase):
         if toggle.is_visible() and toggle.get_attribute("aria-expanded") != "true":
             toggle.click()
         page.locator('nav[data-role="Administrator"] [data-view="' + name + '"]').click()
-        page.wait_for_function("(name) => document.body.dataset.view === name", arg=name)
+        expect(page.locator('body')).to_have_attribute('data-view', name)
 
     def assert_section(self, page, name):
         self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)
@@ -143,21 +159,21 @@ class InterfaceChecks(unittest.TestCase):
                     self.assert_section(page, name)
                     self.assertEqual(page.evaluate("location.hash"), "#" + route)
                     page.reload()
-                    page.wait_for_function("(name) => document.body.dataset.view === name", arg=name)
+                    expect(page.locator('body')).to_have_attribute('data-view', name)
                     self.assert_section(page, name)
                 page.go_back()
-                page.wait_for_function("document.body.dataset.view === 'admin-map'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-map')
                 self.assert_section(page, "admin-map")
                 self.assertGreater(page.locator("#admin-map").bounding_box()["width"], 200)
                 page.go_back()
-                page.wait_for_function("document.body.dataset.view === 'admin-reports'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-reports')
                 self.assert_section(page, "admin-reports")
                 page.go_forward()
-                page.wait_for_function("document.body.dataset.view === 'admin-map'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-map')
                 self.assert_section(page, "admin-map")
                 self.navigate(page, "admin")
                 page.locator('#view-admin [data-view="admin-reports"]').click()
-                page.wait_for_function("document.body.dataset.view === 'admin-reports'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-reports')
                 self.assert_section(page, "admin-reports")
 
     def test_login_preserves_administrator_deep_link(self):
@@ -168,7 +184,7 @@ class InterfaceChecks(unittest.TestCase):
         page = self.login(role="resident", width=390)
         for route in ("/admin", "/admin/reports", "/admin/map", "/admin/audit", "/city", "/ai"):
             page.goto(self.base + "/#" + route)
-            page.wait_for_function("document.body.dataset.view === 'home'")
+            expect(page.locator('body')).to_have_attribute('data-view', 'home')
             self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)
             self.assertEqual(page.evaluate("location.hash"), "#/home")
             self.assertTrue(page.locator('nav[data-role="Administrator"]').is_hidden())
@@ -188,13 +204,13 @@ class InterfaceChecks(unittest.TestCase):
                 page.wait_for_selector("#detail-description")
                 self.assertEqual(page.evaluate("location.hash"), href)
                 page.go_back()
-                page.wait_for_function("document.body.dataset.view === 'home'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'home')
                 card.locator(".report-card-link").focus()
                 page.keyboard.press("Enter")
                 page.wait_for_selector("#detail-description")
                 self.assertEqual(page.evaluate("location.hash"), href)
                 page.go_back()
-                page.wait_for_function("document.body.dataset.view === 'home'")
+                expect(page.locator('body')).to_have_attribute('data-view', 'home')
                 card.evaluate("""card => {
                     const button = document.createElement('button');
                     button.textContent = 'Independent action';
@@ -217,18 +233,19 @@ class InterfaceChecks(unittest.TestCase):
                 page.locator('input[name="title"]').fill("Browser photo regression")
                 page.locator("#photo").set_input_files({"name":"fixture.png", "mimeType":"image/png",
                                                        "buffer":image_fixture()})
-                page.wait_for_function("document.querySelector('[name=photo_data]').value.length > 0")
+                expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
                 encoded = page.locator('[name="photo_data"]').input_value()
                 page.locator("#describe").click()
-                page.wait_for_function("document.querySelector('#description').value.length > 0")
+                expect(page.locator('#description')).to_have_value(re.compile('.+'))
                 self.assertEqual(page.locator("#description").input_value(), "Uszkodzona nawierzchnia wymaga naprawy.")
                 self.assertEqual(self.images[-1], encoded)
                 page.locator("#location-map").click(position={"x":100,"y":100})
-                page.wait_for_function("document.querySelector('#location-address').value.length > 0")
+                expect(page.locator('#location-address')).to_have_value(re.compile('.+'))
                 page.locator("#modal .submit").click()
                 page.wait_for_selector("#detail-description")
                 self.assertEqual(page.locator("#detail-description").inner_text(), "Uszkodzona nawierzchnia wymaga naprawy.")
                 self.assertEqual(page.locator("#detail-image").get_attribute("src"), encoded)
+                expect(page.locator('#detail-image')).to_have_js_property('complete', True)
                 self.assertGreater(page.locator("#detail-image").evaluate("(image) => image.naturalWidth"), 0)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
 
@@ -238,16 +255,85 @@ class InterfaceChecks(unittest.TestCase):
         page.locator("#description").fill("Preserve my description")
         page.locator("#photo").set_input_files({"name":"fixture.png", "mimeType":"image/png",
                                                "buffer":image_fixture()})
-        page.wait_for_function("document.querySelector('[name=photo_data]').value.length > 0")
+        expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
         type(self).vision_error = True
         try:
             page.locator("#describe").click()
-            page.wait_for_function("document.querySelector('#photo-ai-feedback').textContent.includes('Gemini')")
+            expect(page.locator('#photo-ai-feedback')).to_contain_text('Gemini')
             self.assertEqual(page.locator("#description").input_value(), "Preserve my description")
             self.assertTrue(page.locator("#photo-preview").is_visible())
             self.assertTrue(page.locator("#modal").is_visible())
         finally:
             type(self).vision_error = False
+
+    def test_registration_on_phone_and_desktop(self):
+        for width in (390,1440):
+            with self.subTest(width=width):
+                page = self.open_page(width=width)
+                page.locator('#auth-switch').click()
+                page.locator('#register-name').fill("O'Reilly Test Resident")
+                page.locator('#register-email').fill('browser-'+str(width)+'@example.com')
+                page.locator('#register-password').fill('BrowserResident123!')
+                page.locator('#register-confirm').fill('BrowserResident123!')
+                self.assertEqual(page.locator('[data-password-rule].met').count(),5)
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                page.locator('#register-submit').click()
+                expect(page.locator('body')).to_have_attribute('data-view','home')
+                expect(page.locator('#recent')).to_contain_text('Nie masz jeszcze zgłoszeń')
+                self.assertTrue(page.locator('nav[data-role="Administrator"]').is_hidden())
+                toggle = page.locator('#navigation-toggle')
+                if toggle.is_visible() and toggle.get_attribute('aria-expanded') != 'true':
+                    toggle.click()
+                page.locator('#logout').click()
+                expect(page.locator('#login-form')).to_be_visible()
+
+    def test_report_text_and_invalid_category_colors_render_as_data(self):
+        page = self.login(role='resident',width=390)
+        def overview(route):
+            response = route.fetch()
+            data = response.json()
+            for report in data['reports']:
+                report['title'] = "Resident's <em>literal title</em>"
+                report['description'] = '<em>Literal description</em>'
+                report['category_color'] = 'invalid-color'
+            for category in data['categories']:
+                category['color'] = 'invalid-color'
+            route.fulfill(response=response,json=data)
+        page.route('**/api/overview',overview)
+        page.reload()
+        expect(page.locator('body')).to_have_attribute('data-view','home')
+        card = page.locator('#recent .report-card').first
+        expect(card.locator('h3')).to_have_text("Resident's <em>literal title</em>")
+        self.assertEqual(card.locator('em').count(),0)
+        self.assertEqual(card.locator('.category-dot').get_attribute('style'),'background:#2f80ed')
+
+    def test_invalid_upload_is_rejected_without_losing_description(self):
+        page = self.login(role='resident',width=390)
+        page.locator('#my-report-button').click()
+        page.locator('#description').fill('Preserve this draft')
+        page.locator('#photo').set_input_files({'name':'text.svg','mimeType':'image/svg+xml',
+                                               'buffer':b'<svg xmlns="http://www.w3.org/2000/svg"/>'})
+        expect(page.locator('#photo-ai-feedback')).to_contain_text('JPEG, PNG, WebP lub GIF')
+        expect(page.locator('#photo-preview')).to_be_hidden()
+        expect(page.locator('#description')).to_have_value('Preserve this draft')
+        expect(page.locator('#describe')).to_be_disabled()
+
+    def test_missing_gemini_key_is_visible_and_photo_failure_preserves_draft(self):
+        with patch.dict(os.environ,{'GEMINI_API_KEY':''}):
+            admin = self.login()
+            expect(admin.locator('#gemini-config-status')).to_contain_text('Brak klucza Gemini')
+            resident = self.login(role='resident',width=390)
+            resident.locator('#my-report-button').click()
+            resident.locator('#description').fill('Draft with missing key')
+            resident.locator('#photo').set_input_files({'name':'fixture.png','mimeType':'image/png',
+                                                       'buffer':image_fixture()})
+            expect(resident.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
+            before = len(self.images)
+            resident.locator('#describe').click()
+            expect(resident.locator('#photo-ai-feedback')).to_contain_text('GEMINI_API_KEY')
+            expect(resident.locator('#description')).to_have_value('Draft with missing key')
+            expect(resident.locator('#photo-preview')).to_be_visible()
+            self.assertEqual(len(self.images),before)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ CityReport to platforma internetowa do zgłaszania problemów w przestrzeni miej
 ## Uruchomienie
 
 ```powershell
+python -m pip install -r requirements.txt
 python app.py
 ```
 
@@ -58,7 +59,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -W ignore::ResourceWarning -m unittest discover -s tests
 ```
 
-Zestaw SQLite zawiera 80 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 104 testów. Używaj Pythona 3.13, zgodnie z CI; zależność do walidacji obrazów nie obsługuje Pythona 3.9. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +71,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 80 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Pierwsze zadanie wykonuje też sześć regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 104 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Kontrola pip-audit z przypiętą wersją odrzuca znane podatności w zależnościach Python. Pierwsze zadanie wykonuje też 10 regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -307,12 +308,12 @@ Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekst
 
 ## Weryfikacja
 
-Pełny zestaw regresji zawiera 80 testów Python i sześć testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski oraz sukces i błąd opisu zdjęcia.
+Pełny zestaw regresji zawiera 104 testów Python i 10 testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski oraz sukces i błąd opisu zdjęcia.
 
 W środowisku Python 3.13 zainstaluj i uruchom testy przeglądarkowe osobno.
 
 ```powershell
-python -m pip install playwright==1.60.0
+python -m pip install -r requirements.txt playwright==1.60.0
 python -m playwright install chromium
 python tests/browser_checks.py
 ```
@@ -354,3 +355,17 @@ Zasoby statyczne mają wersjonowane adresy i wymagają ponownej walidacji pamię
 ## Zaimplementowane funkcje
 
 Mieszkańcy wysyłają zgłoszenia i śledzą stan napraw. Administratorzy mają dostęp do wszystkich zgłoszeń, statusów, zapisanych priorytetów, kategorii, map, dziennika operacji i lokalnej korespondencji ze służbami miejskimi. Backend udostępnia endpointy REST i korzysta z relacyjnej bazy SQLite. Gemini proponuje edytowalne opisy zdjęć i obsługuje czat administratora i analizę zgłoszeń.
+
+## Lokalny audyt i zabezpieczenia
+
+Wyniki audytu i pełny wykaz zmienionych plików znajdują się w [AUDIT.md](AUDIT.md). Zmieniono wyłącznie lokalne pliki i izolowane usługi testowe. Zapis do Git i GitHub, wdrożenie produkcji oraz zmiany AWS pozostają pod kontrolą użytkownika.
+
+Nowe zdjęcia muszą być poprawnymi obrazami JPEG, PNG, WebP lub GIF o rozmiarze do 8 MiB i 25 megapikseli. Pillow sprawdza rzeczywistą zawartość i deklarowany MIME przed zapisem lub przekazaniem do Gemini. Istniejące fotografie i rekordy bazy są zachowywane. Frontend odrzuca nieobsługiwane lub zbyt duże pliki, zachowując opis roboczy. Zgłoszenie wymaga tytułu o długości 1–160 znaków, opisu 1–6000 znaków (albo zdjęcia do wygenerowania opisu przez Gemini), adresu 1–250 znaków i istniejącej kategorii. Nazwy kategorii mają do 80 znaków, a kolory format `#RRGGBB`. Zmiana statusu wymaga istniejącego zgłoszenia i obsługiwanego statusu.
+
+Treść JSON ma limit 12 MiB. Żądania POST przeglądarki z innym Origin są odrzucane, a żądania uwierzytelniane ciasteczkiem nadal wymagają JSON. Ciasteczka produkcyjne mają Secure, HttpOnly i SameSite=Strict; lokalny HTTP pozostaje dostępny. Nginx zachowuje port przekazywanego Host, aby kontrola tego samego źródła działała za Caddy. Nagłówki CSP, ochrony przed osadzaniem i MIME oraz ograniczenia plików statycznych nie ujawniają kluczy. Po żądaniach połączenia bazy są zamykane.
+
+CD akceptuje tylko zakończone sukcesem uruchomienia push z tego samego repozytorium i gałęzi main. Przed publikacją istniejące tagi SHA są porównywane z identyfikatorami przetestowanych obrazów: zgodne są używane ponownie, a konflikt zatrzymuje zadanie. Starsze udane uruchomienie nie może cofnąć pomocniczych tagów main po zmianie main. Pominięcia eksportu obrazów dla innych gałęzi i PR są zamierzone. Dawne błędy brakujących artefaktów należy odróżniać od obecnej konfiguracji wydań wyłącznie z main.
+
+Budowanie kontenerów instaluje dostępne poprawki bezpieczeństwa systemu. Po instalacji zależności obraz backendu nie zawiera pip ani nieużywanych narzędzi budowania; zmianę zależności wykonuje się przez ponowne zbudowanie obrazu. PostgreSQL pozostaje w wersji 17 z tą samą ścieżką i tożsamością wolumenu; jego skrypt startowy obniża uprawnienia przez Alpine su-exec zamiast podatnego narzędzia Go. Lokalny Trivy nie znalazł podatności w końcowych obrazach frontendu i bazy ani pakietach Python, ale 11 ostrzeżeń wysokiego poziomu dla systemu backendu (47 wyników pakietów) nadal nie ma wskazanej poprawionej wersji dostawcy. Pełne wyniki pozostają w `.artifacts/audit/`; nie potwierdza to aktualizacji produkcji.
+
+Archiwum PostgreSQL odtworzono w osobnej tymczasowej bazie i porównano ze źródłem. Powrót do wcześniejszego SHA zmienia wyłącznie obrazy aplikacji i nie cofa schematu ani danych. Zachowuj zweryfikowane kopie poza serwerem przy użyciu istniejącego magazynu oraz poprzedni SHA. Aktywny wolumen AWS, konfiguracja Caddy, zapora, rzeczywiste dane Gemini i retencja kopii wymagają przeglądu właściciela. Nie używaj poleceń usuwających wolumeny wobec projektu produkcyjnego.

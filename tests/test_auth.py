@@ -17,6 +17,8 @@ import app
 import dev
 import locations
 
+PHOTO_FIXTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+
 
 class AuthenticationTests(unittest.TestCase):
     @classmethod
@@ -119,9 +121,9 @@ class AuthenticationTests(unittest.TestCase):
                     patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.HTTPError(
                         app.GEMINI_BASE_URL, code, "upstream-private-detail", {}, io.BytesIO(b"server-only-private-key"))):
                 for path, data in (
-                    ("/api/ai/describe", {"image_data":"data:image/png;base64,dGVzdA=="}),
+                    ("/api/ai/describe", {"image_data":PHOTO_FIXTURE}),
                     ("/api/reports", {"title":"Provider error test", "category_id":1,
-                      "address":"Test", "photo_data":"data:image/png;base64,dGVzdA==", "description":""}),
+                      "address":"Test", "photo_data":PHOTO_FIXTURE, "description":""}),
                 ):
                     status, _, body = self.request("POST", path, data, cookie)
                     self.assertEqual(status, 503)
@@ -513,7 +515,7 @@ class AuthenticationTests(unittest.TestCase):
         resident = self.login()
         report = {"title": "Ławka", "description": "Pęknięta deska.\nObok przystanku.",
                   "address": "ul. Łąkowa 5", "category_id": 1, "photo_name": "ławka.png",
-                  "photo_data": "data:image/png;base64,cGhvdG8="}
+                  "photo_data": PHOTO_FIXTURE}
         status, _, body = self.request("POST", "/api/reports", report, admin)
         self.assertEqual(status, 200, body)
         report_id = json.loads(body)["id"]
@@ -539,9 +541,9 @@ class AuthenticationTests(unittest.TestCase):
         with patch.object(app, "describe_photo", return_value=suggestion) as vision:
             for source, text, photo, expected in (
                 ("manual", "Mój opis.", None, "manual"),
-                ("ai", suggestion, "data:image/jpeg;base64,YQ==", "ai"),
-                ("ai_edited", suggestion + " Przy skrzyżowaniu.", "data:image/jpeg;base64,YQ==", "ai_edited"),
-                ("manual", "", "data:image/jpeg;base64,YQ==", "ai"),
+                ("ai", suggestion, PHOTO_FIXTURE, "ai"),
+                ("ai_edited", suggestion + " Przy skrzyżowaniu.", PHOTO_FIXTURE, "ai_edited"),
+                ("manual", "", PHOTO_FIXTURE, "ai"),
             ):
                 with self.subTest(source=source, text=text):
                     status, _, body = self.request("POST", "/api/reports", {
@@ -716,7 +718,7 @@ class AuthenticationTests(unittest.TestCase):
             self.assertNotIn("response_format", payload)
             self.assertIsInstance(payload["messages"][-1]["content"], str)
 
-            image = "data:image/png;base64,dGVzdA=="
+            image = PHOTO_FIXTURE
             status, _, body = self.request("POST", "/api/ai/describe", {"image_data": image}, cookie)
             self.assertEqual(status, 200, body)
             self.assertEqual(json.loads(body)["model"], "test-model")
@@ -742,7 +744,7 @@ class AuthenticationTests(unittest.TestCase):
             status, _, body = self.request("POST", "/api/ai/chat", {"message": "Test", "ui": "a2ui"}, cookie)
             self.assertEqual(status, 503)
             self.assertIn("GEMINI_API_KEY", json.loads(body)["error"])
-            image = "data:image/png;base64,dGVzdA=="
+            image = PHOTO_FIXTURE
             for path, data in [("/api/ai/describe", {"image_data": image}),
                                ("/api/reports", {"title": "Test", "category_id": 1, "address": "Test", "photo_data": image})]:
                 status, _, body = self.request("POST", path, data, cookie)

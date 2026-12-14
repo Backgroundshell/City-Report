@@ -1,0 +1,6 @@
+# Example for the existing Caddy installation on the AWS host.
+# Review the active configuration before making any server changes.
+cityreport.duckdns.org {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}
