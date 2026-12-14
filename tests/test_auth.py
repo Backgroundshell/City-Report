@@ -1776,8 +1776,13 @@ class ReportHistoryTests(unittest.TestCase):
                 connection.execute("UPDATE reports SET status='Unknown legacy status',photo_data=? WHERE id=1",(PHOTO_FIXTURE,))
                 connection.commit()
             before = {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in ('users','reports','audit_log')}
-            self.assertEqual(app.init_db()['applied'],[3])
-            self.assertEqual({name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in before},before)
+            self.assertEqual(app.init_db()['applied'],[migration.version for migration in app.migration_registry() if migration.version>2])
+            after = {name:[{key:row[key] for key in before[name][0]} for row in app.rows('SELECT * FROM '+name+' ORDER BY id')]
+                     for name in before}
+            self.assertEqual(after,before)
+            self.assertTrue(all(row['locale']=='pl' and row['locale_explicit']==0
+                                for row in app.rows('SELECT locale,locale_explicit FROM users')))
+            self.assertIsNone(app.rows('SELECT status_code FROM reports WHERE id=1')[0]['status_code'])
             events = app.rows('SELECT * FROM report_events ORDER BY id')
             self.assertEqual(len(events),2)
             self.assertTrue(all(event['event_type']=='baseline' and event['actor_role']=='legacy'

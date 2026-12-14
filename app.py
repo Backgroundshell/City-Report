@@ -27,6 +27,7 @@ import priorities
 import validation
 import security
 import database
+import localization
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -392,6 +393,8 @@ def _initialize_data(c):
             log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
     if c.execute('PRAGMA table_info(report_events)').fetchall():
         database.initialize_report_history(c)
+    if 'translation_key' in {row[1] for row in c.execute('PRAGMA table_info(categories)')}:
+        localization.fill_domain_codes(c)
     for email, password in [("jan@cityreport.local", os.getenv("CITYREPORT_RESIDENT_PASSWORD", "CityReport123!")), ("anna@cityreport.local", os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"))]:
         user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
         if user:
@@ -403,10 +406,13 @@ def migration_registry():
         dependencies=(priorities.migrate, security.initialize)),
         database.Migration(2, "audit-identity", database.migrate_audit_identity, 2),
         database.Migration(3, "report-history", database.migrate_report_history, 3,
-                           dependencies=(database.initialize_report_history,)))
+                           dependencies=(database.initialize_report_history,)),
+        database.Migration(4, "localization-foundation", localization.migrate, 3,
+                           dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)))
 
 
 def init_db():
+    localization.validate_catalogs()
     with closing(db()) as connection:
         return database.migrate(connection, migration_registry(), initialize=_initialize_data)
 
@@ -414,17 +420,25 @@ def init_db():
 def rows(query, args=()):
     with closing(db()) as c, c: return [dict(r) for r in c.execute(query,args).fetchall()]
 
-def overview(user):
+def overview(user, language=None):
+    language = localization.locale(language or user.get('locale'))
     admin = user["role"] == "Administrator"
     author_column = ",u.name author_name,r.priority,r.priority_source,r.priority_reason,r.priority_version" if admin else ""
     reports=rows(f"""SELECT r.id,r.user_id,r.category_id,r.title,r.description,r.address,r.latitude,r.longitude,
-        r.status,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color{author_column}
+        r.status,r.status_code,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color,
+        c.translation_key category_key{author_column}
         FROM reports r LEFT JOIN categories c ON c.id=r.category_id JOIN users u ON u.id=r.user_id"""
         + ("" if admin else " WHERE r.user_id=?") + " ORDER BY r.id DESC", () if admin else (user["id"],))
     model_settings = {"base_url": GEMINI_BASE_URL, "model": GEMINI_MODEL}
     with closing(db()) as connection:
         events = database.audit_events(connection) if admin else []
-    return {"user":user,"reports":reports,"categories":rows("SELECT * FROM categories ORDER BY name"),"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status"]=="Nowe" for x in reports),"progress":sum(x["status"]=="W toku" for x in reports),"resolved":sum(x["status"]=="Rozwiązane" for x in reports)}}
+    categories = rows("SELECT * FROM categories ORDER BY name")
+    for report in reports:
+        report['status_label'] = localization.status_label(report['status'], language)
+        report['category_label'] = localization.category_label({'name':report['category_name'], 'translation_key':report['category_key']}, language)
+    for category in categories:
+        category['label'] = localization.category_label(category, language)
+    return {"user":user,"locale":language,"reports":reports,"categories":categories,"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status_code"]=="new" for x in reports),"progress":sum(x["status_code"]=="in_progress" for x in reports),"resolved":sum(x["status_code"]=="resolved" for x in reports)}}
 
 def gemini_bad_request(error):
     """Translate recognized provider errors without returning their raw messages."""
@@ -554,10 +568,9 @@ def _gemini_chat(messages, *, max_tokens=1600, response_format=None, timeout=180
         raise GeminiFailure('malformed_response', "Gemini API: otrzymano nieprawidłową lub pustą odpowiedź. Spróbuj ponownie.") from error
 
 
-def describe_photo(image_data):
+def describe_photo(image_data, language='pl'):
     validate_photo(image_data)
-    prompt = ("Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. "
-              "Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych.")
+    prompt = localization.translate('photo.prompt', language)
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image_data}}]
     return gemini_chat([{"role": "user", "content": content}], max_tokens=400)
 
@@ -623,8 +636,12 @@ class Handler(BaseHTTPRequestHandler):
         return cookie["cityreport_session"].value if "cityreport_session" in cookie else ""
     def current_user(self):
         token_hash = hashlib.sha256(self.session_token().encode()).hexdigest()
-        users = rows("SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>CAST(strftime('%s','now') AS INTEGER)", (token_hash,))
+        users = rows("SELECT u.id,u.name,u.email,u.role,u.locale,u.locale_explicit FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>CAST(strftime('%s','now') AS INTEGER)", (token_hash,))
+        if users:
+            users[0]['locale_explicit'] = bool(users[0]['locale_explicit'])
         return users[0] if users else None
+    def request_locale(self, user=None):
+        return localization.locale(self.headers.get('X-CityReport-Language') or (user or {}).get('locale'))
     def redirect(self, location):
         self.send_response(303); self.send_header("Location",location); self.send_header("Cache-Control","no-store"); self.send_header("Content-Length","0"); self.end_headers()
     def read_json(self):
@@ -674,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
                     except city.CityError as error:
                         return self.send_json({"error":str(error)},error.status)
                     return self.send_json({"error":"Nie znaleziono zasobu"},404)
-                if path=="/api/overview": return self.send_json(overview(user))
+                if path=="/api/overview": return self.send_json(overview(user,self.request_locale(user)))
                 history_match = re.fullmatch(r'/api/reports/([0-9]{1,19})/history',path)
                 if history_match:
                     try:
@@ -697,11 +714,14 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({'error':'Nie znaleziono zgłoszenia.'},404)
                     admin_columns = ",u.name author_name,r.description_source,r.priority,r.priority_source,r.priority_reason,r.priority_version" if user["role"] == "Administrator" else ""
                     reports = rows(f"""SELECT r.id,r.title,r.address,r.latitude,r.longitude,r.description,
-                        r.photo_data,r.status,c.name category_name{admin_columns}
+                        r.photo_data,r.status,r.status_code,c.name category_name,c.translation_key category_key{admin_columns}
                         FROM reports r JOIN users u ON u.id=r.user_id LEFT JOIN categories c ON c.id=r.category_id
                         WHERE r.id=? AND (r.user_id=? OR ?='Administrator')""",
                         (report_id, user["id"], user["role"]))
                     if reports:
+                        language = self.request_locale(user)
+                        reports[0]['status_label'] = localization.status_label(reports[0]['status'],language)
+                        reports[0]['category_label'] = localization.category_label({'name':reports[0]['category_name'], 'translation_key':reports[0]['category_key']},language)
                         return self.send_json(reports[0])
                     return self.send_json({"error":"Nie znaleziono zgłoszenia."},404)
                 return self.send_json({"error":"Nie znaleziono zasobu"},404)
@@ -715,7 +735,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
         file=(STATIC/("index.html" if path=="/" else "login.html" if path=="/login" else path.lstrip("/"))).resolve()
         allowed = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.woff', '.woff2', '.ttf', '.txt'}
-        if (STATIC.resolve() in file.parents and file.is_file() and file.suffix.lower() in allowed
+        catalog_file = file.parent == (STATIC/'locales').resolve() and file.name in {code+'.json' for code in localization.LOCALES}
+        if (STATIC.resolve() in file.parents and file.is_file() and (file.suffix.lower() in allowed or catalog_file)
                 and not any(part.startswith('.') for part in file.relative_to(STATIC.resolve()).parts)):
             return self.send_static_file(file)
         self.send_json({"error":"Nie znaleziono zasobu"},404)
@@ -752,6 +773,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Podaj poprawny adres e-mail."}, 400)
                 if not valid_registration_password(password):
                     return self.send_json({"error": "Hasło musi mieć 8–128 znaków oraz zawierać małą i wielką literę, cyfrę i znak specjalny (np. %, @ lub !)."}, 400)
+                language = localization.locale(data.get('locale','pl'),strict=True)
+                explicit_language = data.get('locale_explicit',False)
+                if type(explicit_language) is not bool:
+                    raise ValueError('Nieprawidłowy wybór języka.')
                 # Do the expensive work for both new and existing addresses. A
                 # duplicate must not take an observable password-hashing shortcut.
                 password_hash = hash_password(password)
@@ -760,10 +785,10 @@ class Handler(BaseHTTPRequestHandler):
                     # legacy UNIQUE(email) constraint alone is case-sensitive.
                     c.execute("UPDATE security_lock SET generation=generation+1 WHERE name='admission'")
                     cursor = c.execute(
-                        "INSERT INTO users(name,email,role,password_hash) "
-                        "SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?) "
+                        "INSERT INTO users(name,email,role,password_hash,locale,locale_explicit) "
+                        "SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?) "
                         "ON CONFLICT(email) DO NOTHING",
-                        (name, email, "Mieszkaniec", password_hash, email),
+                        (name, email, "Mieszkaniec", password_hash, language, int(explicit_language), email),
                     )
                     if cursor.rowcount:
                         database.write_audit(c, 'account.registered', cursor.lastrowid,
@@ -777,14 +802,23 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 128:
                     return self.send_json({'error':'Nieprawidłowy adres e-mail lub hasło'}, 401)
                 email = email.strip().lower()
-                matches=rows("SELECT id,name,email,role,password_hash FROM users WHERE lower(email)=?",(email,))
+                matches=rows("SELECT id,name,email,role,password_hash,locale,locale_explicit FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
-                user={k:matches[0][k] for k in ("id","name","email","role")}
+                user={k:matches[0][k] for k in ("id","name","email","role","locale","locale_explicit")}
+                user['locale_explicit'] = bool(user['locale_explicit'])
                 return self.sign_in(user)
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            if path == '/api/preferences/language':
+                language = localization.locale(data.get('locale'),strict=True)
+                if user['locale'] != language or not user['locale_explicit']:
+                    with closing(db()) as connection, connection:
+                        connection.execute('UPDATE users SET locale=?,locale_explicit=1 WHERE id=?',(language,user['id']))
+                        database.write_audit(connection,'account.language_changed',user['id'],actor=user,
+                                             context={'account_id':user['id'],'locale':language})
+                return self.send_json({'locale':language,'locale_explicit':True})
             if path == '/api/ai/check':
                 if user['role'] != 'Administrator':
                     return self.send_json({'error':'Ta funkcja jest dostępna dla administratora'},403)
@@ -881,7 +915,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({**result,"mode":mode,"model":None if mode == "map" else GEMINI_MODEL,
                     "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
             if path=="/api/ai/describe":
-                answer = describe_photo(data.get("image_data"))
+                answer = describe_photo(data.get("image_data"),self.request_locale(user))
                 with closing(db()) as c, c:
                     database.write_audit(c, 'ai.photo_described', actor=user)
                 return self.send_json({"description":answer,"model":GEMINI_MODEL})
@@ -907,7 +941,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error":"Nieprawidłowe źródło opisu."},400)
                     generate_from_photo = not description and bool(data.get("photo_data"))
                     if generate_from_photo:
-                        description = describe_photo(data["photo_data"])
+                        description = describe_photo(data["photo_data"],self.request_locale(user))
                         source = "ai"
                     if not description: return self.send_json({"error":"Wpisz opis problemu albo dodaj zdjęcie, aby Gemini przygotował sugestię"},400)
                     cur=c.execute("""INSERT INTO reports(user_id,category_id,title,description,description_source,address,
@@ -931,8 +965,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({'error':'Nie znaleziono zasobu'}, 404)
                     report_id = validation.identifier(int(match[1]))
                     status = data.get('status')
-                    if not isinstance(status, str) or status not in ('Nowe', 'W toku', 'Rozwiązane'):
+                    status_code = localization.status_code(status)
+                    if status_code not in ('new','in_progress','resolved'):
                         raise ValueError('Wybierz poprawny status zgłoszenia.')
+                    status = localization.STATUS_LABELS[status_code]
                     current = c.execute('SELECT status FROM reports WHERE id=?', (report_id,)).fetchone()
                     if not current:
                         return self.send_json({'error':'Nie znaleziono zgłoszenia.'}, 404)

@@ -1,7 +1,22 @@
+const I18n=window.CityReportI18n;
 let state={};let filter='all';const $=s=>document.querySelector(s);const $$=s=>document.querySelectorAll(s);const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const safeColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#2f80ed';
-async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
-async function load(){try{const response=await fetch('/api/overview');if(response.status===401){window.location.replace('/login'+location.hash);return}if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');state=await response.json();render();renderAccount();renderRoute();document.body.classList.remove('auth-pending')}catch(error){toast(error.message)}}
+async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...I18n.headers()},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
+async function load(){try{
+    await I18n.ready;
+    let response=await fetch('/api/overview',{headers:I18n.headers()});
+    if(response.status===401){window.location.replace('/login'+location.hash);return}
+    if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');
+    state=await response.json();await I18n.syncUser(state.user);
+    if(state.locale!==I18n.locale()){
+        response=await fetch('/api/overview',{headers:I18n.headers()});
+        if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');
+        state=await response.json();
+    }
+    render();renderAccount();renderRoute();document.body.dataset.locale=I18n.locale();document.body.classList.remove('auth-pending');
+}catch(error){toast(error.message)}}
+const statusText = report => report.status_label ?? report.status ?? '';
+const categoryText = report => report.category_label ?? report.label ?? report.category_name ?? report.name ?? '';
 function renderAccount() {
     window.renderWorkspace?.(state);
     const user = state.user;
@@ -24,7 +39,7 @@ function renderOverviewStats() {
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
+function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
 const auditLabels = {
     'system.initialized':'Utworzono dane demonstracyjne', 'system.fixtures_created':'Dodano zgłoszenia testowe AI',
     'system.reports_deleted':'Usunięto zgłoszenia', 'account.registered':'Utworzono konto mieszkańca',
@@ -79,13 +94,13 @@ function renderAudit() {
         time.dateTime = event.created_at;
         time.title = event.created_at + ' (UTC)';
         const date = new Date(event.created_at);
-        time.textContent = Number.isNaN(date.getTime()) ? event.created_at : date.toLocaleString('pl-PL');
+        time.textContent = Number.isNaN(date.getTime()) ? event.created_at : I18n.date(date,{dateStyle:'short',timeStyle:'short'});
         content.append(label, actor, context);
         row.append(kind, content, time);
         list.append(row);
     }
 }
-const adminReportCollator = new Intl.Collator('pl', {numeric: true, sensitivity: 'base'});
+let adminReportCollator = new Intl.Collator(I18n.locale(), {numeric: true, sensitivity: 'base'});
 function sortedAdminReports(reports, order) {
     const [field, direction] = order.split('-');
     const statuses = {'Nowe': 0, 'W toku': 1, 'Rozwiązane': 2};
@@ -117,16 +132,16 @@ function renderAdminTable() {
         panel.replaceChildren();
         return;
     }
-    const query = ($('#report-query')?.value || '').trim().toLocaleLowerCase('pl');
+    const query = ($('#report-query')?.value || '').trim().toLocaleLowerCase(I18n.locale());
     const statusFilter = $('#report-status-filter')?.value || 'all';
     const matching = state.reports.filter(report =>
         (statusFilter === 'all' || report.status === statusFilter)
-        && [report.id, report.title, report.address, report.category_name].join(' ').toLocaleLowerCase('pl').includes(query)
+        && [report.id, report.title, report.address, report.category_name].join(' ').toLocaleLowerCase(I18n.locale()).includes(query)
     );
     const reports = sortedAdminReports(matching, $('#admin-sort').value);
     if ($('#report-result-count')) $('#report-result-count').textContent = matching.length + ' z ' + state.reports.length + ' zgłoszeń';
     panel.innerHTML = '<table><thead><tr><th>ID / Problem</th><th>Kategoria</th><th>Status</th><th>Priorytet</th></tr></thead><tbody>'
-        + reports.map(r => `<tr><td><b><a class="report-link" href="#/reports/${r.id}">#${r.id} ${esc(r.title)}</a></b><small>${esc(r.address)}</small></td><td>${esc(r.category_name)}</td><td></td><td></td></tr>`).join('')
+        + reports.map(r => `<tr><td><b><a class="report-link" href="#/reports/${r.id}">#${r.id} ${esc(r.title)}</a></b><small>${esc(r.address)}</small></td><td>${esc(categoryText(r))}</td><td></td><td></td></tr>`).join('')
         + '</tbody></table>';
     if (!reports.length) panel.innerHTML = '<p class="empty">Brak zgłoszeń spełniających wybrane kryteria.</p>';
     panel.querySelectorAll('tbody tr').forEach((row, index) => {
@@ -150,7 +165,9 @@ function createStatusEditor(report) {
         previous.disabled = true;
         select.add(previous);
     }
-    for (const status of statuses) select.add(new Option(status, status));
+    for (const [index, status] of statuses.entries()) {
+        select.add(new Option(I18n.t('status.' + ['new','in_progress','resolved'][index]), status));
+    }
     select.value = saved || '';
     select.onchange = async () => {
         if (select.disabled || select.value === saved) return;
@@ -203,7 +220,7 @@ function createPriorityEditor(report) {
     };
     return select;
 }
-function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
+function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(categoryText(r))}</small><span class="${statusBadgeClass(r.status)}">${esc(statusText(r))}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
 const viewRoutes = {
     home:'/home', admin:'/admin', 'admin-reports':'/admin/reports',
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
@@ -264,7 +281,7 @@ function displayGeminiStatus(result) {
     const checked = $('#gemini-last-check');
     checked.hidden = !result.checked_at;
     checked.dateTime = result.checked_at || '';
-    checked.textContent = result.checked_at ? 'Sprawdzono: ' + new Date(result.checked_at).toLocaleString('pl-PL') : '';
+    checked.textContent = result.checked_at ? 'Sprawdzono: ' + I18n.date(result.checked_at,{dateStyle:'short',timeStyle:'short'}) : '';
     checked.title = result.checked_at ? result.checked_at + ' (UTC)' : '';
     $('#gemini-check').disabled = geminiChecking || !result.configured;
 }
@@ -359,7 +376,7 @@ async function showReport(id, signal) {
     image.removeAttribute('src');
     feedback.textContent = 'Wczytywanie zgłoszenia…';
     try {
-        const response = await fetch('/api/reports/' + id, {signal});
+        const response = await fetch('/api/reports/' + id, {signal,headers:I18n.headers()});
         if (response.status === 401) { location.replace('/login' + location.hash); return; }
         if (!response.ok) throw new Error(response.status === 404 ? 'Nie znaleziono zgłoszenia.' : 'Nie udało się wczytać zgłoszenia.');
         const report = await response.json();
@@ -368,14 +385,14 @@ async function showReport(id, signal) {
         document.title = (report.title || label) + ' — CityReport';
         const admin = state.user.role === 'Administrator';
         $('#detail-meta').textContent = admin
-            ? [report.category_name, report.author_name].filter(Boolean).join(' · ')
-            : report.category_name || '';
+            ? [categoryText(report), report.author_name].filter(Boolean).join(' · ')
+            : categoryText(report);
         const status = $('#detail-status-value');
         if (admin) {
             status.replaceChildren(createStatusEditor(report));
             status.className = '';
         } else {
-            status.textContent = report.status || 'Brak danych';
+            status.textContent = statusText(report) || 'Brak danych';
             status.className = statusBadgeClass(report.status);
         }
         $('#detail-address').textContent = report.address || 'Brak adresu.';
@@ -466,7 +483,7 @@ function openReportHistory(id, signal) {
                 const time = document.createElement('time');
                 time.dateTime = event.created_at;
                 time.title = event.created_at+' (UTC)';
-                time.textContent = new Date(event.created_at).toLocaleString('pl-PL');
+                time.textContent = I18n.date(event.created_at,{dateStyle:'short',timeStyle:'short'});
                 item.append(heading, actor, time);
                 if (event.event_type !== 'message' && event.new_status) {
                     const status = document.createElement('p');
@@ -506,7 +523,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     <p>Opisz, co wymaga uwagi, i zaznacz miejsce na mapie. Resztą zajmiemy się wspólnie.</p>
     <div class="report-form-grid">
       <label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label>
-      <label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(categoryText(c))}</option>`).join('')}</select></label>
       <div class="form-wide"><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Dodaj szczegóły, które pomogą rozwiązać problem."></textarea></label>
       <button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
       <p id="photo-ai-feedback" class="photo-ai-feedback" role="status" aria-live="polite"></p></div>
@@ -871,7 +888,7 @@ async function sendChat(message,mode='chat',reportIds){
         chatHistory.push({role:'user',content:question},{role:'assistant',content:answer.slice(0,6000)});
         chatHistory=chatHistory.slice(-12);
         chatRetry=null;
-        $('#chat-status').textContent=`Analizowane zgłoszenia: ${result.report_count}. Dane z ${new Date(result.context_updated_at).toLocaleString('pl-PL')}.`;
+        $('#chat-status').textContent=`Analizowane zgłoszenia: ${result.report_count}. Dane z ${I18n.date(result.context_updated_at,{dateStyle:'short',timeStyle:'short'})}.`;
     }catch(error){
         pending.remove();
         const message=error instanceof TypeError?'Nie można połączyć się z aplikacją. Sprawdź połączenie i spróbuj ponownie.':error.message;
@@ -889,6 +906,7 @@ async function sendChat(message,mode='chat',reportIds){
 $('#chat-form').onsubmit=event=>{event.preventDefault();const question=$('#chat-input').value;const retry=chatRetry?.question===question.trim()?chatRetry:null;sendChat(question,retry?.mode||'chat',retry?.reportIds)};
 $$('[data-chat-prompt]').forEach(button=>button.onclick=()=>sendChat(button.dataset.chatPrompt,button.dataset.chatMode||'chat'));
 $('#chat-reset').onclick=resetChat;
+document.addEventListener('cityreport:languagechange',()=>{adminReportCollator=new Intl.Collator(I18n.locale(),{numeric:true,sensitivity:'base'});load();});
 load();
 
 

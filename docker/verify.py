@@ -227,6 +227,12 @@ def verify_migrations():
                 assert len(after.pop('schema_migrations')) == len(plan)
                 assert set(after)==set(before)|{'report_events'}, 'Unexpected table inventory after feature migration'
                 assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'
+                assert all(row['locale']=='pl' and row['locale_explicit']==0
+                           for row in connection.execute('SELECT locale,locale_explicit FROM users'))
+                assert connection.execute('SELECT status_code FROM reports WHERE id=1').fetchone()['status_code']=='in_progress'
+                connection.execute("UPDATE reports SET status='Rozwiązane' WHERE id=1")
+                assert connection.execute('SELECT status_code FROM reports WHERE id=1').fetchone()['status_code']=='resolved'
+                connection.rollback()
                 baselines = list(connection.execute('SELECT * FROM report_events'))
                 assert len(baselines)==2
                 assert all(event['event_type']=='baseline' and event['actor_role']=='legacy'
@@ -301,8 +307,10 @@ def verify_audit_identity():
         connection.commit()
         return connection
 
-    def request(method, path, data=None, cookie=None):
+    def request(method, path, data=None, cookie=None, language=None):
         headers = {'Content-Type':'application/json'}
+        if language:
+            headers['X-CityReport-Language'] = language
         if cookie:
             headers['Cookie'] = cookie
         connection = http.client.HTTPConnection(*server.server_address,timeout=10)
@@ -444,6 +452,31 @@ def verify_audit_identity():
                     connection.execute('DROP TRIGGER reject_report_history ON report_events')
                 app.init_db()
                 assert request('GET',history_path,cookie=resident)[2]['events']==history
+                # Account preferences are owned, atomic and visible to another
+                # session; localized labels never replace user-authored fields.
+                resident_again = login('jan@cityreport.local',os.getenv('CITYREPORT_RESIDENT_PASSWORD','CityReport123!'))
+                original_content = app.rows('SELECT id,user_id,title,description,photo_data,status FROM reports ORDER BY id')
+                roles = app.rows('SELECT id,role FROM users ORDER BY id')
+                assert request('POST','/api/preferences/language',{'locale':'en'})[0]==401
+                assert request('POST','/api/preferences/language',{'locale':'de'},resident)[0]==400
+                assert request('POST','/api/preferences/language',{'locale':'uk','user_id':1},resident)[0]==200
+                assert request('GET','/api/session',cookie=resident_again)[2]['user']['locale']=='uk'
+                assert app.rows('SELECT locale FROM users WHERE id=1')[0]['locale']=='pl'
+                localized = request('GET','/api/overview',cookie=resident_again)[2]
+                assert localized['locale']=='uk' and localized['reports'][0]['status_label']
+                english = request('GET','/api/reports/1',cookie=resident,language='en')[2]
+                assert english['status_code']=='in_progress' and english['status_label']=='In progress'
+                app.init_db()
+                assert request('GET','/api/session',cookie=resident_again)[2]['user']['locale']=='uk'
+                assert app.rows('SELECT id,user_id,title,description,photo_data,status FROM reports ORDER BY id')==original_content
+                assert app.rows('SELECT id,role FROM users ORDER BY id')==roles
+                with closing(connect()) as connection, connection:
+                    connection.execute('CREATE TRIGGER reject_locale_audit BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION reject_audit_fixture()')
+                assert request('POST','/api/preferences/language',{'locale':'en'},resident)[0]==400
+                assert request('GET','/api/session',cookie=resident_again)[2]['user']['locale']=='uk'
+                with closing(connect()) as connection, connection:
+                    connection.execute('DROP TRIGGER reject_locale_audit ON audit_log')
+                assert request('POST','/api/preferences/language',{'locale':'en'},resident)[0]==200
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:2])
@@ -464,6 +497,7 @@ def verify_audit_identity():
                 thread.join()
         print('PASS PostgreSQL audit actors, UTC/context, privacy, resident denial, atomic failure, restart persistence and older-writer gate')
         print('PASS PostgreSQL owned report history, immutable roles, pagination, concurrent idempotency, combined status/city/audit rollback and restart')
+        print('PASS PostgreSQL generated status codes, owned cross-session languages, localized labels, content preservation and atomic preference rollback')
     finally:
         with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
             connection.execute('DROP SCHEMA '+schema+' CASCADE')

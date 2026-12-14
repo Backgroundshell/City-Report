@@ -161,10 +161,10 @@ class InterfaceChecks(unittest.TestCase):
         if text.startswith('[unhandledrejection]'):
             self.errors.append(text)
 
-    def open_page(self, width=1440, route=''):
+    def open_page(self, width=1440, route='', locale=None):
         mobile = width < 650
         context = self.browser.new_context(viewport={"width":width,"height":900},
-                                           is_mobile=mobile, has_touch=mobile)
+                                           is_mobile=mobile, has_touch=mobile, locale=locale)
         self.contexts.append(context)
         self.addCleanup(self.close_context,context,len(self.contexts)-1)
         if os.getenv('CITYREPORT_BROWSER_ARTIFACTS'):
@@ -185,6 +185,69 @@ class InterfaceChecks(unittest.TestCase):
         expect(page.locator('body')).to_have_attribute('data-view', re.compile('.+'))
         expect(page.locator('body')).not_to_have_class(re.compile(r'\bauth-pending\b'))
         return page
+
+    def test_explicit_language_survives_login_logout_refresh_and_second_device(self):
+        page=self.open_page(width=320,locale='en-US')
+        expect(page.locator('html')).to_have_attribute('lang','pl')
+        selector=page.locator('[data-language-select]')
+        page.locator('#email').fill('jan@cityreport.local')
+        page.locator('#password').fill('CityReport123!')
+        selector.select_option('uk')
+        expect(page.locator('html')).to_have_attribute('lang','uk')
+        expect(page.locator('#email')).to_have_value('jan@cityreport.local')
+        expect(page.locator('#password')).to_have_value('CityReport123!')
+        selector.select_option('en')
+        expect(page.locator('html')).to_have_attribute('lang','en')
+        page.locator('#login-submit').click()
+        expect(page.locator('body')).to_have_attribute('data-locale','en')
+        expect(page.locator('[data-language-select]')).to_have_value('en')
+        self.assertEqual(page.request.get(self.base+'/api/session').json()['user']['locale'],'en')
+        expect(page.locator('.report-card').first).to_contain_text('New')
+        page.reload();expect(page.locator('body')).to_have_attribute('data-locale','en')
+        toggle=page.locator('#navigation-toggle')
+        if toggle.is_visible() and toggle.get_attribute('aria-expanded')!='true':toggle.click()
+        page.locator('#logout').click();expect(page.locator('#login-form')).to_be_visible()
+        expect(page.locator('html')).to_have_attribute('lang','en')
+        other=self.open_page(width=390,locale='pl-PL')
+        expect(other.locator('html')).to_have_attribute('lang','pl')
+        other.locator('#email').fill('jan@cityreport.local');other.locator('#password').fill('CityReport123!')
+        other.locator('#login-submit').click()
+        expect(other.locator('body')).to_have_attribute('data-locale','en')
+        self.assertLessEqual(other.evaluate('document.documentElement.scrollWidth'),390)
+
+    def test_language_save_error_is_visible_and_retry_does_not_change_report_content(self):
+        page=self.login(role='resident',width=320,route='#/reports/1')
+        original=page.locator('#detail-description').inner_text()
+        pattern='**/api/preferences/language'
+        page.route(pattern,lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
+        page.locator('[data-language-select]').select_option('uk')
+        expect(page.locator('[data-language-error]')).to_be_visible()
+        expect(page.locator('[data-language-select]')).to_have_value('pl')
+        expect(page.locator('html')).to_have_attribute('lang','pl')
+        expect(page.locator('#detail-description')).to_have_text(original)
+        page.unroute(pattern)
+        page.locator('[data-language-select]').select_option('uk')
+        expect(page.locator('body')).to_have_attribute('data-locale','uk')
+        expect(page.locator('#detail-status-value')).to_have_text('У роботі')
+        expect(page.locator('#detail-description')).to_have_text(original)
+        expect(page.locator('[data-language-error]')).to_be_hidden()
+        self.assertEqual(page.request.get(self.base+'/api/session').json()['user']['role'],'Mieszkaniec')
+
+    def test_runtime_language_change_preserves_unsent_report_draft_and_localizes_dates(self):
+        page=self.login(role='resident',width=390)
+        before=app.rows('SELECT id,title,description,user_id FROM reports ORDER BY id')
+        page.locator('#my-report-button').click()
+        title=page.locator('#modal [name=title]');description=page.locator('#modal [name=description]')
+        title.fill('Original <b>title</b>');description.fill('Nie zmieniaj mojej treści. Preserve my draft.')
+        page.evaluate("CityReportI18n.setLanguage('en')")
+        expect(page.locator('body')).to_have_attribute('data-locale','en')
+        expect(page.locator('#modal')).to_be_visible()
+        expect(title).to_have_value('Original <b>title</b>')
+        expect(description).to_have_value('Nie zmieniaj mojej treści. Preserve my draft.')
+        page.locator('#modal .close').click()
+        expected=page.evaluate("CityReportI18n.date(new Date(),{day:'numeric',month:'long',year:'numeric'})")
+        expect(page.locator('#workspace-date')).to_have_text(expected)
+        self.assertEqual(app.rows('SELECT id,title,description,user_id FROM reports ORDER BY id'),before)
 
     def navigate(self, page, name):
         toggle = page.locator("#navigation-toggle")

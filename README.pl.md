@@ -14,6 +14,12 @@ Panel administratora **Gemini AI** oddziela konfigurację klucza od potwierdzone
 
 `GET /api/ai/status` tylko odczytuje ostatni wynik, a `POST /api/ai/check` rozpoczyna diagnostykę. Oba endpointy wymagają roli administratora. Nawigacja nie odpytuje Google. Diagnostyka korzysta ze wspólnego budżetu współbieżności Gemini, dopuszcza jedno sprawdzenie naraz między procesami i ma osobny limit stałego okna: 10 na minutę na klienta/użytkownika (`CITYREPORT_RATE_VERIFY`, odczytywany ze środowiska backendu). Odrzucone lub zajęte żądania zwracają 429 z `Retry-After` i zachowują poprzedni potwierdzony wynik. Wynik dotyczy ostatniego jawnego sprawdzenia, pozostaje w pamięci procesu serwera i wraca do stanu „nie sprawdzono” po restarcie backendu lub zmianie klucza/modelu. Zwykła analiza zdjęć i czat zachowują dotychczasowe działanie i nie aktualizują wyniku tej diagnostyki. Odpowiedzi statusu nie ujawniają poświadczeń ani surowych treści błędów dostawcy.
 
+## Preferencje językowe
+
+Wybór języka jest dostępny na stronie logowania i w aplikacji. Nowa przeglądarka rozpoczyna po polsku niezależnie od języka przeglądarki. Jawny wybór gościa jest zapamiętywany lokalnie po odświeżeniu i wylogowaniu. Po zalogowaniu jawnie zapisana preferencja konta ma pierwszeństwo na wszystkich urządzeniach; wybór gościa może skonfigurować konto bez wcześniejszej jawnej preferencji. Nieudany zapis pokazuje komunikat umożliwiający ponowienie i zachowuje poprzedni wybór; opcjonalna synchronizacja przy logowaniu nie blokuje uwierzytelnienia. Zmiana języka zachowuje niewysłany formularz zgłoszenia.
+
+Wspólne katalogi obsługują etykiety statusów i kategorii, odmianę liczebników, lokalne formaty dat i liczb oraz polecenie opisu zdjęcia Gemini w wybranym języku. Oryginalna treść zgłoszeń, własne nazwy kategorii, role kont i dotychczasowe pola API pozostają zachowane. Pełne tłumaczenia ekranów mieszkańca i administratora są osobnymi zadaniami backlogu. Migracja 4 dodaje preferencje kont i stałe identyfikatory domenowe; generowane kody statusów zgłoszeń śledzą również zapis przez zgodne starsze wersje. [Kontrakty lokalizacji i weryfikacja](LOCALIZATION.md) opisują szczegóły.
+
 ## Uruchomienie
 
 ```powershell

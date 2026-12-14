@@ -1,3 +1,4 @@
+const I18n=window.CityReportI18n;
 const form = document.querySelector('#login-form');
 const password = document.querySelector('#password');
 const error = document.querySelector('#login-error');
@@ -34,11 +35,12 @@ form.addEventListener('submit', async event => {
   try {
     const response = await fetch('/api/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...I18n.headers() },
       body: JSON.stringify({ email: form.elements.email.value.trim(), password: password.value })
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Nie udało się zalogować. Spróbuj ponownie.');
+    await I18n.syncUser(result.user);
     const report = postLoginRoute();
     window.location.replace('/' + report);
   } catch (failure) {
@@ -61,6 +63,7 @@ let creatingAccount = false;
 
 function setAuthBusy(busy) {
   switchButton.disabled = busy;
+  document.querySelectorAll('[data-language-select]').forEach(select=>{select.disabled=busy;});
 }
 
 function setAuthMode(registering) {
@@ -128,11 +131,12 @@ registration.addEventListener('submit', async event => {
   try {
     const response = await fetch('/api/register', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {'Content-Type': 'application/json', ...I18n.headers()},
       body: JSON.stringify({
         name: registration.elements.name.value,
         email: registration.elements.email.value,
         password: registration.elements.password.value,
+        locale: I18n.locale(), locale_explicit: I18n.explicit(),
       }),
     });
     const result = await response.json();

@@ -128,6 +128,7 @@ AUDIT_EVENTS = {
     'system.fixtures_created': ('SYSTEM', 'database', 'Dodano zgłoszenia testowe AI'),
     'system.reports_deleted': ('DELETE', 'report', 'Usunięto zgłoszenia'),
     'account.registered': ('CREATE', 'user', 'Utworzono konto mieszkańca'),
+    'account.language_changed': ('UPDATE', 'user', 'Zmieniono język konta'),
     'report.created': ('CREATE', 'report', 'Utworzono zgłoszenie'),
     'report.status_changed': ('UPDATE', 'report', 'Zmieniono status zgłoszenia'),
     'report.priority_changed': ('UPDATE', 'report', 'Zmieniono priorytet zgłoszenia'),
@@ -140,6 +141,7 @@ AUDIT_EVENTS = {
     'ai.photo_described': ('AI', 'report', 'Wygenerowano sugestię opisu zdjęcia'),
 }
 AUDIT_CONTEXT = {
+    'locale': ('pl','en','uk'),
     'report_id': None, 'case_id': None, 'message_id': None, 'category_id': None, 'account_id': None, 'event_id': None,
     'report_count': 'count', 'attachment': 'bool',
     'report_status': ('new', 'in_progress', 'resolved'),

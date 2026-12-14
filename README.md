@@ -14,6 +14,12 @@ The administrator's **Gemini AI** panel separates key configuration from verifie
 
 `GET /api/ai/status` only reads the last result; `POST /api/ai/check` initiates a diagnostic. Both are administrator-only. Navigation never polls Google. Diagnostics use the shared Gemini concurrency budget, allow one diagnostic at a time across processes, and have a separate fixed-window limit of 10 per minute per client/user (`CITYREPORT_RATE_VERIFY`, read from the backend environment). Rejected/busy requests return 429 with `Retry-After` and keep the last verified result. Results describe the latest explicit check, remain in server-process memory, and reset to unchecked after a backend restart or key/model configuration change. Ordinary photo/chat requests keep their existing behavior and do not update this explicit-check result. Credentials and raw provider bodies never appear in status responses.
 
+## Language preferences
+
+The language selector is available on sign-in and application pages. A new browser starts in Polish, regardless of its browser language. An explicit guest choice survives refresh and sign-out in local storage. After sign-in, an explicitly saved account preference wins across devices; a guest choice can configure an account that has no explicit preference yet. Failed saves show retryable feedback and preserve the previous selection; optional sign-in synchronization cannot block authentication. Switching language preserves unsent report drafts.
+
+Shared catalogs provide translated status/category labels, plural forms, locale-aware dates/numbers and the selected-language Gemini photo prompt. Original report text, custom category names, account roles and legacy API fields remain unchanged. Full resident and administrator screen translations are separate backlog work. Migration 4 adds account preferences and stable domain identifiers; generated report status codes also follow compatible older writers. See [localization contracts and verification](LOCALIZATION.md).
+
 ## Run locally
 
 ```powershell

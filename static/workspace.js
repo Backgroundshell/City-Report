@@ -18,17 +18,17 @@
         const page = document.body.dataset.view || (snapshot?.user.role === 'Administrator' ? 'admin' : 'home');
         document.querySelector('#page-description').textContent = descriptions[page];
         document.querySelector('#workspace-date').textContent = new Intl.DateTimeFormat(
-            'pl-PL', {day:'numeric', month:'long', year:'numeric'}
+            CityReportI18n.locales[CityReportI18n.locale()], {day:'numeric', month:'long', year:'numeric'}
         ).format(new Date());
     }
 
     function renderSearch() {
-        const query = search.value.trim().toLocaleLowerCase('pl');
+        const query = search.value.trim().toLocaleLowerCase(CityReportI18n.locale());
         results.replaceChildren();
         if (!query || !snapshot) { results.hidden = true; return; }
         const matches = snapshot.reports.filter(report =>
             [report.id, report.title, report.address, report.category_name]
-                .join(' ').toLocaleLowerCase('pl').includes(query)
+                .join(' ').toLocaleLowerCase(CityReportI18n.locale()).includes(query)
         ).slice(0, 8);
         for (const report of matches) {
             const link = document.createElement('a');
@@ -69,12 +69,12 @@
         const labels = days.filter((_, i) => [0, 4, 9, 13].includes(i)).map(day => {
             const i = days.indexOf(day);
             return '<text x="' + points[i][0] + '" y="157" text-anchor="middle" class="chart-axis">'
-                + day.date.toLocaleDateString('pl-PL', {day:'numeric',month:'short'}) + '</text>';
+                + CityReportI18n.date(day.date,{day:'numeric',month:'short'}) + '</text>';
         }).join('');
         document.querySelector('#activity-chart').innerHTML =
             '<svg viewBox="0 0 550 175" role="img" aria-labelledby="activity-chart-description">'
             + '<title id="activity-chart-description">Liczba zgłoszeń dziennie w ostatnich 14 dniach. '
-            + days.map(day => day.date.toLocaleDateString('pl-PL') + ': ' + day.count).join(', ') + '</title>'
+            + days.map(day => CityReportI18n.date(day.date) + ': ' + day.count).join(', ') + '</title>'
             + '<defs><linearGradient id="activity-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#2f80ed" stop-opacity=".16"/><stop offset="100%" stop-color="#2f80ed" stop-opacity=".01"/></linearGradient></defs>'
             + ticks.map(tick => { const y = 133 - tick / max * 110; return '<path d="M34 ' + y + 'H526" class="chart-grid"/><text x="20" y="' + (y + 3) + '" text-anchor="end" class="chart-axis">' + tick + '</text>'; }).join('')
             + '<path d="' + line + ' L526,133 L34,133 Z" class="chart-area"/>'
@@ -92,7 +92,7 @@
         document.querySelector('#latest-reports').innerHTML = [...data.reports]
             .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id)
             .slice(0, 5).map(report =>
-                `<a class="latest-report" href="#/reports/${report.id}"><span class="latest-icon" aria-hidden="true">#${report.id}</span><span class="latest-copy"><span class="latest-title">${esc(report.title)}</span><small>${esc(report.address)}</small></span><span class="${statusBadgeClass(report.status)}">${esc(report.status)}</span></a>`
+                `<a class="latest-report" href="#/reports/${report.id}"><span class="latest-icon" aria-hidden="true">#${report.id}</span><span class="latest-copy"><span class="latest-title">${esc(report.title)}</span><small>${esc(report.address)}</small></span><span class="${statusBadgeClass(report.status)}">${esc(report.status_label ?? report.status)}</span></a>`
             ).join('') || '<p class="empty">Nie ma jeszcze zgłoszeń.</p>';
         renderSearch();
     };

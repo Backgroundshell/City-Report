@@ -1,10 +1,11 @@
 <!doctype html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zaloguj się — CityReport</title>
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=4"></head>
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=4"><link rel="stylesheet" href="/localization.css?v=1"></head>
 <body class="login-page">
   <main class="signin-layout">
     <a class="brand signin-brand" href="/login"><b>CR</b><strong>CityReport</strong></a>
     <section class="signin-card" aria-labelledby="login-title">
+      <div class="signin-language"><label class="language-control"><span data-i18n="language.label">Język</span><select data-language-select aria-label="Język" data-i18n-label="language.label"><option value="pl">Polski</option><option value="en">English</option><option value="uk">Українська</option></select></label><span data-language-error role="status" hidden></span></div>
       <div class="signin-heading"><span class="signin-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4 M7 11h10 M7 15h7"/></svg></span><h1 id="login-title">Zaloguj się do CityReport</h1><p>Twoje zgłoszenia i sprawy miasta w jednym miejscu.</p></div>
       <p id="registration-feedback" class="auth-hint" role="status" aria-live="polite" hidden></p>
 <form id="login-form">
@@ -49,5 +50,5 @@
         <p class="signin-note">Dostęp dla mieszkańców i administratorów.</p>
     </section>
     <p class="signin-footer">Twoje miasto. Wspólna sprawa.</p>
-  </main><script src="/login.js?v=3"></script>
+  </main><script src="/localization.js?v=20-1"></script><script src="/login.js?v=4"></script>
 </body></html>
