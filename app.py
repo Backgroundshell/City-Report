@@ -302,6 +302,7 @@ def db():
     c = sqlite3.connect(DB_PATH, timeout=30); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON"); return c
 
 def log_event(c, kind, entity, entity_id, details):
+    """Legacy import compatibility only; authenticated actions use write_audit."""
     c.execute("INSERT INTO audit_log (event_type,entity,entity_id,details,created_at) VALUES (?,?,?,?,?)", (kind, entity, entity_id, details, now()))
 
 def seed_categories(connection):
@@ -380,7 +381,11 @@ def _initialize_data(c):
         c.executemany("INSERT INTO users(name,email,role) VALUES(?,?,?)", [("Anna Kowalska","anna@cityreport.local","Administrator"),("Jan Nowak","jan@cityreport.local","Mieszkaniec")])
         c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,1,"Duża dziura na jezdni","Uszkodzona nawierzchnia utrudnia przejazd rowerem.","ul. Chmielna 12",50.0618,19.9383,"W toku",now(),now()))
         c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,2,"Niedziałająca latarnia","Latarnia nie działa od kilku dni.","ul. Długa 7",50.0641,19.9368,"Nowe",now(),now()))
-        log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
+        # A pre-ledger fixture may still initialize the baseline schema alone.
+        if 'actor_kind' in {row[1] for row in c.execute('PRAGMA table_info(audit_log)')}:
+            database.write_audit(c, 'system.initialized')
+        else:
+            log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
     for email, password in [("jan@cityreport.local", os.getenv("CITYREPORT_RESIDENT_PASSWORD", "CityReport123!")), ("anna@cityreport.local", os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"))]:
         user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
         if user:
@@ -389,7 +394,8 @@ def _initialize_data(c):
 
 def migration_registry():
     return (database.Migration(1, "legacy-schema", _upgrade_legacy_schema, 1,
-        dependencies=(priorities.migrate, security.initialize)),)
+        dependencies=(priorities.migrate, security.initialize)),
+        database.Migration(2, "audit-identity", database.migrate_audit_identity, 2))
 
 
 def init_db():
@@ -408,7 +414,9 @@ def overview(user):
         FROM reports r LEFT JOIN categories c ON c.id=r.category_id JOIN users u ON u.id=r.user_id"""
         + ("" if admin else " WHERE r.user_id=?") + " ORDER BY r.id DESC", () if admin else (user["id"],))
     model_settings = {"base_url": GEMINI_BASE_URL, "model": GEMINI_MODEL}
-    return {"user":user,"reports":reports,"categories":rows("SELECT * FROM categories ORDER BY name"),"events":rows("SELECT * FROM audit_log ORDER BY id DESC LIMIT 50") if admin else [],"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status"]=="Nowe" for x in reports),"progress":sum(x["status"]=="W toku" for x in reports),"resolved":sum(x["status"]=="Rozwiązane" for x in reports)}}
+    with closing(db()) as connection:
+        events = database.audit_events(connection) if admin else []
+    return {"user":user,"reports":reports,"categories":rows("SELECT * FROM categories ORDER BY name"),"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status"]=="Nowe" for x in reports),"progress":sum(x["status"]=="W toku" for x in reports),"resolved":sum(x["status"]=="Rozwiązane" for x in reports)}}
 
 def gemini_bad_request(error):
     """Translate recognized provider errors without returning their raw messages."""
@@ -682,7 +690,8 @@ class Handler(BaseHTTPRequestHandler):
                         (name, email, "Mieszkaniec", password_hash, email),
                     )
                     if cursor.rowcount:
-                        log_event(c, "CREATE", "user", cursor.lastrowid, "Utworzono konto mieszkańca")
+                        database.write_audit(c, 'account.registered', cursor.lastrowid,
+                                             context={'account_id': cursor.lastrowid})
                 # No identity, redirect or session cookie may distinguish the two
                 # outcomes. Authentication remains an explicit separate action.
                 return self.send_json({"message": "Jeśli rejestracja była możliwa, konto zostało utworzone. "
@@ -736,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
                             result = city.add_message(connection, case_id, user, data, now())
                             response_status = 201
                         else:
-                            result = city.update_case(connection, case_id, data, now())
+                            result = city.update_case(connection, case_id, user, data, now())
                             response_status = 200
                 return self.send_json(result, response_status)
             if (path in ("/api/ai/chat","/api/categories") or (path.startswith("/api/reports/") and path.endswith("/status"))) and user["role"]!="Administrator":
@@ -778,17 +787,16 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as c, c:
                     if mode in ("prioritize", "similar"):
                         result["proposal_token"] = priorities.create_proposal(c, user, result, snapshot)
-                    detail = ("Wyświetlono mapę zgłoszeń" if mode == "map" else
-                              "Wysłano pytanie do Gemini API" if mode == "chat" else
-                              "Przeanalizowano sugerowane priorytety")
-                    log_event(c,"AI","chat",None,detail)
+                    database.write_audit(c, 'ai.chat_completed', actor=user,
+                                         context={'mode': mode, 'report_count': snapshot['report_count']})
                 if data.get("ui") == "a2ui":
                     result = {"a2ui": reply_surface(result, snapshot["reports"])}
                 return self.send_json({**result,"mode":mode,"model":None if mode == "map" else GEMINI_MODEL,
                     "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
             if path=="/api/ai/describe":
                 answer = describe_photo(data.get("image_data"))
-                with closing(db()) as c, c: log_event(c,"AI","report",None,"Wygenerowano opis zdjęcia przez Gemini API")
+                with closing(db()) as c, c:
+                    database.write_audit(c, 'ai.photo_described', actor=user)
                 return self.send_json({"description":answer,"model":GEMINI_MODEL})
             with closing(db()) as c, c:
                 if path=="/api/reports":
@@ -821,8 +829,10 @@ class Handler(BaseHTTPRequestHandler):
                         (user["id"],category_id,title,description,source,address,
                          latitude,longitude,"Nowe",photo_name,photo_data,now(),now()))
                     if generate_from_photo:
-                        log_event(c,"AI","report",cur.lastrowid,"Wygenerowano sugestię opisu zdjęcia podczas tworzenia zgłoszenia")
-                    log_event(c,"CREATE","report",cur.lastrowid,f"Utworzono zgłoszenie „{data['title']}”" + (" z opisem AI" if source=="ai" else ""))
+                        database.write_audit(c, 'ai.photo_described', cur.lastrowid, actor=user)
+                    database.write_audit(c, 'report.created', cur.lastrowid, actor=user,
+                                         context={'category_id': category_id, 'attachment': bool(photo_data),
+                                                  'description_source': source})
                     c.commit()
                     result = {"ok":True,"id":cur.lastrowid,"description":description}
                     if user["role"] == "Administrator":
@@ -836,11 +846,15 @@ class Handler(BaseHTTPRequestHandler):
                     status = data.get('status')
                     if not isinstance(status, str) or status not in ('Nowe', 'W toku', 'Rozwiązane'):
                         raise ValueError('Wybierz poprawny status zgłoszenia.')
-                    if not c.execute('SELECT id FROM reports WHERE id=?', (report_id,)).fetchone():
+                    current = c.execute('SELECT status FROM reports WHERE id=?', (report_id,)).fetchone()
+                    if not current:
                         return self.send_json({'error':'Nie znaleziono zgłoszenia.'}, 404)
                     c.execute('UPDATE reports SET status=?,updated_at=? WHERE id=?', (status,now(),report_id))
-                    city.sync_report_status(c,report_id,status,now())
-                    log_event(c,'UPDATE','report',report_id,f'Zmieniono status zgłoszenia na „{status}”')
+                    city.sync_report_status(c,report_id,status,user,now())
+                    status_codes = {'Nowe': 'new', 'W toku': 'in_progress', 'Rozwiązane': 'resolved'}
+                    database.write_audit(c, 'report.status_changed', report_id, actor=user,
+                                         context={'report_status': status_codes[status],
+                                                  'previous_report_status': status_codes[current['status']]})
                     return self.send_json({'ok':True})
                 if path=="/api/categories":
                     name = validation.text(data, 'name', 'Nazwa kategorii', 80)
@@ -848,7 +862,8 @@ class Handler(BaseHTTPRequestHandler):
                     if c.execute('SELECT id FROM categories WHERE name=?', (name,)).fetchone():
                         return self.send_json({'error':'Kategoria już istnieje.'}, 409)
                     cur=c.execute('INSERT INTO categories(name,color) VALUES(?,?)',(name,color))
-                    log_event(c,'CREATE','category',cur.lastrowid,f'Dodano kategorię „{name}”')
+                    database.write_audit(c, 'category.created', cur.lastrowid, actor=user,
+                                         context={'category_id': cur.lastrowid})
                     return self.send_json({'ok':True})
         except security.RateLimited as error: return self.rate_limited(error)
         except (city.CityError, priorities.PriorityError) as error: return self.send_json({"error":str(error)},error.status)

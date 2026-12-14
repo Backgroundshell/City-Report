@@ -24,7 +24,67 @@ function renderOverviewStats() {
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
+function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
+const auditLabels = {
+    'system.initialized':'Utworzono dane demonstracyjne', 'system.fixtures_created':'Dodano zgłoszenia testowe AI',
+    'system.reports_deleted':'Usunięto zgłoszenia', 'account.registered':'Utworzono konto mieszkańca',
+    'report.created':'Utworzono zgłoszenie', 'report.status_changed':'Zmieniono status zgłoszenia',
+    'report.priority_changed':'Zmieniono priorytet zgłoszenia', 'category.created':'Dodano kategorię',
+    'city.case_created':'Utworzono sprawę miejską (demo)', 'city.message_created':'Zapisano wiadomość w sprawie miejskiej (demo)',
+    'city.case_updated':'Zaktualizowano sprawę miejską (demo)', 'ai.chat_completed':'Zakończono działanie asystenta',
+    'ai.photo_described':'Wygenerowano sugestię opisu zdjęcia',
+};
+function renderAudit() {
+    const list = $('#audit-list');
+    list.replaceChildren();
+    for (const event of state.events || []) {
+        const row = document.createElement('div');
+        row.className = 'audit-row';
+        row.dataset.eventCode = event.event_code || 'legacy';
+        const kind = document.createElement('b');
+        kind.textContent = event.event_type;
+        const content = document.createElement('div');
+        content.className = 'audit-content';
+        const label = document.createElement('span');
+        label.textContent = `#${event.id} ${auditLabels[event.event_code] || event.details}`;
+        const actor = document.createElement('span');
+        actor.className = 'audit-actor';
+        actor.textContent = event.actor_kind === 'system' ? 'System' : event.actor_kind === 'user'
+            ? `${event.actor_name || 'Usunięte konto'} (#${event.actor_ref})` : 'Archiwum — autor nieznany';
+        const context = document.createElement('span');
+        context.className = 'audit-context';
+        const data = event.context || {};
+        if (Number.isSafeInteger(data.report_id) && data.report_id > 0) {
+            const link = document.createElement('a');
+            link.href = '#/reports/' + data.report_id;
+            link.textContent = 'Zgłoszenie #' + data.report_id;
+            context.append(link);
+        }
+        const status = {new:'Nowe',open:'Otwarta',in_progress:'W toku',resolved:'Rozwiązane'};
+        const values = [];
+        if (data.case_id) values.push('Sprawa #' + data.case_id);
+        if (data.report_status) values.push('Status: ' + (status[data.report_status] || data.report_status));
+        if (data.case_status) values.push('Etap sprawy: ' + (status[data.case_status] || data.case_status));
+        if (data.department) values.push('Służba: ' + ({roads:'Drogi i chodniki',lighting:'Oświetlenie',cleaning:'Porządek',greenery:'Zieleń'}[data.department] || data.department));
+        if (data.priority) values.push('Priorytet: ' + reportPriorityLabel(data.priority));
+        if (data.source) values.push(data.source === 'ai' ? 'Zatwierdzono z AI' : 'Zmiana ręczna');
+        if (data.direction) values.push(data.direction === 'incoming' ? 'Odpowiedź służb (demo)' : 'Wiadomość do służb (demo)');
+        if (data.category_id) values.push('Kategoria #' + data.category_id);
+        if (data.account_id) values.push('Konto #' + data.account_id);
+        if (data.mode) values.push('Tryb: ' + ({chat:'Rozmowa',map:'Mapa',prioritize:'Priorytety',similar:'Podobne zgłoszenia'}[data.mode] || data.mode));
+        if (Number.isSafeInteger(data.report_count)) values.push('Liczba zgłoszeń: ' + data.report_count);
+        if (data.attachment) values.push('Ze zdjęciem');
+        if (values.length) context.append(document.createTextNode((context.childNodes.length ? ' · ' : '') + values.join(' · ')));
+        const time = document.createElement('time');
+        time.dateTime = event.created_at;
+        time.title = event.created_at + ' (UTC)';
+        const date = new Date(event.created_at);
+        time.textContent = Number.isNaN(date.getTime()) ? event.created_at : date.toLocaleString('pl-PL');
+        content.append(label, actor, context);
+        row.append(kind, content, time);
+        list.append(row);
+    }
+}
 const adminReportCollator = new Intl.Collator('pl', {numeric: true, sensitivity: 'base'});
 function sortedAdminReports(reports, order) {
     const [field, direction] = order.split('-');

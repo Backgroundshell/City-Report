@@ -1,5 +1,7 @@
 """Local demo correspondence between administrators and municipal services."""
 
+import database
+
 DEPARTMENTS = {
     "roads": "Zespół dróg i chodników",
     "lighting": "Oświetlenie miejskie",
@@ -34,13 +36,6 @@ def choice(data, name, options, label):
     if not isinstance(value, str) or value not in options:
         raise CityError(f"Wybierz poprawną wartość pola: {label}.")
     return value
-
-
-def audit(connection, kind, entity, entity_id, details, timestamp):
-    connection.execute(
-        "INSERT INTO audit_log(event_type,entity,entity_id,details,created_at) VALUES(?,?,?,?,?)",
-        (kind, entity, entity_id, details, timestamp),
-    )
 
 
 def case_query():
@@ -93,8 +88,9 @@ def create_case(connection, user, data, timestamp):
         "INSERT INTO city_messages(case_id,author_id,department,direction,body,created_at) VALUES(?,?,?,?,?,?)",
         (case_id, user["id"], department, "outgoing", body, timestamp),
     )
-    audit(connection, "CREATE", "city_case", case_id,
-          f"Utworzono sprawę demo #{case_id} dla zgłoszenia #{report_id}: {DEPARTMENTS[department]}", timestamp)
+    database.write_audit(connection, 'city.case_created', case_id, actor=user, timestamp=timestamp,
+                         context={'case_id': case_id, 'report_id': report_id,
+                                  'department': department, 'case_status': status})
     return get_case(connection, case_id)
 
 
@@ -107,13 +103,14 @@ def add_message(connection, case_id, user, data, timestamp):
         (case_id, user["id"], current["department"], direction, body, timestamp),
     )
     connection.execute("UPDATE city_cases SET updated_at=? WHERE id=?", (timestamp, case_id))
-    label = "odpowiedź służb (demo)" if direction == "incoming" else "wiadomość do służb (demo)"
-    audit(connection, "CREATE", "city_message", cursor.lastrowid,
-          f"Sprawa #{case_id}: zapisano {label}", timestamp)
+    database.write_audit(connection, 'city.message_created', cursor.lastrowid, actor=user, timestamp=timestamp,
+                         context={'case_id': case_id, 'report_id': current['report_id'],
+                                  'message_id': cursor.lastrowid, 'direction': direction,
+                                  'department': current['department']})
     return get_case(connection, case_id)
 
 
-def update_case(connection, case_id, data, timestamp):
+def update_case(connection, case_id, user, data, timestamp):
     current = get_case(connection, case_id)
     department = choice(data, "department", DEPARTMENTS, "służba miejska")
     status = choice(data, "status", STATUSES, "etap naprawy")
@@ -123,19 +120,22 @@ def update_case(connection, case_id, data, timestamp):
     if current["report_status"] != report_status:
         connection.execute("UPDATE reports SET status=?,updated_at=? WHERE id=?",
                            (report_status, timestamp, current["report_id"]))
-        audit(connection, "UPDATE", "report", current["report_id"],
-              f"Sprawa miejska #{case_id}: zmieniono status zgłoszenia na „{report_status}”", timestamp)
-    audit(connection, "UPDATE", "city_case", case_id,
-          f"Zaktualizowano sprawę demo #{case_id}: {DEPARTMENTS[department]}, {STATUSES[status]}", timestamp)
+        database.write_audit(connection, 'report.status_changed', current['report_id'], actor=user,
+                             timestamp=timestamp, context={'case_id': case_id,
+                             'report_status': 'new' if status == 'open' else status,
+                             'previous_report_status': {'Nowe':'new','W toku':'in_progress','Rozwiązane':'resolved'}[current['report_status']]})
+    database.write_audit(connection, 'city.case_updated', case_id, actor=user, timestamp=timestamp,
+                         context={'case_id': case_id, 'report_id': current['report_id'],
+                                  'department': department, 'case_status': status})
     return get_case(connection, case_id)
 
 
-def sync_report_status(connection, report_id, report_status, timestamp):
+def sync_report_status(connection, report_id, report_status, user, timestamp):
     status = next((key for key, value in REPORT_STATUSES.items() if value == report_status), None)
     if status is None:
         return
     current = connection.execute("SELECT id,status FROM city_cases WHERE report_id=?", (report_id,)).fetchone()
     if current and current["status"] != status:
         connection.execute("UPDATE city_cases SET status=?,updated_at=? WHERE id=?", (status, timestamp, current["id"]))
-        audit(connection, "UPDATE", "city_case", current["id"],
-              f"Zsynchronizowano etap sprawy demo ze zgłoszeniem #{report_id}: {STATUSES[status]}", timestamp)
+        database.write_audit(connection, 'city.case_updated', current['id'], actor=user, timestamp=timestamp,
+                             context={'case_id': current['id'], 'report_id': report_id, 'case_status': status})

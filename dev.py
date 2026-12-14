@@ -71,18 +71,18 @@ def main(argv=None):
                 count = chat_report_fixtures.seed(connection, app.now())
                 message = f"Dodano zgłoszenia testowe AI ({count})." if count else "Wszystkie 150 zgłoszeń testowych AI już istnieje."
                 if count:
-                    app.log_event(connection, "SYSTEM", "database", None, message)
+                    database.write_audit(connection, 'system.fixtures_created', context={'report_count': count})
             elif args.command == "delete-all-reports":
                 count = connection.execute("DELETE FROM reports").rowcount
                 message = f"Usunięto zgłoszenia ({count})." if count else "Lista zgłoszeń jest już pusta."
                 if count:
-                    app.log_event(connection, "DELETE", "report", None, message)
+                    database.write_audit(connection, 'system.reports_deleted', context={'report_count': count})
             elif args.command == "delete-report":
                 if not connection.execute("DELETE FROM reports WHERE id=?", (args.id,)).rowcount:
                     print(f"Nie znaleziono zgłoszenia #{args.id}.", file=sys.stderr)
                     return 1
                 message = f"Usunięto zgłoszenie #{args.id}."
-                app.log_event(connection, "DELETE", "report", args.id, message)
+                database.write_audit(connection, 'system.reports_deleted', args.id, context={'report_count': 1})
             elif args.command == "delete-log-entry":
                 if not connection.execute("DELETE FROM audit_log WHERE id=?", (args.id,)).rowcount:
                     print(f"Nie znaleziono wpisu #{args.id}.", file=sys.stderr)

@@ -3,6 +3,7 @@ import re
 import sqlite3
 import hashlib
 import inspect
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -102,6 +103,101 @@ class Connection:
                 self.connection.rollback()
         finally:
             self.close()
+
+
+def migrate_audit_identity(connection):
+    """Append-only audit expansion; existing records keep explicit legacy authors."""
+    columns = {row[1] for row in connection.execute('PRAGMA table_info(audit_log)')}
+    additions = {
+        'actor_id': 'INTEGER REFERENCES users(id) ON DELETE SET NULL',
+        'actor_ref': 'INTEGER',
+        'actor_kind': "TEXT NOT NULL DEFAULT 'legacy' CHECK(actor_kind IN ('user','system','legacy'))",
+        'event_code': "TEXT NOT NULL DEFAULT 'legacy'",
+        'context_json': "TEXT NOT NULL DEFAULT '{}'",
+    }
+    for name, definition in additions.items():
+        if name not in columns:
+            connection.execute(f'ALTER TABLE audit_log ADD COLUMN {name} {definition}')
+    connection.execute('CREATE INDEX IF NOT EXISTS audit_actor_id ON audit_log(actor_id,id)')
+    connection.execute('CREATE INDEX IF NOT EXISTS audit_entity_id ON audit_log(entity,entity_id,id)')
+
+
+# Codes are the persisted contract. Labels can be translated independently.
+AUDIT_EVENTS = {
+    'system.initialized': ('SYSTEM', 'database', 'Utworzono dane demonstracyjne CityReport'),
+    'system.fixtures_created': ('SYSTEM', 'database', 'Dodano zgłoszenia testowe AI'),
+    'system.reports_deleted': ('DELETE', 'report', 'Usunięto zgłoszenia'),
+    'account.registered': ('CREATE', 'user', 'Utworzono konto mieszkańca'),
+    'report.created': ('CREATE', 'report', 'Utworzono zgłoszenie'),
+    'report.status_changed': ('UPDATE', 'report', 'Zmieniono status zgłoszenia'),
+    'report.priority_changed': ('UPDATE', 'report', 'Zmieniono priorytet zgłoszenia'),
+    'category.created': ('CREATE', 'category', 'Dodano kategorię'),
+    'city.case_created': ('CREATE', 'city_case', 'Utworzono sprawę miejską (demo)'),
+    'city.message_created': ('CREATE', 'city_message', 'Zapisano wiadomość w sprawie miejskiej (demo)'),
+    'city.case_updated': ('UPDATE', 'city_case', 'Zaktualizowano sprawę miejską (demo)'),
+    'ai.chat_completed': ('AI', 'chat', 'Zakończono działanie asystenta'),
+    'ai.photo_described': ('AI', 'report', 'Wygenerowano sugestię opisu zdjęcia'),
+}
+AUDIT_CONTEXT = {
+    'report_id': None, 'case_id': None, 'message_id': None, 'category_id': None, 'account_id': None,
+    'report_count': 'count', 'attachment': 'bool',
+    'report_status': ('new', 'in_progress', 'resolved'),
+    'previous_report_status': ('new', 'in_progress', 'resolved'),
+    'case_status': ('open', 'in_progress', 'resolved'),
+    'department': ('roads', 'lighting', 'cleaning', 'greenery'),
+    'direction': ('incoming', 'outgoing'), 'priority': ('critical', 'high', 'medium', 'low'),
+    'source': ('manual', 'ai'), 'description_source': ('manual', 'ai', 'ai_edited'),
+    'mode': ('chat', 'prioritize', 'similar', 'map'),
+}
+
+
+def write_audit(connection, code, entity_id=None, *, actor=None, context=None, timestamp=None):
+    """Insert into the caller's transaction; actor must come from authentication.
+
+    No names, message bodies, prompts, addresses or credentials are copied into
+    new events. The nullable FK resolves the current name; actor_ref retains the
+    original numeric identity after account deletion.
+    """
+    kind, entity, label = AUDIT_EVENTS[code]
+    actor_id = actor['id'] if actor is not None else None
+    if actor is not None and (type(actor_id) is not int or not 1 <= actor_id <= 2**63-1):
+        raise ValueError('Invalid authenticated audit actor.')
+    safe = {}
+    for key, value in (context or {}).items():
+        if key not in AUDIT_CONTEXT:
+            continue
+        rule = AUDIT_CONTEXT[key]
+        if rule is None:
+            valid = type(value) is int and 1 <= value <= 2**63-1
+        elif rule == 'count':
+            valid = type(value) is int and 0 <= value <= 2**63-1
+        elif rule == 'bool':
+            valid = type(value) is bool
+        else:
+            valid = isinstance(value, str) and value in rule
+        if not valid:
+            raise ValueError('Invalid audit context.')
+        safe[key] = value
+    if entity == 'report' and entity_id is not None:
+        safe['report_id'] = entity_id
+    created_at = timestamp or datetime.now(timezone.utc).isoformat(timespec='seconds')
+    if datetime.fromisoformat(created_at).utcoffset() != timezone.utc.utcoffset(None):
+        raise ValueError('Audit timestamps must be UTC.')
+    connection.execute('''INSERT INTO audit_log(event_type,entity,entity_id,details,created_at,
+        actor_id,actor_ref,actor_kind,event_code,context_json) VALUES(?,?,?,?,?,?,?,?,?,?)''',
+        (kind, entity, entity_id, label, created_at, actor_id, actor_id,
+         'user' if actor is not None else 'system', code,
+         json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(',', ':'))))
+
+
+def audit_events(connection):
+    result = []
+    for row in connection.execute('''SELECT a.*,u.name AS actor_name FROM audit_log a
+            LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 50'''):
+        event = dict(row)
+        event['context'] = json.loads(event.pop('context_json'))
+        result.append(event)
+    return result
 
 
 class MigrationError(RuntimeError):

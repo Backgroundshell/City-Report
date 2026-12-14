@@ -191,11 +191,11 @@ def verify_migrations():
         connection.commit()
         return connection
 
-    def snapshot(connection):
+    def snapshot(connection, columns=None):
         tables = [row['table_name'] for row in connection.execute(
             "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE' ORDER BY table_name")]
         return {name:sorted(json.dumps(dict(row),sort_keys=True,default=str)
-                for row in connection.execute('SELECT * FROM '+name)) for name in tables}
+                for row in connection.execute('SELECT '+(','.join(columns[name]) if columns and name in columns else '*')+' FROM '+name)) for name in tables}
 
     try:
         with patch.object(app,'db',side_effect=connect):
@@ -209,19 +209,26 @@ def verify_migrations():
                 photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC'
                 connection.execute('UPDATE reports SET photo_data=?,photo_name=? WHERE id=1',(photo,'fixture.png'))
                 connection.execute("INSERT INTO sessions VALUES('synthetic-migration-session',2,2000000000)")
-                administrator = dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
-                case = app.city.create_case(connection,administrator,{'report_id':1,'department':'roads',
-                    'subject':'Migration fixture','body':'Synthetic saved message'},app.now())
-                app.city.add_message(connection,case['id'],administrator,
-                    {'direction':'incoming','body':'Synthetic saved reply'},app.now())
+                # Construct genuinely pre-feature correspondence, without calling
+                # newer writers that require columns absent from the legacy DB.
+                case_id = connection.execute('''INSERT INTO city_cases(report_id,department,subject,status,created_by,created_at,updated_at)
+                    VALUES(1,'roads','Migration fixture','in_progress',1,?,?)''', (app.now(),app.now())).lastrowid
+                for direction, body in (('outgoing','Synthetic saved message'),('incoming','Synthetic saved reply')):
+                    connection.execute('''INSERT INTO city_messages(case_id,author_id,department,direction,body,created_at)
+                        VALUES(?,1,'roads',?,?,?)''', (case_id,direction,body,app.now()))
+                app.log_event(connection,'CREATE','city_case',case_id,'Original legacy case')
                 before = snapshot(connection)
+                original_columns = {name:[row[1] for row in connection.execute('PRAGMA table_info('+name+')')] for name in before}
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(pool.map(lambda _:app.init_db(),range(4)))
             assert sum(result['applied'] == expected_versions for result in results) == 1
             with closing(connect()) as connection:
-                after = snapshot(connection)
+                after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
                 assert after == before, 'Legacy rows changed during the PostgreSQL upgrade'
+                for event in connection.execute('SELECT * FROM audit_log'):
+                    assert event['actor_kind']=='legacy' and event['actor_id'] is None and event['actor_ref'] is None
+                    assert event['event_code']=='legacy' and event['context_json']=='{}'
 
                 def failure(session):
                     session.execute('CREATE TABLE unfinished(id INTEGER PRIMARY KEY)')
@@ -270,8 +277,112 @@ def verify_migrations():
             connection.execute('DROP SCHEMA '+schema+' CASCADE')
 
 
+def verify_audit_identity():
+    """HTTP mutations against a private PostgreSQL schema with synthetic actors."""
+    from contextlib import closing
+    from datetime import datetime
+    import http.client
+    import threading
+    from unittest.mock import patch
+    import database
+
+    schema = 'audit_fixture_' + uuid.uuid4().hex
+    with closing(app.db()) as connection, connection:
+        connection.execute('CREATE SCHEMA '+schema)
+
+    def connect():
+        connection = database.Connection(os.environ['DATABASE_URL'])
+        connection.execute('SET search_path TO '+schema)
+        connection.commit()
+        return connection
+
+    def request(method, path, data=None, cookie=None):
+        headers = {'Content-Type':'application/json'}
+        if cookie:
+            headers['Cookie'] = cookie
+        connection = http.client.HTTPConnection(*server.server_address,timeout=10)
+        try:
+            connection.request(method,path,json.dumps(data) if data is not None else None,headers)
+            response = connection.getresponse()
+            return response.status,dict(response.getheaders()),json.loads(response.read())
+        finally:
+            connection.close()
+
+    def login(email, password):
+        status, headers, body = request('POST','/api/login',{'email':email,'password':password})
+        assert status==200, body
+        return headers['Set-Cookie'].split(';',1)[0]
+
+    try:
+        with patch.object(app,'db',side_effect=connect):
+            app.init_db()
+            with closing(connect()) as connection, connection:
+                second_id = connection.execute('''INSERT INTO users(name,email,role,password_hash)
+                    SELECT 'Synthetic second admin','second@example.invalid','Administrator',password_hash FROM users WHERE id=1''').lastrowid
+            server = app.ThreadingHTTPServer(('127.0.0.1',0),app.Handler)
+            thread = threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                first = login('anna@cityreport.local',os.getenv('CITYREPORT_ADMIN_PASSWORD','CityReportAdmin123!'))
+                second = login('second@example.invalid',os.getenv('CITYREPORT_ADMIN_PASSWORD','CityReportAdmin123!'))
+                resident = login('jan@cityreport.local',os.getenv('CITYREPORT_RESIDENT_PASSWORD','CityReport123!'))
+                before_time = datetime.fromisoformat(app.now())
+                assert request('POST','/api/reports/1/status',{'status':'Nowe','actor_id':2,'created_at':'1900-01-01'},first)[0]==200
+                status, _, case = request('POST','/api/city/cases',{
+                    'report_id':1,'department':'roads','subject':'Private fixture subject','body':'Private fixture message'},first)
+                assert status==201
+                path = '/api/city/cases/'+str(case['id'])
+                assert request('POST',path+'/messages',{'direction':'incoming','body':'Private fixture response','actor_id':1},second)[0]==201
+                assert request('POST',path+'/settings',{'department':'lighting','status':'resolved'},second)[0]==200
+                assert request('POST','/api/reports/1/priority',{'priority':'high'},second)[0]==200
+                events = request('GET','/api/overview',cookie=second)[2]['events']
+                for code, actor in (('city.case_created',1),('city.message_created',second_id),('report.status_changed',second_id),('report.priority_changed',second_id)):
+                    event = next(event for event in events if event['event_code']==code)
+                    assert event['actor_id']==actor and event['actor_ref']==actor and event['actor_kind']=='user'
+                    assert event['context']['report_id']==1
+                    timestamp = datetime.fromisoformat(event['created_at'])
+                    assert timestamp.utcoffset().total_seconds()==0 and before_time<=timestamp<=datetime.fromisoformat(app.now())
+                assert 'Private fixture' not in json.dumps(events)
+                assert any(event['actor_kind']=='system' for event in events)
+                assert request('GET','/api/overview',cookie=resident)[2]['events']==[]
+                assert request('POST','/api/reports/1/status',{'status':'Nowe'},resident)[0]==403
+                assert request('POST',path+'/messages',{'direction':'incoming','body':'Denied'},resident)[0]==403
+                # A database failure after the business write must undo both
+                # that write and any earlier event in the same transaction.
+                tables = ('reports','city_cases','city_messages','audit_log')
+                before = {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}
+                with closing(connect()) as connection, connection:
+                    connection.execute("CREATE FUNCTION reject_audit_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit failure'; END; $$")
+                    connection.execute('CREATE TRIGGER reject_audit_fixture BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION reject_audit_fixture()')
+                for route, data in (('/api/reports/1/status',{'status':'W toku'}),
+                                    (path+'/messages',{'direction':'outgoing','body':'Rollback fixture'}),
+                                    ('/api/reports/1/priority',{'priority':'critical'})):
+                    assert request('POST',route,data,first)[0]==400
+                    assert {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}==before
+                with closing(connect()) as connection, connection:
+                    connection.execute('DROP TRIGGER reject_audit_fixture ON audit_log')
+                app.init_db()
+                assert request('GET','/api/overview',cookie=first)[2]['events']==events
+                with closing(connect()) as connection:
+                    try:
+                        database.migration_status(connection,app.migration_registry()[:1])
+                    except database.MigrationError:
+                        pass
+                    else:
+                        raise AssertionError('An older unattributed audit writer passed compatibility preflight')
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+        print('PASS PostgreSQL audit actors, UTC/context, privacy, resident denial, atomic failure, restart persistence and older-writer gate')
+    finally:
+        with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
+            connection.execute('DROP SCHEMA '+schema+' CASCADE')
+
+
 if __name__ == "__main__":
     main()
     verify_registration()
     verify_proxy_origin_and_headers()
     verify_migrations()
+    verify_audit_identity()

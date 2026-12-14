@@ -23,6 +23,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
+import database
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -241,6 +242,41 @@ class InterfaceChecks(unittest.TestCase):
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")
+
+    def test_audit_shows_safe_actor_context_time_and_legacy_on_all_layouts(self):
+        name = '<img src=x onerror=alert(1)> Administrator'
+        with closing(app.db()) as connection, connection:
+            connection.execute('UPDATE users SET name=? WHERE id=1', (name,))
+            app.log_event(connection, 'UPDATE', 'report', 1, '<b>Original legacy detail</b>')
+            database.write_audit(connection, 'report.status_changed', 1, actor={'id':1},
+                context={'report_status':'resolved','previous_report_status':'in_progress'})
+        for width in (320,390,1440):
+            with self.subTest(width=width):
+                page = self.login(width=width, route='#/admin/audit')
+                self.assert_section(page, 'admin-audit')
+                row = page.locator('.audit-row[data-event-code="report.status_changed"]')
+                expect(row.locator('.audit-actor')).to_have_text(name+' (#1)')
+                expect(row.locator('.audit-context')).to_contain_text('Status: Rozwiązane')
+                self.assertEqual(row.locator('img').count(), 0)
+                timestamp = row.locator('time').get_attribute('datetime')
+                self.assertTrue(timestamp.endswith('+00:00'))
+                expect(row.locator('time')).to_have_attribute('title', timestamp+' (UTC)')
+                legacy = page.locator('.audit-row[data-event-code="legacy"]')
+                expect(legacy.locator('.audit-actor')).to_have_text('Archiwum — autor nieznany')
+                expect(legacy.locator('.audit-content > span').first).to_contain_text('<b>Original legacy detail</b>')
+                self.assertEqual(legacy.locator('b').count(), 1)
+                expect(page.locator('.audit-row[data-event-code="system.initialized"] .audit-actor')).to_have_text('System')
+                row.get_by_role('link', name='Zgłoszenie #1', exact=True).click()
+                expect(page.locator('#detail-description')).to_be_visible()
+                self.assertEqual(page.evaluate('location.hash'), '#/reports/1')
+                page.go_back()
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-audit')
+                page.reload()
+                self.assert_section(page, 'admin-audit')
+        resident = self.login(role='resident', width=390, route='#/admin/audit')
+        expect(resident.locator('body')).to_have_attribute('data-view', 'home')
+        self.assertEqual(resident.request.get(self.base+'/api/overview').json()['events'], [])
+        self.assertEqual(resident.locator('#audit-list .audit-row').count(), 0)
 
     def test_resident_cannot_open_administrator_views(self):
         page = self.login(role="resident", width=390)
