@@ -17,6 +17,8 @@ import app
 import dev
 import locations
 
+PHOTO_FIXTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+
 
 class AuthenticationTests(unittest.TestCase):
     @classmethod
@@ -71,13 +73,92 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/overview")[0], 401)
         self.assertEqual(self.request("POST", "/api/reports", {})[0], 401)
 
-    def test_public_login_assets_do_not_disclose_demo_passwords(self):
+    def test_gemini_configuration_status_is_admin_only_and_never_returns_key(self):
+        self.assertEqual(self.request("GET", "/api/ai/status")[0], 401)
+        resident = self.login()
+        self.assertEqual(self.request("GET", "/api/ai/status", cookie=resident)[0], 403)
+        admin = self.login(admin=True)
+        for key, configured in (("", False), ("server-only-private-key", True)):
+            with patch.dict(app.os.environ, {"GEMINI_API_KEY": key}):
+                status, _, body = self.request("GET", "/api/ai/status", cookie=admin)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL})
+                self.assertNotIn(b"server-only-private-key", body)
+
+    def test_resident_uploaded_photo_reaches_gemini_and_saves_generated_description(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "photo-provider-flow.db"):
+            app.init_db()
+            cookie = self.login()
+            image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+            suggestion = "Uszkodzona nawierzchnia wymaga naprawy."
+            with patch.dict(app.os.environ, {"GEMINI_API_KEY": "server-only-private-key"}), \
+                    patch.object(app.urllib.request, "urlopen") as upstream:
+                upstream.return_value.__enter__.return_value.read.return_value = json.dumps({
+                    "choices": [{"message": {"content": suggestion}, "finish_reason": "stop"}]
+                }).encode()
+                status, _, body = self.request("POST", "/api/ai/describe", {"image_data": image}, cookie)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["description"], suggestion)
+                self.assertNotIn(b"server-only-private-key", body)
+                outbound = upstream.call_args.args[0]
+                self.assertEqual(outbound.get_header("Authorization"), "Bearer server-only-private-key")
+                self.assertEqual(json.loads(outbound.data)["messages"][0]["content"][1]["image_url"]["url"], image)
+                status, _, body = self.request("POST", "/api/reports", {
+                    "title":"Photo regression", "category_id":1, "address":"Test location",
+                    "photo_data":image, "photo_name":"test.png", "description":"",
+                }, cookie)
+                self.assertEqual(status, 200, body)
+                report_id = json.loads(body)["id"]
+                stored = app.rows("SELECT description,description_source,photo_data FROM reports WHERE id=?", (report_id,))[0]
+                self.assertEqual(stored, {"description":suggestion, "description_source":"ai", "photo_data":image})
+                self.assertEqual(upstream.call_count, 2)
+
+    def test_photo_provider_errors_preserve_reports_and_hide_upstream_details(self):
+        cookie = self.login()
+        before = app.rows("SELECT id FROM reports ORDER BY id")
+        for code in (401, 403, 429, 500):
+            with self.subTest(code=code), patch.dict(app.os.environ, {"GEMINI_API_KEY":"server-only-private-key"}), \
+                    patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.HTTPError(
+                        app.GEMINI_BASE_URL, code, "upstream-private-detail", {}, io.BytesIO(b"server-only-private-key"))):
+                for path, data in (
+                    ("/api/ai/describe", {"image_data":PHOTO_FIXTURE}),
+                    ("/api/reports", {"title":"Provider error test", "category_id":1,
+                      "address":"Test", "photo_data":PHOTO_FIXTURE, "description":""}),
+                ):
+                    status, _, body = self.request("POST", path, data, cookie)
+                    self.assertEqual(status, 503)
+                    self.assertNotIn(b"server-only-private-key", body)
+                    self.assertNotIn(b"upstream-private-detail", body)
+        self.assertEqual(app.rows("SELECT id FROM reports ORDER BY id"), before)
+
+    def test_photo_smoke_command_uses_image_input_without_saving_a_report(self):
+        before = app.rows("SELECT id FROM reports ORDER BY id")
+        with patch.object(app, "describe_photo", return_value="Test description") as describe, redirect_stdout(io.StringIO()):
+            self.assertEqual(dev.main(["check-gemini-photo"]), 0)
+        self.assertTrue(describe.call_args.args[0].startswith("data:image/png;base64,"))
+        import base64
+        import struct
+        import zlib
+        image = base64.b64decode(describe.call_args.args[0].split(",", 1)[1])
+        self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+        offset = 8
+        while offset < len(image):
+            size = struct.unpack(">I", image[offset:offset + 4])[0]
+            body = image[offset + 4:offset + 8 + size]
+            crc = struct.unpack(">I", image[offset + 8 + size:offset + 12 + size])[0]
+            self.assertEqual(zlib.crc32(body), crc)
+            offset += size + 12
+        self.assertEqual(app.rows("SELECT id FROM reports ORDER BY id"), before)
+
+    def test_public_login_assets_do_not_disclose_demo_credentials(self):
         for path in ("/login", "/login.html", "/login.js"):
             with self.subTest(path=path):
                 status, _, body = self.request("GET", path)
                 self.assertEqual(status, 200)
                 self.assertNotIn(b"CityReport123!", body)
                 self.assertNotIn(b"CityReportAdmin123!", body)
+                self.assertNotIn(b"jan@cityreport.local", body)
+                self.assertNotIn(b"anna@cityreport.local", body)
 
     def test_registration_creates_resident_and_signs_in(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
@@ -378,7 +459,7 @@ class AuthenticationTests(unittest.TestCase):
             "category_id": overview["categories"][0]["id"], "user_id": 1,
         }, cookie)
         self.assertEqual(status, 200, body)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             report = connection.execute("SELECT user_id FROM reports WHERE title='Ownership test'").fetchone()
             self.assertEqual(report["user_id"], user_id)
 
@@ -434,7 +515,7 @@ class AuthenticationTests(unittest.TestCase):
         resident = self.login()
         report = {"title": "Ławka", "description": "Pęknięta deska.\nObok przystanku.",
                   "address": "ul. Łąkowa 5", "category_id": 1, "photo_name": "ławka.png",
-                  "photo_data": "data:image/png;base64,cGhvdG8="}
+                  "photo_data": PHOTO_FIXTURE}
         status, _, body = self.request("POST", "/api/reports", report, admin)
         self.assertEqual(status, 200, body)
         report_id = json.loads(body)["id"]
@@ -460,9 +541,9 @@ class AuthenticationTests(unittest.TestCase):
         with patch.object(app, "describe_photo", return_value=suggestion) as vision:
             for source, text, photo, expected in (
                 ("manual", "Mój opis.", None, "manual"),
-                ("ai", suggestion, "data:image/jpeg;base64,YQ==", "ai"),
-                ("ai_edited", suggestion + " Przy skrzyżowaniu.", "data:image/jpeg;base64,YQ==", "ai_edited"),
-                ("manual", "", "data:image/jpeg;base64,YQ==", "ai"),
+                ("ai", suggestion, PHOTO_FIXTURE, "ai"),
+                ("ai_edited", suggestion + " Przy skrzyżowaniu.", PHOTO_FIXTURE, "ai_edited"),
+                ("manual", "", PHOTO_FIXTURE, "ai"),
             ):
                 with self.subTest(source=source, text=text):
                     status, _, body = self.request("POST", "/api/reports", {
@@ -495,14 +576,14 @@ class AuthenticationTests(unittest.TestCase):
     def test_report_source_migration_only_labels_documented_ai(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "older-reports.db"):
             app.init_db()
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("ALTER TABLE reports DROP COLUMN description_source")
                 app.log_event(connection, "AI", "report", None, "Wygenerowano opis zdjęcia przez lokalny LLM")
                 app.log_event(connection, "CREATE", "report", 1, "Utworzono zgłoszenie „Duża dziura na jezdni” z opisem AI")
                 app.log_event(connection, "CREATE", "report", 2, "Utworzono zgłoszenie „Niedziałająca latarnia”")
             app.init_db()
             app.init_db()
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 sources = [row[0] for row in connection.execute("SELECT description_source FROM reports ORDER BY id")]
             self.assertEqual(sources, ["ai", None])
 
@@ -523,7 +604,7 @@ class AuthenticationTests(unittest.TestCase):
     def test_expired_session(self):
         cookie = self.login()
         token = cookie.split("=", 1)[1]
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             connection.execute("UPDATE sessions SET expires_at=0 WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
         self.assertEqual(self.request("GET", "/api/session", cookie=cookie)[0], 401)
 
@@ -539,7 +620,7 @@ class AuthenticationTests(unittest.TestCase):
 
     def test_chat_reads_all_reports_and_refreshes_context(self):
         cookie = self.login(admin=True)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             report_id = connection.execute("""INSERT INTO reports
                 (user_id,category_id,title,description,address,status,photo_data,created_at,updated_at)
                 VALUES(1,1,'Admin report','Broken pavement','Test address','Nowe','private-image',?,?)""",
@@ -573,7 +654,7 @@ class AuthenticationTests(unittest.TestCase):
                 fresh = json.loads(llm.call_args[0][0][1]["content"].split("\n", 1)[1])
                 self.assertEqual(next(r for r in fresh["reports"] if r["id"] == report_id)["status"], "Rozwiązane")
         finally:
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("DELETE FROM reports WHERE id=?", (report_id,))
 
     def test_chat_surface_links_only_to_known_reports_in_order_of_mention(self):
@@ -637,7 +718,7 @@ class AuthenticationTests(unittest.TestCase):
             self.assertNotIn("response_format", payload)
             self.assertIsInstance(payload["messages"][-1]["content"], str)
 
-            image = "data:image/png;base64,dGVzdA=="
+            image = PHOTO_FIXTURE
             status, _, body = self.request("POST", "/api/ai/describe", {"image_data": image}, cookie)
             self.assertEqual(status, 200, body)
             self.assertEqual(json.loads(body)["model"], "test-model")
@@ -663,7 +744,7 @@ class AuthenticationTests(unittest.TestCase):
             status, _, body = self.request("POST", "/api/ai/chat", {"message": "Test", "ui": "a2ui"}, cookie)
             self.assertEqual(status, 503)
             self.assertIn("GEMINI_API_KEY", json.loads(body)["error"])
-            image = "data:image/png;base64,dGVzdA=="
+            image = PHOTO_FIXTURE
             for path, data in [("/api/ai/describe", {"image_data": image}),
                                ("/api/reports", {"title": "Test", "category_id": 1, "address": "Test", "photo_data": image})]:
                 status, _, body = self.request("POST", path, data, cookie)
@@ -685,7 +766,7 @@ class AuthenticationTests(unittest.TestCase):
 
     def test_prioritization_covers_unresolved_reports_and_keeps_database_unchanged(self):
         cookie = self.login(admin=True)
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             resolved_id = connection.execute("""INSERT INTO reports
                 (user_id,category_id,title,description,address,status,created_at,updated_at)
                 VALUES(2,1,'Resolved report','Fixed','Test address','Rozwiązane',?,?)""",
@@ -724,7 +805,7 @@ class AuthenticationTests(unittest.TestCase):
                              {r["id"] for r in expected})
             self.assertEqual(before, app.rows("SELECT * FROM reports ORDER BY id"))
         finally:
-            with app.db() as connection:
+            with closing(app.db()) as connection, connection:
                 connection.execute("DELETE FROM reports WHERE id=?", (resolved_id,))
 
     def test_prioritization_rejects_invalid_json_ids_and_incomplete_results(self):
@@ -971,11 +1052,11 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertNotIn('"answer"', body.decode())
 
     def test_migration_preserves_existing_reports_and_passwords(self):
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             before = [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")]
             passwords = [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")]
         app.init_db()
-        with app.db() as connection:
+        with closing(app.db()) as connection, connection:
             self.assertEqual(before, [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")])
             self.assertEqual(passwords, [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")])
 

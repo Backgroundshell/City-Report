@@ -4,6 +4,11 @@ const error = document.querySelector('#login-error');
 const submit = document.querySelector('#login-submit');
 const toggle = document.querySelector('#toggle-password');
 
+function postLoginRoute() {
+  return /^#\/(?:home|admin(?:\/(?:reports|map|audit))?|ai|city(?:\/[1-9]\d{0,18})?|reports\/[1-9]\d{0,18})$/.test(location.hash)
+    ? location.hash : '';
+}
+
 toggle.addEventListener('click', () => {
   const visible = password.type === 'password';
   password.type = visible ? 'text' : 'password';
@@ -28,7 +33,7 @@ form.addEventListener('submit', async event => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Nie udało się zalogować. Spróbuj ponownie.');
-    const report = /^#\/reports\/[1-9]\d{0,18}$/.test(location.hash) ? location.hash : '';
+    const report = postLoginRoute();
     window.location.replace('/' + report);
   } catch (failure) {
     error.textContent = failure instanceof TypeError ? 'Nie można połączyć się z serwerem. Spróbuj ponownie.' : failure.message;
@@ -122,7 +127,7 @@ registration.addEventListener('submit', async event => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Nie udało się utworzyć konta. Spróbuj ponownie.');
-    const report = /^#\/reports\/[1-9]\d{0,18}$/.test(location.hash) ? location.hash : '';
+    const report = postLoginRoute();
     window.location.replace('/' + report);
   } catch (failure) {
     registerError.textContent = failure instanceof TypeError ? 'Nie można połączyć się z serwerem. Spróbuj ponownie.' : failure.message;

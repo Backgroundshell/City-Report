@@ -1,4 +1,5 @@
 let state={};let filter='all';const $=s=>document.querySelector(s);const $$=s=>document.querySelectorAll(s);const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+const safeColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#2f80ed';
 async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
 async function load(){try{const response=await fetch('/api/overview');if(response.status===401){window.location.replace('/login'+location.hash);return}if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');state=await response.json();render();renderAccount();renderRoute();document.body.classList.remove('auth-pending')}catch(error){toast(error.message)}}
 function renderAccount() {
@@ -23,7 +24,7 @@ function renderOverviewStats() {
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${c.color}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.slice(0,8).map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
+function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(c.name)}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');$('#audit-list').innerHTML=state.events.map(e=>`<div class="audit-row"><b>${esc(e.event_type)}</b><span><b>#${e.id}</b> ${esc(e.details)}</span><small>${new Date(e.created_at).toLocaleString('pl-PL')}</small></div>`).join('')}
 const adminReportCollator = new Intl.Collator('pl', {numeric: true, sensitivity: 'base'});
 function sortedAdminReports(reports, order) {
     const [field, direction] = order.split('-');
@@ -142,9 +143,67 @@ function createPriorityEditor(report) {
     };
     return select;
 }
-function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${r.category_color}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
-function view(name){if(['admin','ai','city'].includes(name)&&state.user?.role!=='Administrator')return;$$('.view').forEach(x=>x.classList.add('hidden'));$(`#view-${name}`).classList.remove('hidden');let names={home:'Moje zgłoszenia',reports:'Wszystkie zgłoszenia',admin:'Pulpit',ai:'Asystent AI',city:'Kontakt z miastem',detail:'Zgłoszenie'};$('#crumb').textContent=names[name];$('#title').innerHTML=name==='home'?`Dzień dobry, ${esc(state.user?.name.split(' ')[0]||'')} <span>✦</span>`:names[name];$$('nav button').forEach(x=>x.classList.toggle('active',x.dataset.view===name))}
-$$('[data-view]').forEach(x=>x.onclick=()=>{location.hash='/'+x.dataset.view});$$('[data-action="new-report"]').forEach(x=>x.onclick=reportModal);$('#status-filter')?.addEventListener('change',e=>{filter=e.target.value;render()});$('#search')?.addEventListener('input',render);
+function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(r.category_name)}</small><span class="${statusBadgeClass(r.status)}">${esc(r.status)}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
+const viewRoutes = {
+    home:'/home', admin:'/admin', 'admin-reports':'/admin/reports',
+    'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
+};
+const viewNames = {
+    home:'Moje zgłoszenia', admin:'Pulpit', 'admin-reports':'Zgłoszenia',
+    'admin-map':'Mapa miasta', 'admin-audit':'Dziennik operacji',
+    ai:'Asystent AI', city:'Kontakt z miastem', detail:'Zgłoszenie',
+};
+function view(name) {
+    if ((name.startsWith('admin') || ['ai','city'].includes(name))
+            && state.user?.role !== 'Administrator') return;
+    const changed = document.body.dataset.view !== name;
+    $$('.view').forEach(element => element.classList.add('hidden'));
+    $('#view-' + name).classList.remove('hidden');
+    document.body.dataset.view = name;
+    $('#crumb').textContent = viewNames[name];
+    $('#title').textContent = name === 'home' ? 'Dzień dobry, ' + state.user.name.split(' ')[0] : viewNames[name];
+    const active = name === 'detail'
+        ? previousSection || (state.user.role === 'Administrator' ? 'admin-reports' : 'home') : name;
+    $$('nav [data-view]').forEach(button => {
+        const selected = button.dataset.view === active;
+        button.classList.toggle('active', selected);
+        if (selected) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+    });
+    document.dispatchEvent(new CustomEvent('cityreport:viewchange', {detail:name}));
+    if (name === 'admin') refreshGeminiStatus();
+    if (changed) {
+        window.scrollTo(0, 0);
+        $('#title').tabIndex = -1;
+        $('#title').focus({preventScroll:true});
+    }
+}
+$$('[data-view]').forEach(button => button.onclick = () => { location.hash = viewRoutes[button.dataset.view]; });
+$$('[data-action="new-report"]').forEach(button => button.onclick = reportModal);
+$('#status-filter')?.addEventListener('change',event=>{filter=event.target.value;render()});
+$('#search')?.addEventListener('input',render);
+let geminiStatusRequest;
+async function refreshGeminiStatus() {
+    if (state.user?.role !== 'Administrator') return;
+    geminiStatusRequest?.abort();
+    const request = new AbortController();
+    geminiStatusRequest = request;
+    const status = $('#gemini-config-status');
+    status.textContent = 'Sprawdzanie konfiguracji serwera…';
+    try {
+        const response = await fetch('/api/ai/status', {signal:request.signal});
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (request.signal.aborted) return;
+        status.textContent = result.configured
+            ? 'Klucz jest skonfigurowany na serwerze. Dostępność usługi sprawdzisz podczas analizy zdjęcia lub rozmowy.'
+            : 'Brak klucza Gemini na serwerze. Analiza zdjęć i asystent wymagają konfiguracji przez administratora wdrożenia.';
+        status.dataset.state = result.configured ? 'configured' : 'missing';
+    } catch (error) {
+        if (!request.signal.aborted) status.textContent = 'Nie udało się sprawdzić konfiguracji Gemini.';
+    }
+}
+$('#gemini-check').addEventListener('click', refreshGeminiStatus);
 function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2500)}
 let detailRequest;
 let previousSection;
@@ -161,12 +220,17 @@ function renderRoute() {
         return;
     }
     const admin = state.user.role === 'Administrator';
-    previousSection = 'home';
-    if (admin) previousSection = cityRoute ? 'city' : route === '/ai' ? 'ai' : 'admin';
+    previousSection = admin
+        ? cityRoute ? 'city' : Object.keys(viewRoutes).find(name => name !== 'home' && viewRoutes[name] === route) || 'admin'
+        : 'home';
+    if (!cityRoute || !admin) {
+        const canonical = viewRoutes[previousSection];
+        if (route !== canonical) history.replaceState(null, '', '#' + canonical);
+    }
     view(previousSection);
-    if (previousSection === 'admin') renderAdminMap(state.reports);
+    if (previousSection === 'admin-map') renderAdminMap(state.reports);
     if (previousSection === 'city') renderCityView(cityRoute[1] || null);
-    document.title = 'CityReport — problemy w mieście';
+    document.title = viewNames[previousSection] + ' — CityReport';
 }
 async function showReport(id, signal) {
     view('detail');
@@ -176,9 +240,9 @@ async function showReport(id, signal) {
     $('#title').textContent = label;
     document.title = label + ' — CityReport';
     const back = $('#detail-back');
-    const origin = previousSection || (state.user.role === 'Administrator' ? 'admin' : 'home');
-    back.href = '#/' + origin;
-    back.textContent = {home:'← Moje zgłoszenia', admin:'← Panel obsługi', ai:'← Asystent AI',city:'← Kontakt z miastem'}[origin];
+    const origin = previousSection || (state.user.role === 'Administrator' ? 'admin-reports' : 'home');
+    back.href = '#' + viewRoutes[origin];
+    back.textContent = '← ' + viewNames[origin];
     const body = $('#detail-body');
     const feedback = $('#detail-feedback');
     const image = $('#detail-image');
@@ -261,7 +325,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
       <label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label>
       <label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
       <div class="form-wide"><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Dodaj szczegóły, które pomogą rozwiązać problem."></textarea></label>
-      <button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button></div>
+      <button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
+      <p id="photo-ai-feedback" class="photo-ai-feedback" role="status" aria-live="polite"></p></div>
     </div>
     <div class="form-location-panel">    <fieldset class="location-picker">
       <legend>Lokalizacja problemu</legend>
@@ -278,7 +343,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
       <p id="tile-error" role="status" hidden>Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</p>
       <p id="location-status" role="status"></p>
     </fieldset></div>
-    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie)</span><input type="file" accept="image/*" id="photo"></label>
+    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie; JPEG, PNG, WebP lub GIF, do 8 MB i 25 megapikseli)</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" id="photo"></label>
     <div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu"></div>
     <input type="hidden" name="photo_data"><input type="hidden" name="photo_name">
     <div class="form-actions"><p>Sugestia AI wymaga przesłania zdjęcia do Google Gemini. Zdjęcie z pustym opisem również zostanie przesłane do Gemini.</p><button class="primary submit">Wyślij zgłoszenie →</button></div>
@@ -290,6 +355,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     const photoPreviewImage = $('#photo-preview-image');
     const description = $('#description');
     const describe = $('#describe');
+    const photoFeedback = $('#photo-ai-feedback');
     const submit = form.querySelector('button.submit');
     const photoData = form.elements.photo_data;
     const photoName = form.elements.photo_name;
@@ -301,9 +367,11 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     let resolvingAddress = false;
 
     function updateButtons() {
-        describe.disabled = reading || generating || saving;
-        submit.disabled = describe.disabled || resolvingAddress;
+        const busy = reading || generating || saving;
+        describe.disabled = busy || !photoData.value;
+        submit.disabled = busy || resolvingAddress;
     }
+    updateButtons();
     description.onbeforeinput = event => {
         if (description.selectionStart === 0 && description.selectionEnd === description.value.length
                 && (event.inputType.startsWith('insert') || event.inputType.startsWith('delete'))) {
@@ -315,6 +383,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         if (suggestion !== null && description.value.trim() === suggestion) usingSuggestion = true;
     };
     photo.onchange = () => {
+        photoFeedback.textContent = '';
         const file = photo.files[0];
         photoData.value = '';
         photoName.value = '';
@@ -323,6 +392,13 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         reading = Boolean(file);
         updateButtons();
         if (!file) return;
+        if (!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024) {
+            reading = false;
+            photo.value = '';
+            photoFeedback.textContent = 'Wybierz zdjęcie JPEG, PNG, WebP lub GIF, do 8 MB.';
+            updateButtons();
+            return;
+        }
         const reader = new FileReader();
         reader.onloadend = () => {
             if (photo.files[0] !== file) return;
@@ -339,23 +415,31 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     };
     describe.onclick = async () => {
         const image = photoData.value;
-        if (!image) return toast('Najpierw wybierz zdjęcie');
+        if (!image) { photoFeedback.textContent = 'Najpierw wybierz zdjęcie.'; return; }
         generating = true;
         updateButtons();
         describe.textContent = 'AI analizuje zdjęcie…';
+        photoFeedback.textContent = 'Trwa analiza zdjęcia. Nie zamykaj formularza.';
         const originalText = description.value;
         try {
             const response = await api('/api/ai/describe', {image_data:image});
             const result = await response.json();
             if (!modal.open || !description.isConnected || photoData.value !== image) return;
-            if (!response.ok) return toast(result.error);
-            if (description.value !== originalText) return toast('Opis został zmieniony podczas analizy. Zachowano wpisany tekst.');
+            if (!response.ok) {
+                photoFeedback.textContent = result.error || 'Nie udało się przeanalizować zdjęcia.';
+                return;
+            }
+            if (description.value !== originalText) {
+                photoFeedback.textContent = 'Opis został zmieniony podczas analizy. Zachowano wpisany tekst.';
+                return;
+            }
             description.value = result.description;
             suggestion = description.value.trim();
             usingSuggestion = true;
+            photoFeedback.textContent = 'Opis gotowy. Sprawdź go i popraw przed wysłaniem zgłoszenia.';
             toast('Sugestia gotowa — możesz ją teraz zmienić');
         } catch {
-            toast('Nie udało się pobrać sugestii AI.');
+            photoFeedback.textContent = 'Nie udało się pobrać sugestii AI. Spróbuj ponownie.';
         } finally {
             generating = false;
             describe.textContent = '✦ Zaproponuj opis ze zdjęcia';

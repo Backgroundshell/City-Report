@@ -12,3 +12,11 @@
 **/.aws/**
 **/*.pem
 **/*.key
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite
+**/*.sqlite3
+**/*.dump
+**/.git
+**/.git/**

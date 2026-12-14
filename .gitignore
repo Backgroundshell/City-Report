@@ -3,8 +3,17 @@
 !/tests/test_auth.py
 !/tests/test_city.py
 !/tests/test_priorities.py
+!/tests/test_deployment.py
+!/tests/test_security.py
+!/tests/test_ci_validation.py
+!/tests/browser_checks.py
 __pycache__/
 *.pyc
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 .env
 .env.*
 !.env.example

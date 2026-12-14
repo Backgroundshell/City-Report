@@ -16,7 +16,7 @@ jobs:
   unit:
     name: Python tests and JavaScript syntax
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       DATABASE_URL: ""
       CITYREPORT_FRONTEND: ""
@@ -27,19 +27,46 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version-file: ".python-version"
           cache: pip
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: ".node-version"
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
+      - name: Check Python dependencies for known vulnerabilities
+        run: |
+          python -m pip install pip-audit==2.10.1
+          python -m pip_audit -r requirements.txt
       - name: Run SQLite regression tests
-        run: python -W ignore::ResourceWarning -m unittest discover -s tests -v
+        run: python -m unittest discover -s tests -v
       - name: Check application JavaScript
         run: find static -name '*.js' -not -path 'static/vendor/*' -print0 | xargs -0 -n 1 node --check
       - name: Validate deployment script syntax
         run: bash -n deploy/deploy.sh
+      - name: Install browser regression dependencies
+        run: |
+          python -m pip install playwright==1.60.0
+          python -m playwright install --with-deps chromium
+      - name: Run desktop and mobile interface regressions
+        env:
+          CITYREPORT_BROWSER_ARTIFACTS: ${{ runner.temp }}/cityreport-browser-checks
+        run: |
+          set -o pipefail
+          mkdir -p "$CITYREPORT_BROWSER_ARTIFACTS"
+          python tests/browser_checks.py 2>&1 | tee "$CITYREPORT_BROWSER_ARTIFACTS/test-output.log"
+      - name: Verify browser failure diagnostics and cleanup
+        env:
+          CITYREPORT_BROWSER_ARTIFACTS: ${{ runner.temp }}/cityreport-browser-checks
+        run: python docker/ci/probe_diagnostics.py
+      - name: Save browser failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cityreport-browser-checks
+          if-no-files-found: ignore
+          retention-days: 7
 
   docker:
     name: Three-container integration
@@ -56,6 +83,8 @@ jobs:
           persist-credentials: false
       - name: Validate Compose configuration
         run: docker compose config --quiet
+      - name: Verify secret and database build-context exclusions
+        run: python3 docker/verify_context.py
       - name: Validate production Compose configuration
         env:
           IMAGE_TAG: sha-${{ github.sha }}

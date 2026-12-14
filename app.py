@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -22,6 +23,7 @@ from locations import coordinates, lookup_location
 from chat_ui import reply_surface
 import city
 import priorities
+import validation
 
 ROOT = Path(__file__).parent
 DB_PATH = Path(os.getenv("CITYREPORT_DATA_DIR", ROOT)) / "cityreport.db"
@@ -29,6 +31,7 @@ STATIC = ROOT / "static"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 SESSION_SECONDS = 12 * 60 * 60
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
 CHAT_MESSAGE_LIMIT = 2000
 CHAT_HISTORY_LIMIT = 12
 PRIORITIES = priorities.VALUES
@@ -322,7 +325,7 @@ def seed_categories(connection):
 
 
 def init_db():
-    with db() as c:
+    with closing(db()) as c, c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,role TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL,color TEXT NOT NULL DEFAULT '#2f80ed');
@@ -370,7 +373,7 @@ def init_db():
                 c.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user["id"]))
 
 def rows(query, args=()):
-    with db() as c: return [dict(r) for r in c.execute(query,args).fetchall()]
+    with closing(db()) as c, c: return [dict(r) for r in c.execute(query,args).fetchall()]
 
 def overview(user):
     admin = user["role"] == "Administrator"
@@ -448,8 +451,7 @@ def gemini_chat(messages, *, max_tokens=1600, response_format=None):
 
 
 def describe_photo(image_data):
-    if not isinstance(image_data, str) or not re.fullmatch(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/]+=*", image_data):
-        raise ValueError("Wybierz zdjęcie do analizy.")
+    validation.photo(image_data)
     prompt = ("Opisz krótko problem widoczny na zdjęciu dla zgłoszenia miejskiego. "
               "Zwróć tylko rzeczowy opis po polsku, bez zgadywania lokalizacji ani danych osobowych.")
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image_data}}]
@@ -457,6 +459,32 @@ def describe_photo(image_data):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def send_static_file(self, file):
+        body = file.read_bytes()
+        content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+        if file.suffix in ('.html', '.css', '.js'):
+            content_type = {'.html':'text/html', '.css':'text/css', '.js':'application/javascript'}[file.suffix] + '; charset=utf-8'
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-cache')
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            return
+
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+        super().end_headers()
+
+    def session_cookie(self, token, max_age):
+        secure = '; Secure' if os.getenv('CITYREPORT_SECURE_COOKIES') == '1' else ''
+        return f'cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}'
+
     def send_json(self,payload,status=200,cookie=None):
         body=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store")
         if cookie: self.send_header("Set-Cookie",cookie)
@@ -477,7 +505,14 @@ class Handler(BaseHTTPRequestHandler):
         return users[0] if users else None
     def redirect(self, location):
         self.send_response(303); self.send_header("Location",location); self.send_header("Cache-Control","no-store"); self.send_header("Content-Length","0"); self.end_headers()
-    def read_json(self): return json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
+    def read_json(self):
+        lengths = self.headers.get_all('Content-Length', [])
+        if self.headers.get('Transfer-Encoding') or len(lengths) != 1 or not lengths[0].isdigit():
+            raise ValueError('Nieprawidłowa długość żądania.')
+        length = int(lengths[0])
+        if length > MAX_REQUEST_BYTES:
+            raise OverflowError('Żądanie przekracza dozwolony rozmiar 12 MB.')
+        return json.loads(self.rfile.read(length) or b'{}')
     def sign_in(self, user, status=200):
         token = secrets.token_urlsafe(32)
         with closing(db()) as c, c:
@@ -486,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
             c.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)",
                       (hashlib.sha256(token.encode()).hexdigest(), user["id"], SESSION_SECONDS))
         return self.send_json({"user": user}, status,
-                              cookie=f"cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}")
+                              cookie=self.session_cookie(token, SESSION_SECONDS))
     def do_GET(self):
         path=urlparse(self.path).path
         if path.startswith("/api/") or path in ("/", "/index.html", "/login", "/login.html"):
@@ -494,6 +529,11 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
+                if path == "/api/ai/status":
+                    if user["role"] != "Administrator":
+                        return self.send_json({"error": "Ta funkcja jest dostępna dla administratora"}, 403)
+                    return self.send_json({"configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+                                           "model": GEMINI_MODEL})
                 if path.startswith("/api/city/"):
                     if user["role"] != "Administrator":
                         return self.send_json({"error":"Ta funkcja jest dostępna dla administratora"},403)
@@ -510,12 +550,15 @@ class Handler(BaseHTTPRequestHandler):
                 if path=="/api/overview": return self.send_json(overview(user))
                 match = re.fullmatch(r"/api/reports/([0-9]{1,19})", path)
                 if match:
+                    report_id = int(match[1])
+                    if not 1 <= report_id <= 2**63 - 1:
+                        return self.send_json({'error':'Nie znaleziono zgłoszenia.'},404)
                     admin_columns = ",u.name author_name,r.description_source,r.priority,r.priority_source,r.priority_reason,r.priority_version" if user["role"] == "Administrator" else ""
                     reports = rows(f"""SELECT r.id,r.title,r.address,r.latitude,r.longitude,r.description,
                         r.photo_data,r.status,c.name category_name{admin_columns}
                         FROM reports r JOIN users u ON u.id=r.user_id LEFT JOIN categories c ON c.id=r.category_id
                         WHERE r.id=? AND (r.user_id=? OR ?='Administrator')""",
-                        (match[1], user["id"], user["role"]))
+                        (report_id, user["id"], user["role"]))
                     if reports:
                         return self.send_json(reports[0])
                     return self.send_json({"error":"Nie znaleziono zgłoszenia."},404)
@@ -529,12 +572,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
         file=(STATIC/("index.html" if path=="/" else "login.html" if path=="/login" else path.lstrip("/"))).resolve()
-        if STATIC.resolve() in file.parents and file.is_file():
-            typ={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"application/javascript; charset=utf-8",".png":"image/png"}.get(file.suffix,"application/octet-stream"); body=file.read_bytes(); self.send_response(200); self.send_header("Content-Type",typ); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-cache"); self.end_headers(); self.wfile.write(body); return
+        allowed = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.woff', '.woff2', '.ttf', '.txt'}
+        if (STATIC.resolve() in file.parents and file.is_file() and file.suffix.lower() in allowed
+                and not any(part.startswith('.') for part in file.relative_to(STATIC.resolve()).parts)):
+            return self.send_static_file(file)
         self.send_json({"error":"Nie znaleziono zasobu"},404)
     def do_POST(self):
         path=urlparse(self.path).path
         if self.headers.get_content_type() != "application/json": return self.send_json({"error":"Wymagany format JSON"},415)
+        origin = self.headers.get('Origin')
+        if origin:
+            parsed = urlparse(origin)
+            if (parsed.scheme not in ('http', 'https') or parsed.netloc.lower() != self.headers.get('Host', '').lower()
+                    or parsed.path or parsed.query or parsed.fragment or parsed.username):
+                return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
+        elif self.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+            return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
@@ -563,7 +616,10 @@ class Handler(BaseHTTPRequestHandler):
                     log_event(c, "CREATE", "user", user["id"], "Utworzono konto mieszkańca")
                 return self.sign_in(user, 201)
             if path=="/api/login":
-                email=str(data.get("email", "")).strip().lower(); password=str(data.get("password", ""))
+                email, password = data.get('email', ''), data.get('password', '')
+                if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 128:
+                    return self.send_json({'error':'Nieprawidłowy adres e-mail lub hasło'}, 401)
+                email = email.strip().lower()
                 matches=rows("SELECT id,name,email,role,password_hash FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
@@ -572,8 +628,8 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             if path=="/api/logout":
-                with db() as c: c.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(self.session_token().encode()).hexdigest(),))
-                return self.send_json({"ok":True},cookie="cityreport_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                with closing(db()) as c, c: c.execute("DELETE FROM sessions WHERE token_hash=?",(hashlib.sha256(self.session_token().encode()).hexdigest(),))
+                return self.send_json({"ok":True},cookie=self.session_cookie('', 0))
             priority_match = re.fullmatch(r"/api/reports/([0-9]{1,19})/priority", path)
             if priority_match or path in ("/api/ai/priorities/apply", "/api/ai/priorities/apply-selected"):
                 if user["role"] != "Administrator":
@@ -650,17 +706,25 @@ class Handler(BaseHTTPRequestHandler):
                     "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
             if path=="/api/ai/describe":
                 answer = describe_photo(data.get("image_data"))
-                with db() as c: log_event(c,"AI","report",None,"Wygenerowano opis zdjęcia przez Gemini API")
+                with closing(db()) as c, c: log_event(c,"AI","report",None,"Wygenerowano opis zdjęcia przez Gemini API")
                 return self.send_json({"description":answer,"model":GEMINI_MODEL})
-            with db() as c:
+            with closing(db()) as c, c:
                 if path=="/api/reports":
-                    if not all(data.get(k) for k in ["title","address","category_id"]): return self.send_json({"error":"Tytuł, adres i kategoria są wymagane"},400)
+                    title = validation.text(data, 'title', 'Tytuł', 160)
+                    address = validation.text(data, 'address', 'Adres', 250)
+                    category_id = validation.identifier(data.get('category_id'))
+                    if not c.execute('SELECT id FROM categories WHERE id=?', (category_id,)).fetchone():
+                        raise ValueError('Wybierz istniejącą kategorię.')
+                    photo_data = data.get('photo_data')
+                    if photo_data is not None and photo_data != '':
+                        validation.photo(photo_data)
+                    photo_name = validation.text(data, 'photo_name', 'Nazwa zdjęcia', 255, required=False) if data.get('photo_name') is not None else None
                     latitude, longitude = data.get("latitude"), data.get("longitude")
                     if latitude in (None, "") and longitude in (None, ""):
                         latitude, longitude = None, None
                     else:
                         latitude, longitude = coordinates(latitude, longitude)
-                    description=(data.get("description") or "").strip()
+                    description = validation.text(data, 'description', 'Opis', 6000, required=False)
                     source = data.get("description_source", "manual")
                     if source not in ("manual", "ai", "ai_edited"):
                         return self.send_json({"error":"Nieprawidłowe źródło opisu."},400)
@@ -672,8 +736,8 @@ class Handler(BaseHTTPRequestHandler):
                     cur=c.execute("""INSERT INTO reports(user_id,category_id,title,description,description_source,address,
                         latitude,longitude,status,photo_name,photo_data,created_at,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (user["id"],data["category_id"],data["title"].strip(),description,source,data["address"].strip(),
-                         latitude,longitude,"Nowe",data.get("photo_name"),data.get("photo_data"),now(),now()))
+                        (user["id"],category_id,title,description,source,address,
+                         latitude,longitude,"Nowe",photo_name,photo_data,now(),now()))
                     if generate_from_photo:
                         log_event(c,"AI","report",cur.lastrowid,"Wygenerowano sugestię opisu zdjęcia podczas tworzenia zgłoszenia")
                     log_event(c,"CREATE","report",cur.lastrowid,f"Utworzono zgłoszenie „{data['title']}”" + (" z opisem AI" if source=="ai" else ""))
@@ -683,12 +747,32 @@ class Handler(BaseHTTPRequestHandler):
                         result.update(ai_generated=source=="ai", description_source=source)
                     return self.send_json(result)
                 if path.startswith("/api/reports/") and path.endswith("/status"):
-                    report_id=int(path.split("/")[3]); status=data.get("status","Nowe"); c.execute("UPDATE reports SET status=?,updated_at=? WHERE id=?",(status,now(),report_id)); city.sync_report_status(c,report_id,status,now()); log_event(c,"UPDATE","report",report_id,f"Zmieniono status zgłoszenia na „{status}”"); return self.send_json({"ok":True})
+                    match = re.fullmatch(r'/api/reports/([0-9]{1,19})/status', path)
+                    if not match:
+                        return self.send_json({'error':'Nie znaleziono zasobu'}, 404)
+                    report_id = validation.identifier(int(match[1]))
+                    status = data.get('status')
+                    if not isinstance(status, str) or status not in ('Nowe', 'W toku', 'Rozwiązane'):
+                        raise ValueError('Wybierz poprawny status zgłoszenia.')
+                    if not c.execute('SELECT id FROM reports WHERE id=?', (report_id,)).fetchone():
+                        return self.send_json({'error':'Nie znaleziono zgłoszenia.'}, 404)
+                    c.execute('UPDATE reports SET status=?,updated_at=? WHERE id=?', (status,now(),report_id))
+                    city.sync_report_status(c,report_id,status,now())
+                    log_event(c,'UPDATE','report',report_id,f'Zmieniono status zgłoszenia na „{status}”')
+                    return self.send_json({'ok':True})
                 if path=="/api/categories":
-                    name=data.get("name","").strip(); cur=c.execute("INSERT INTO categories(name,color) VALUES(?,?)",(name,data.get("color","#2f80ed"))); log_event(c,"CREATE","category",cur.lastrowid,f"Dodano kategorię „{name}”"); return self.send_json({"ok":True})
+                    name = validation.text(data, 'name', 'Nazwa kategorii', 80)
+                    color = validation.color(data.get('color', '#2f80ed'))
+                    if c.execute('SELECT id FROM categories WHERE name=?', (name,)).fetchone():
+                        return self.send_json({'error':'Kategoria już istnieje.'}, 409)
+                    cur=c.execute('INSERT INTO categories(name,color) VALUES(?,?)',(name,color))
+                    log_event(c,'CREATE','category',cur.lastrowid,f'Dodano kategorię „{name}”')
+                    return self.send_json({'ok':True})
         except (city.CityError, priorities.PriorityError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
-        except (ValueError,sqlite3.Error) as error: return self.send_json({"error":str(error)},400)
+        except OverflowError as error: return self.send_json({'error':str(error)},413)
+        except (ValueError, UnicodeError) as error: return self.send_json({"error":str(error)},400)
+        except sqlite3.Error: return self.send_json({'error':'Nie udało się zapisać danych. Sprawdź dane i spróbuj ponownie.'},400)
         self.send_json({"error":"Nieznana operacja"},404)
     def log_message(self,*_): pass
 

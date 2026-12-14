@@ -1,0 +1,443 @@
+"""UI regression suite using a temporary SQLite database and mocked Gemini.
+
+Run separately with Python and Playwright installed. No production services change.
+"""
+import gc
+import io
+import json
+import os
+import re
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import threading
+import traceback
+import unittest
+from unittest.mock import patch
+import urllib.error
+from urllib.parse import urlsplit
+import warnings
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app
+from playwright.sync_api import expect, sync_playwright
+
+
+def image_fixture():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    pixels = b"".join(b"\0" + bytes((130, 140, 150)) * 80 for _ in range(60))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 80, 60, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+class InterfaceChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.environment = patch.dict(os.environ, {
+            "DATABASE_URL":"", "CITYREPORT_FRONTEND":"", "GEMINI_API_KEY":"browser-only-fake-key",
+            "CITYREPORT_ADMIN_PASSWORD":"CityReportAdmin123!", "CITYREPORT_RESIDENT_PASSWORD":"CityReport123!",
+        })
+        cls.environment.start()
+        cls.addClassCleanup(cls.environment.stop)
+        cls.playwright = sync_playwright().start()
+        cls.addClassCleanup(cls.playwright.stop)
+        cls.browser = cls.playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.contexts = []
+        self.errors = []
+        self.console = []
+        self.network_errors = []
+        self.server_errors = []
+        self.diagnostic_errors = []
+        self.screenshots = set()
+        warning_guard = warnings.catch_warnings(record=True)
+        self.resource_warnings = warning_guard.__enter__()
+        warnings.simplefilter('always',ResourceWarning)
+        self.addCleanup(warning_guard.__exit__,None,None,None)
+        self.addCleanup(self.finish_test)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        database = patch.object(app,'DB_PATH',Path(self.temp.name)/'browser.db')
+        database.start()
+        self.addCleanup(database.stop)
+        app.init_db()
+        self.images = []
+        self.vision_error = False
+        def provider(request, **kwargs):
+            if not request.full_url.startswith(app.GEMINI_BASE_URL):
+                raise AssertionError("Unexpected upstream request")
+            data = json.loads(request.data)
+            for message in data["messages"]:
+                if isinstance(message["content"], list):
+                    self.images.extend(part["image_url"]["url"] for part in message["content"] if part["type"] == "image_url")
+            if self.vision_error:
+                raise urllib.error.HTTPError(request.full_url, 429, "private provider detail", {}, io.BytesIO(b"private"))
+            return io.BytesIO(json.dumps({"choices":[{"message":{"content":"Uszkodzona nawierzchnia wymaga naprawy."},
+                                                     "finish_reason":"stop"}]}).encode())
+        upstream = patch.object(app.urllib.request, "urlopen", side_effect=provider)
+        upstream.start()
+        self.addCleanup(upstream.stop)
+        locations = patch.object(app, "lookup_location", return_value=[
+            {"address":"Test location", "latitude":50.07, "longitude":19.95}
+        ])
+        locations.start()
+        self.addCleanup(locations.stop)
+        owner = self
+        class FixtureServer(app.ThreadingHTTPServer):
+            daemon_threads = False
+            def handle_error(self,request,client_address):
+                owner.server_errors.append(traceback.format_exc())
+        self.server = FixtureServer(('127.0.0.1',0),app.Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.base = 'http://127.0.0.1:' + str(self.server.server_port)
+
+    def close_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=10)
+        self.assertFalse(self.thread.is_alive(),'Fixture HTTP server did not stop')
+
+    def close_context(self,context,index):
+        directory = os.getenv('CITYREPORT_BROWSER_ARTIFACTS')
+        try:
+            if directory:
+                path = Path(directory)
+                path.mkdir(parents=True, exist_ok=True)
+                stem = self._testMethodName + '-' + str(index)
+                if context.pages:
+                    try:
+                        context.pages[-1].screenshot(path=str(path / (stem + '.png')),full_page=True,timeout=5000)
+                    except Exception as error:
+                        self.diagnostic_errors.append('Screenshot: '+str(error))
+                try:
+                    context.tracing.stop(path=str(path / (stem + '.zip')))
+                except Exception as error:
+                    self.diagnostic_errors.append('Trace: '+str(error))
+        finally:
+            context.close()
+
+    def finish_test(self):
+        gc.collect()
+        leaks = [str(item.message) for item in self.resource_warnings if item.category is ResourceWarning]
+        directory = os.getenv('CITYREPORT_BROWSER_ARTIFACTS')
+        if directory:
+            path = Path(directory)
+            path.mkdir(parents=True,exist_ok=True)
+            (path/(self._testMethodName+'-errors.json')).write_text(json.dumps({
+                'page_errors':self.errors,'console':self.console,'unexpected_network':self.network_errors,
+                'server_errors':self.server_errors,'diagnostic_errors':self.diagnostic_errors,
+                'resource_warnings':leaks},indent=2),encoding='utf-8')
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.network_errors, [])
+        self.assertEqual(self.server_errors, [])
+        self.assertEqual(self.diagnostic_errors, [])
+        self.assertEqual(leaks, [])
+
+    def route_request(self,route):
+        url = urlsplit(route.request.url)
+        if url.hostname == '127.0.0.1' and url.port == self.server.server_port:
+            route.continue_()
+        elif url.hostname == 'tile.openstreetmap.org' or (url.hostname or '').endswith('.tile.openstreetmap.org'):
+            route.fulfill(body=image_fixture(),content_type='image/png')
+        else:
+            self.network_errors.append(url.scheme+'://'+url.netloc)
+            route.abort()
+
+    def capture_console(self,message):
+        text=message.text
+        for secret in ('CityReportAdmin123!','CityReport123!','BrowserResident123!','browser-only-fake-key'):
+            text=text.replace(secret,'[fixture credential]')
+        self.console.append({'type':message.type,'text':text})
+        if text.startswith('[unhandledrejection]'):
+            self.errors.append(text)
+
+    def open_page(self, width=1440, route=''):
+        mobile = width < 650
+        context = self.browser.new_context(viewport={"width":width,"height":900},
+                                           is_mobile=mobile, has_touch=mobile)
+        self.contexts.append(context)
+        self.addCleanup(self.close_context,context,len(self.contexts)-1)
+        if os.getenv('CITYREPORT_BROWSER_ARTIFACTS'):
+            context.tracing.start(screenshots=True, snapshots=True)
+        context.route('**/*',self.route_request)
+        page = context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        page.on('console',self.capture_console)
+        page.add_init_script("window.addEventListener('unhandledrejection', event => console.error('[unhandledrejection] ' + String(event.reason)));")
+        page.goto(self.base + "/login" + route)
+        return page
+
+    def login(self, role="admin", width=1440, route=""):
+        page = self.open_page(width=width,route=route)
+        page.locator("#email").fill("anna@cityreport.local" if role == "admin" else "jan@cityreport.local")
+        page.locator("#password").fill("CityReportAdmin123!" if role == "admin" else "CityReport123!")
+        page.locator("#login-submit").click()
+        expect(page.locator('body')).to_have_attribute('data-view', re.compile('.+'))
+        expect(page.locator('body')).not_to_have_class(re.compile(r'\bauth-pending\b'))
+        return page
+
+    def navigate(self, page, name):
+        toggle = page.locator("#navigation-toggle")
+        if toggle.is_visible() and toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        page.locator('nav[data-role="Administrator"] [data-view="' + name + '"]').click()
+        expect(page.locator('body')).to_have_attribute('data-view', name)
+
+    def assert_section(self, page, name):
+        expect(page.locator('#view-'+name)).to_be_visible()
+        self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)
+        self.assertTrue(page.locator("#view-" + name).is_visible())
+        expect(page).to_have_title({
+            "admin":"Pulpit", "admin-reports":"Zgłoszenia",
+            "admin-map":"Mapa miasta", "admin-audit":"Dziennik operacji",
+        }[name] + " — CityReport")
+        for other in ("admin", "admin-reports", "admin-map", "admin-audit"):
+            self.assertEqual(page.locator("#view-" + other).is_visible(), other == name)
+        self.assertEqual(page.locator('nav [aria-current="page"]').get_attribute("data-view"), name)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.viewport_size["width"])
+        directory = os.getenv("CITYREPORT_SCREENSHOT_DIR")
+        key = (name, page.viewport_size["width"])
+        if directory and key not in self.screenshots:
+            path = Path(directory)
+            path.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(path / (name + "-" + str(key[1]) + ".png")), full_page=True)
+            self.screenshots.add(key)
+
+    def test_admin_views_history_refresh_and_map_layout(self):
+        for width in (320, 390, 1440):
+            with self.subTest(width=width):
+                page = self.login(width=width)
+                for name, route in (("admin","/admin"), ("admin-reports","/admin/reports"),
+                                    ("admin-map","/admin/map"), ("admin-audit","/admin/audit")):
+                    self.navigate(page, name)
+                    self.assert_section(page, name)
+                    self.assertEqual(page.evaluate("location.hash"), "#" + route)
+                    page.reload()
+                    expect(page.locator('body')).to_have_attribute('data-view', name)
+                    self.assert_section(page, name)
+                page.go_back()
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-map')
+                self.assert_section(page, "admin-map")
+                self.assertGreater(page.locator("#admin-map").bounding_box()["width"], 200)
+                page.go_back()
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-reports')
+                self.assert_section(page, "admin-reports")
+                page.go_forward()
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-map')
+                self.assert_section(page, "admin-map")
+                self.navigate(page, "admin")
+                page.locator('#view-admin [data-view="admin-reports"]').click()
+                expect(page.locator('body')).to_have_attribute('data-view', 'admin-reports')
+                self.assert_section(page, "admin-reports")
+
+    def test_login_preserves_administrator_deep_link(self):
+        page = self.login(route="#/admin/audit")
+        self.assert_section(page, "admin-audit")
+
+    def test_resident_cannot_open_administrator_views(self):
+        page = self.login(role="resident", width=390)
+        for route in ("/admin", "/admin/reports", "/admin/map", "/admin/audit", "/city", "/ai"):
+            page.goto(self.base + "/#" + route)
+            expect(page.locator('body')).to_have_attribute('data-view', 'home')
+            self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)
+            self.assertEqual(page.evaluate("location.hash"), "#/home")
+            self.assertTrue(page.locator('nav[data-role="Administrator"]').is_hidden())
+        self.assertEqual(page.request.get(self.base + "/api/ai/status").status, 403)
+
+    def test_report_card_mouse_touch_keyboard_and_independent_button(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                page = self.login(role="resident", width=width)
+                card = page.locator("#recent .report-card").first
+                href = card.locator(".report-card-link").get_attribute("href")
+                self.activate_card_body(page,card)
+                page.wait_for_selector("#detail-description")
+                self.assertEqual(page.evaluate("location.hash"), href)
+                page.go_back()
+                expect(page.locator('body')).to_have_attribute('data-view', 'home')
+                card.locator(".report-card-link").focus()
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#detail-description")
+                self.assertEqual(page.evaluate("location.hash"), href)
+                page.go_back()
+                expect(page.locator('body')).to_have_attribute('data-view', 'home')
+                card.evaluate("""card => {
+                    const button = document.createElement('button');
+                    button.textContent = 'Independent action';
+                    button.onclick = () => window.independentClicks = (window.independentClicks || 0) + 1;
+                    card.append(button);
+                }""")
+                card.get_by_role("button", name="Independent action").click()
+                self.assertEqual(page.evaluate("window.independentClicks"), 1)
+                self.assertEqual(page.evaluate("location.hash"), "#/home")
+                card.get_by_role("button", name="Independent action").focus()
+                page.keyboard.press("Enter")
+                self.assertEqual(page.evaluate("window.independentClicks"), 2)
+                self.assertEqual(page.evaluate("location.hash"), "#/home")
+
+    def activate_card_body(self,page,card):
+        page.evaluate('() => document.fonts.ready')
+        description=card.locator('p')
+        description.scroll_into_view_if_needed()
+        point=description.bounding_box()
+        bounds=card.bounding_box()
+        position={'x':point['x']-bounds['x']+min(10,point['width']/2),
+                  'y':point['y']-bounds['y']+point['height']/2}
+        if page.viewport_size['width'] < 650:
+            card.tap(position=position)
+        else:
+            card.click(position=position)
+
+    def test_report_card_body_activation_when_initially_below_viewport(self):
+        for width in (390,1440):
+            with self.subTest(width=width):
+                page=self.login(role='resident',width=width)
+                page.set_viewport_size({'width':width,'height':300})
+                card=page.locator('#recent .report-card').last
+                href=card.locator('.report-card-link').get_attribute('href')
+                self.assertGreater(card.locator('p').bounding_box()['y'],300)
+                self.activate_card_body(page,card)
+                expect(page.locator('#detail-description')).to_be_visible()
+                self.assertEqual(page.evaluate('location.hash'),href)
+
+    def test_keyboard_link_focus_survives_route_settle(self):
+        page=self.login(role='resident',width=1440)
+        href=page.locator('#recent .report-card-link').first.get_attribute('href')
+        page.goto(self.base+'/'+href)
+        expect(page.locator('#detail-description')).to_be_visible()
+        focus=page.evaluate("""() => new Promise(resolve => {
+            window.addEventListener('hashchange', () => {
+                const link=document.querySelector('#recent .report-card-link');
+                link.focus();
+                requestAnimationFrame(() => resolve({
+                    retained:document.activeElement===link,
+                    active:document.activeElement.id || document.activeElement.tagName
+                }));
+            }, {once:true});
+            location.hash='/home';
+        })""")
+        self.assertTrue(focus['retained'],f"Route callback stole link focus: {focus['active']}")
+        page.keyboard.press('Enter')
+        expect(page.locator('#detail-description')).to_be_visible()
+        self.assertEqual(page.evaluate('location.hash'),href)
+
+    def test_photo_upload_suggestion_and_submission(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                page = self.login(role="resident", width=width)
+                page.locator("#my-report-button").click()
+                page.locator('input[name="title"]').fill("Browser photo regression")
+                page.locator("#photo").set_input_files({"name":"fixture.png", "mimeType":"image/png",
+                                                       "buffer":image_fixture()})
+                expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
+                encoded = page.locator('[name="photo_data"]').input_value()
+                page.locator("#describe").click()
+                expect(page.locator('#description')).to_have_value(re.compile('.+'))
+                self.assertEqual(page.locator("#description").input_value(), "Uszkodzona nawierzchnia wymaga naprawy.")
+                self.assertEqual(self.images[-1], encoded)
+                page.locator("#location-map").click(position={"x":100,"y":100})
+                expect(page.locator('#location-address')).to_have_value(re.compile('.+'))
+                page.locator("#modal .submit").click()
+                page.wait_for_selector("#detail-description")
+                self.assertEqual(page.locator("#detail-description").inner_text(), "Uszkodzona nawierzchnia wymaga naprawy.")
+                self.assertEqual(page.locator("#detail-image").get_attribute("src"), encoded)
+                expect(page.locator('#detail-image')).to_have_js_property('complete', True)
+                self.assertGreater(page.locator("#detail-image").evaluate("(image) => image.naturalWidth"), 0)
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+
+    def test_failed_photo_analysis_keeps_draft_and_displays_error(self):
+        page = self.login(role="resident", width=390)
+        page.locator("#my-report-button").click()
+        page.locator("#description").fill("Preserve my description")
+        page.locator("#photo").set_input_files({"name":"fixture.png", "mimeType":"image/png",
+                                               "buffer":image_fixture()})
+        expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
+        self.vision_error = True
+        try:
+            page.locator("#describe").click()
+            expect(page.locator('#photo-ai-feedback')).to_contain_text('Gemini')
+            self.assertEqual(page.locator("#description").input_value(), "Preserve my description")
+            self.assertTrue(page.locator("#photo-preview").is_visible())
+            self.assertTrue(page.locator("#modal").is_visible())
+        finally:
+            self.vision_error = False
+
+    def test_registration_on_phone_and_desktop(self):
+        for width in (390,1440):
+            with self.subTest(width=width):
+                page = self.open_page(width=width)
+                page.locator('#auth-switch').click()
+                page.locator('#register-name').fill("O'Reilly Test Resident")
+                page.locator('#register-email').fill('browser-'+str(width)+'@example.com')
+                page.locator('#register-password').fill('BrowserResident123!')
+                page.locator('#register-confirm').fill('BrowserResident123!')
+                self.assertEqual(page.locator('[data-password-rule].met').count(),5)
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                page.locator('#register-submit').click()
+                expect(page.locator('body')).to_have_attribute('data-view','home')
+                expect(page.locator('#recent')).to_contain_text('Nie masz jeszcze zgłoszeń')
+                self.assertTrue(page.locator('nav[data-role="Administrator"]').is_hidden())
+                toggle = page.locator('#navigation-toggle')
+                if toggle.is_visible() and toggle.get_attribute('aria-expanded') != 'true':
+                    toggle.click()
+                page.locator('#logout').click()
+                expect(page.locator('#login-form')).to_be_visible()
+
+    def test_report_text_and_invalid_category_colors_render_as_data(self):
+        page = self.login(role='resident',width=390)
+        def overview(route):
+            response = route.fetch()
+            data = response.json()
+            for report in data['reports']:
+                report['title'] = "Resident's <em>literal title</em>"
+                report['description'] = '<em>Literal description</em>'
+                report['category_color'] = 'invalid-color'
+            for category in data['categories']:
+                category['color'] = 'invalid-color'
+            route.fulfill(response=response,json=data)
+        page.route('**/api/overview',overview)
+        page.reload()
+        expect(page.locator('body')).to_have_attribute('data-view','home')
+        card = page.locator('#recent .report-card').first
+        expect(card.locator('h3')).to_have_text("Resident's <em>literal title</em>")
+        self.assertEqual(card.locator('em').count(),0)
+        self.assertEqual(card.locator('.category-dot').get_attribute('style'),'background:#2f80ed')
+
+    def test_invalid_upload_is_rejected_without_losing_description(self):
+        page = self.login(role='resident',width=390)
+        page.locator('#my-report-button').click()
+        page.locator('#description').fill('Preserve this draft')
+        page.locator('#photo').set_input_files({'name':'text.svg','mimeType':'image/svg+xml',
+                                               'buffer':b'<svg xmlns="http://www.w3.org/2000/svg"/>'})
+        expect(page.locator('#photo-ai-feedback')).to_contain_text('JPEG, PNG, WebP lub GIF')
+        expect(page.locator('#photo-preview')).to_be_hidden()
+        expect(page.locator('#description')).to_have_value('Preserve this draft')
+        expect(page.locator('#describe')).to_be_disabled()
+
+    def test_missing_gemini_key_is_visible_and_photo_failure_preserves_draft(self):
+        with patch.dict(os.environ,{'GEMINI_API_KEY':''}):
+            admin = self.login()
+            expect(admin.locator('#gemini-config-status')).to_contain_text('Brak klucza Gemini')
+            resident = self.login(role='resident',width=390)
+            resident.locator('#my-report-button').click()
+            resident.locator('#description').fill('Draft with missing key')
+            resident.locator('#photo').set_input_files({'name':'fixture.png','mimeType':'image/png',
+                                                       'buffer':image_fixture()})
+            expect(resident.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
+            before = len(self.images)
+            resident.locator('#describe').click()
+            expect(resident.locator('#photo-ai-feedback')).to_contain_text('GEMINI_API_KEY')
+            expect(resident.locator('#description')).to_have_value('Draft with missing key')
+            expect(resident.locator('#photo-preview')).to_be_visible()
+            self.assertEqual(len(self.images),before)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
