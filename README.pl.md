@@ -55,10 +55,10 @@ docker compose down
 Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomienia z budowaniem. Aby uruchomić istniejące testy regresji SQLite w obrazie backendu z PowerShell, wyłącz dla procesu testowego połączenie PostgreSQL i przekazywanie HTML do frontendu.
 
 ```powershell
-docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
+docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -W ignore::ResourceWarning -m unittest discover -s tests
 ```
 
-Zestaw SQLite zawiera 70 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 80 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 70 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 80 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Pierwsze zadanie wykonuje też sześć regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -118,17 +118,17 @@ Struktura stron nawiązuje do [szablonu Themesberg Figma Admin Dashboard](https:
 
 Układ na komputerze ma stały pasek boczny z ikonami sekcji, licznikiem zgłoszeń i skrótami do pulpitu, zgłoszeń, mapy, korespondencji miejskiej, asystenta oraz historii operacji. Przyklejony nagłówek zawiera logo **CR** 32 × 32 px, wyszukiwarkę zgłoszeń, profil i wylogowanie. Wyszukiwarka obejmuje tylko zgłoszenia widoczne dla zalogowanego użytkownika i otwiera ich szczegóły. Na telefonie jest ukryta. Wyszukiwanie i filtrowanie statusów administratora pozostaje dostępne w panelu zgłoszeń na telefonie.
 
-Pulpit administratora rozpoczyna dostępny wykres aktywności z ostatnich 14 lokalnych dni kalendarzowych oraz lista pięciu najnowszych zgłoszeń. Oba elementy korzystają z rzeczywistych rekordów. Dni bez zgłoszeń mają wartość zero. Cztery karty podsumowania pokazują liczbę zgłoszeń i statusów. Panel zgłoszeń zawiera wyszukiwanie po tytule, adresie, numerze i kategorii, filtr statusu, dotychczasowe sortowanie oraz edycję statusu i priorytetu. Dalej znajdują się mapa i podsumowanie kategorii w dwóch kolumnach oraz historia operacji.
+Nawigacja administratora otwiera cztery niezależne widoki. **Pulpit** używa `#/admin` i pokazuje wykres z 14 dni, ostatnie zgłoszenia, podsumowania statusów oraz wskaźnik konfiguracji Gemini dostępny tylko dla administratora. **Zgłoszenia** używają `#/admin/reports` i zawierają tabelę, filtry, sortowanie, edycję statusów i priorytetów oraz kategorie. **Mapa miasta** używa `#/admin/map` i zawiera mapę z kontrolkami. **Dziennik operacji** używa `#/admin/audit` i pokazuje ostatnie 50 wpisów zwróconych przez backend. Widoczny jest tylko wybrany widok. Linki zmieniają trasę i nie służą do przewijania strony.
 
-Strona mieszkańca zaczyna się od podsumowań i listy zgłoszeń, z poradnikiem i przyciskiem zgłoszenia obok. Szczegóły oddzielają opis i dokumentację zdjęciową od bocznego panelu informacji o sprawie. Formularz zgłoszenia grupuje opis problemu, lokalizację i zdjęcie oraz ma oddzielną stopkę z działaniem. Korespondencja miejska korzysta ze wspólnego panelu listy spraw i rozmowy. Asystent ma boczny panel pytań i obszar rozmowy z polem wiadomości. Logowanie ma wyśrodkowaną kartę.
+Strona mieszkańca zaczyna się od podsumowań i listy zgłoszeń, z poradnikiem i przyciskiem zgłoszenia obok. Cała karta zgłoszenia jest natywnym linkiem do szczegółów, obsługującym mysz, dotyk, klawisz Enter i standardowe zachowanie linków. Niezależne przyciski, pola i inne linki wewnątrz karty zachowują własne działania. Szczegóły oddzielają opis i dokumentację zdjęciową od bocznego panelu informacji o sprawie. Formularz zgłoszenia grupuje opis problemu, lokalizację i zdjęcie oraz ma oddzielną stopkę z działaniem. Korespondencja miejska korzysta ze wspólnego panelu listy spraw i rozmowy. Asystent ma boczny panel pytań i obszar rozmowy z polem wiadomości. Logowanie ma wyśrodkowaną kartę.
 
-Przy szerokości do 1050 px **Menu** rozwija sekcje i opcje konta. Enter i Spacja aktywują przycisk. Escape zamyka menu i przywraca fokus. Wybranie sekcji lub otwarcie formularza również zamyka menu. Skróty do zgłoszeń, mapy i historii przenoszą do odpowiedniego panelu pulpitu i ustawiają fokus na jego nagłówku.
+Przy szerokości do 1050 px **Menu** rozwija sekcje i opcje konta. Enter i Spacja aktywują przycisk. Escape zamyka menu i przywraca fokus. Wybranie sekcji lub otwarcie formularza również zamyka menu. Trasy obsługują odświeżanie, przyciski wstecz/dalej, linki bezpośrednie i powrót po logowaniu. Aktywna pozycja menu oraz główny nagłówek aktualizują się razem. Mieszkańcy nie mogą otwierać widoków administratora.
 
 ## Układ responsywny
 
 Szerokość treści na szerokich monitorach jest ograniczona do 1800 px. Na mniejszych ekranach panele pulpitu, lista spraw, asystent i szczegóły ustawiają się pionowo. Przy szerokości do 650 px karty podsumowania tworzą dwie kolumny, a wiersze zgłoszeń administratora zmieniają się w karty z etykietami i widoczną edycją statusu oraz priorytetu. Formularze mają jedną kolumnę, pola używają tekstu 16 px, a główne działania na telefonie mają wysokość co najmniej 44 px. Kategorie przewijają się wewnątrz panelu. Długie okna formularzy przewijają własną treść i blokują przewijanie tła.
 
-Sprawdź szerokości 320, 390, 768, 1024 i 1440 px. Sprawdź obie role, każdą sekcję administratora, szczegóły, formularz mieszkańca, nową sprawę miejską i logowanie. Strona nie powinna przewijać się poziomo. Sprawdź wyszukiwanie, brak wyników, filtr statusu, sortowanie, zapis statusu i aktualizację podsumowań. Sprawdź skróty boczne, klawiaturę, Escape i przywracanie fokusu. Preferencja ograniczonego ruchu wyłącza przejścia.
+Sprawdź szerokości 320, 390, 768, 1024 i 1440 px. Sprawdź obie role, każdą sekcję administratora, szczegóły, formularz mieszkańca, nową sprawę miejską i logowanie. Strona nie powinna przewijać się poziomo. Sprawdź wyszukiwanie, brak wyników, filtr statusu, sortowanie, zapis statusu i aktualizację podsumowań. Sprawdź każdą niezależną trasę administratora, linki bezpośrednie, odświeżanie, przyciski wstecz/dalej, klawiaturę, Escape i przywracanie fokusu. Preferencja ograniczonego ruchu wyłącza przejścia.
 
 ## Kategorie
 
@@ -234,7 +234,7 @@ Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. 
 
 Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
 
-Lokalne środowisko deweloperskie tworzy poniższe konta demonstracyjne. Publiczne pliki HTML i JavaScript logowania nie wyświetlają ani nie uzupełniają już ich haseł. Usunięcie tych kontrolek nie usuwa ani nie wyłącza kont.
+Lokalne środowisko deweloperskie tworzy poniższe konta demonstracyjne. Publiczne pliki HTML i JavaScript logowania nie wyświetlają ani nie uzupełniają ich adresów e-mail ani haseł. Pole adresu używa ogólnego przykładu. Usunięcie tych podpowiedzi nie usuwa ani nie wyłącza kont.
 
 | Rola | E-mail | Hasło |
 | --- | --- | --- |
@@ -246,6 +246,27 @@ Wpisz dane ręcznie na stronie logowania. Mieszkaniec widzi własne zgłoszenia,
 Hasła są przechowywane jako skróty PBKDF2, a sesje korzystają z ciasteczek HttpOnly. Przy pierwszym uruchomieniu tej wersji hasła zostaną dodane do istniejących kont demonstracyjnych bez usuwania zgłoszeń. Przed tym uruchomieniem można ustawić własne hasła przez `CITYREPORT_RESIDENT_PASSWORD` i `CITYREPORT_ADMIN_PASSWORD`; późniejsze zmiany tych zmiennych nie nadpisują zapisanych haseł. Przed pierwszą inicjalizacją produkcji ustaw unikalne hasła. Domyślne dane pozostają opisane tutaj wyłącznie na potrzeby lokalnego środowiska deweloperskiego.
 
 ## Czat i analiza zdjęć w Gemini
+
+Klucz produkcyjny musi pozostać po stronie serwera w ignorowanym pliku `.env.production`. Po przeglądzie i zatwierdzeniu wpisz go prywatnie w interaktywnym terminalu SSH na serwerze za pomocą poniższego skryptu. Zachowuje hasła bazy i ustawienia wydania, atomowo zapisuje plik z uprawnieniami `0600` i nie restartuje ani nie wdraża kontenerów. Nie przekazuj klucza jako argumentu polecenia ani nie umieszczaj go w plikach frontendu lub GitHub.
+
+```bash
+python3 deploy/configure_gemini.py
+```
+
+Opcjonalne `--env-file` wskazuje inny prywatny plik środowiska, a `--model` zmienia model. Sama edycja pliku nie aktualizuje działającego kontenera. Po wdrożeniu zatwierdzonego wydania zastosuj konfigurację z jego tagiem SHA, zachowując usługę bazy i wolumen.
+
+```bash
+export IMAGE_TAG="$(cat .deployed-image-tag)"
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml up --detach --no-deps --force-recreate --no-build --pull never --wait backend
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml exec -T backend python dev.py check-gemini
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml exec -T backend python dev.py check-gemini-photo
+```
+
+Sprawdzenia tekstu i zdjęcia wykonują rzeczywiste żądania Gemini, ale nie tworzą zgłoszeń. Test zdjęcia domyślnie używa poprawnego wbudowanego PNG. Do weryfikacji treści obrazu podaj `--image /ścieżka/do/zdjęcia.jpg` ze zdjęciem dostępnym wewnątrz kontenera backendu. Obraz zostanie przesłany do Gemini. Wskaźnik konfiguracji potwierdza tylko obecność klucza i nie dowodzi poprawności klucza, uprawnień modelu, limitów ani dostępu do sieci.
+
+Administratorzy mogą sprawdzić `GET /api/ai/status`, który zwraca jedynie flagę konfiguracji i model. Nigdy nie zwraca klucza, a mieszkaniec otrzymuje HTTP 403. Pulpit wyświetla ten stan. Błędy analizy zdjęcia pozostają widoczne w formularzu z zachowaniem opisu roboczego i wybranego zdjęcia.
+
+Aktywacja produkcji i rzeczywista weryfikacja dostawcy czekają na prywatne wpisanie klucza po zatwierdzeniu. Automatyczne regresje zdjęć używają atrapy dostawcy i sprawdzają przekazanie obrazu, wygenerowany opis, zapis fotografii oraz obsługę błędów bez kontaktowania się z Google.
 
 Czat administratora, propozycje priorytetów, analiza podobieństw i opisy zdjęć korzystają z jednego modelu Google Gemini. Domyślny model to `gemini-3.5-flash-lite`. Aby wybrać inny model Gemini obsługujący obrazy i odpowiedzi zgodne ze schematem, ustaw `GEMINI_MODEL` przed uruchomieniem CityReport. Backend korzysta z [API Gemini zgodnego z OpenAI](https://ai.google.dev/gemini-api/docs/openai).
 
@@ -285,6 +306,18 @@ W trybie podobieństwa model wybiera wyłącznie powiązane nierozwiązane zgło
 Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekstowych, bez wymuszania JSON Schema. Jeśli model opakuje tekst w JSON, backend odczytuje odpowiedź tekstową z tego opakowania. Podstawowy Markdown w zwykłych odpowiedziach (tabele, pogrubienia, kursywa, nagłówki, listy, cytaty, kod i linki) jest wyświetlany przez lokalny renderer DOM bez dodatkowych zależności. Szerokie tabele i kod można przewijać poziomo. Surowy HTML pozostaje tekstem, obrazy nie są ładowane, a linki dopuszczają tylko HTTP, HTTPS i pocztę. Wiadomości użytkownika pozostają zwykłym tekstem. Dane analizy pozostają w historii jako czytelny tekst, więc można o nie dopytać. Błędy połączenia, limitu zapytań i autoryzacji Gemini zwracają polskie komunikaty (HTTP 503) bez treści błędów serwera i kluczy. Wygaśnięcie sesji aplikacji (HTTP 401) kieruje do logowania.
 
 ## Weryfikacja
+
+Pełny zestaw regresji zawiera 80 testów Python i sześć testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski oraz sukces i błąd opisu zdjęcia.
+
+W środowisku Python 3.13 zainstaluj i uruchom testy przeglądarkowe osobno.
+
+```powershell
+python -m pip install playwright==1.60.0
+python -m playwright install chromium
+python tests/browser_checks.py
+```
+
+CI instaluje również zależności systemowe Chromium. Opcjonalna zmienna `CITYREPORT_SCREENSHOT_DIR` zapisuje zrzuty widoków administratora z syntetycznych danych do przeglądu.
 
 Testy uprawnień, aktualności kontekstu i obsługi błędów można uruchomić bez połączenia z modelem. Obejmują m.in. błędny JSON, brakujące wyniki, nieznane numery zgłoszeń, wszystkie priorytety, pustą listę i błędy autoryzacji.
 

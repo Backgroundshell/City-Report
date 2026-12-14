@@ -494,6 +494,11 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
+                if path == "/api/ai/status":
+                    if user["role"] != "Administrator":
+                        return self.send_json({"error": "Ta funkcja jest dostępna dla administratora"}, 403)
+                    return self.send_json({"configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+                                           "model": GEMINI_MODEL})
                 if path.startswith("/api/city/"):
                     if user["role"] != "Administrator":
                         return self.send_json({"error":"Ta funkcja jest dostępna dla administratora"},403)

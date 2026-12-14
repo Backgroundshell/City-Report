@@ -40,6 +40,12 @@ jobs:
         run: find static -name '*.js' -not -path 'static/vendor/*' -print0 | xargs -0 -n 1 node --check
       - name: Validate deployment script syntax
         run: bash -n deploy/deploy.sh
+      - name: Install browser regression dependencies
+        run: |
+          python -m pip install playwright==1.60.0
+          python -m playwright install --with-deps chromium
+      - name: Run desktop and mobile interface regressions
+        run: python tests/browser_checks.py
 
   docker:
     name: Three-container integration

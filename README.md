@@ -55,10 +55,10 @@ docker compose down
 Rebuild after source or configuration changes using the startup command above. To run the existing SQLite regression suite inside the backend image from PowerShell, disable the PostgreSQL connection and frontend delegation for that test process.
 
 ```powershell
-docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
+docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -W ignore::ResourceWarning -m unittest discover -s tests
 ```
 
-The SQLite suite has 70 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 80 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 70 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 80 SQLite regression tests and Node.js 24 to check application JavaScript syntax. The first job also runs six Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -118,17 +118,17 @@ The page structure follows the [Themesberg Figma Admin Dashboard template](https
 
 The desktop shell has a fixed sidebar with section icons, a report count, and links to the dashboard, reports, map, city correspondence, assistant, and audit history. The sticky header contains the 32 × 32 px **CR** logo, report search, account profile, and logout. Search covers only reports visible to the signed-in user and opens report details. It is hidden on phones. Administrator report search and status filtering remain available in the report workspace on phones.
 
-The administrator dashboard starts with an accessible activity chart for the last 14 local calendar days and a list of the five latest reports. Both use actual report records. Zero days remain zero. Four summary cards show report totals and status counts. The report workspace includes title/address/number/category search, a status filter, existing sorting, and editable status and priority controls. The map and category summary follow in two columns, followed by audit history.
+Administrator navigation opens four independent views. **Pulpit** uses `#/admin` and shows the 14-day activity chart, recent reports, status summaries, and an administrator-only Gemini configuration indicator. **Zgłoszenia** uses `#/admin/reports` and contains the report table, filters, sorting, status and priority editors, and categories. **Mapa miasta** uses `#/admin/map` and contains the map and its controls. **Dziennik operacji** uses `#/admin/audit` and displays the latest 50 audit records returned by the backend. Only the selected view is visible. These links change routes and never navigate by scrolling.
 
-The resident page puts status summaries and the report list first, with a guide and submission button alongside. Report details separate the description and photo documentation from a case information sidebar. Submission forms group problem details, location, and photo upload with a separate action footer. City correspondence uses a combined inbox and conversation panel. The assistant has a prompt sidebar and a conversation area with its own composer. Sign-in uses a centered card.
+The resident page puts status summaries and the report list first, with a guide and submission button alongside. Each entire report card is a native link to its details, supporting mouse, touchscreen, keyboard Enter, and normal link behavior. Independent buttons, inputs, and other links inside a card retain their own actions. Report details separate the description and photo documentation from a case information sidebar. Submission forms group problem details, location, and photo upload with a separate action footer. City correspondence uses a combined inbox and conversation panel. The assistant has a prompt sidebar and a conversation area with its own composer. Sign-in uses a centered card.
 
-At widths up to 1050 px, **Menu** expands section links and account controls. Enter and Space activate it. Escape closes it and restores focus. Choosing a section or opening the report form also closes it. Sidebar shortcuts to reports, map, and audit history navigate to the corresponding dashboard panel and focus its heading.
+At widths up to 1050 px, **Menu** expands section links and account controls. Enter and Space activate it. Escape closes it and restores focus. Choosing a section or opening the report form also closes it. Routes support refresh, browser back/forward, direct links, and return after login. The selected sidebar item and main heading update together. Residents cannot open administrator views.
 
 ## Responsive layout
 
 Content is limited to 1800 px on wide monitors. Smaller screens stack the dashboard panels, inbox, assistant, and case details. At widths up to 650 px, summary cards form two columns and administrator report rows become labeled cards with visible status and priority controls. Forms use one column, inputs use 16 px text, and principal mobile actions are at least 44 px tall. Categories scroll within their panel. Long dialogs scroll internally and lock background scrolling.
 
-Verify at 320, 390, 768, 1024, and 1440 px. Check both account roles, each administrator section, report details, resident submission, city compose, and sign-in. Confirm there is no horizontal page overflow. Check report search, empty search results, status filtering, sorting, status save, and summary updates. Check sidebar shortcuts, keyboard navigation, Escape, and focus restoration. Reduced-motion preferences disable transitions.
+Verify at 320, 390, 768, 1024, and 1440 px. Check both account roles, each administrator section, report details, resident submission, city compose, and sign-in. Confirm there is no horizontal page overflow. Check report search, empty search results, status filtering, sorting, status save, and summary updates. Check each independent administrator route, direct links, refresh, browser back/forward, keyboard navigation, Escape, and focus restoration. Reduced-motion preferences disable transitions.
 
 ## Categories
 
@@ -234,7 +234,7 @@ The public `POST /api/register` endpoint accepts `name`, `email`, and `password`
 
 Verify registration on desktop and at 320–390 px. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
 
-Local development seeds these demo accounts. Public login HTML and JavaScript no longer display or prefill their passwords. Removing those controls does not remove or disable the accounts.
+Local development seeds these demo accounts. Public login HTML and JavaScript do not display or prefill their email addresses or passwords. The email field uses a generic example. Removing these hints does not remove or disable the accounts.
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -246,6 +246,27 @@ Enter credentials manually on the login page. Residents see their own reports, a
 Passwords use PBKDF2 hashes and sessions use HttpOnly cookies. Startup adds passwords to existing demo accounts and preserves their reports. Before the first initialization of demo passwords, you can set `CITYREPORT_RESIDENT_PASSWORD` and `CITYREPORT_ADMIN_PASSWORD`. Changing those variables later does not overwrite saved passwords. Use unique production passwords before first initialization. Default credentials remain documented here for local development only.
 
 ## Gemini chat and photo analysis
+
+The production key must remain server-side in the ignored `.env.production` file. After review and approval, enter it privately in an interactive SSH terminal on the server using the helper below. It preserves database passwords and release settings, atomically writes the environment file with permissions `0600`, and does not restart or deploy containers. Never pass the key as a command argument or put it in frontend files or GitHub.
+
+```bash
+python3 deploy/configure_gemini.py
+```
+
+An optional `--env-file` selects another private environment file, and `--model` changes the model. Updating the file alone does not update the running container. After the approved release is deployed, apply it using that deployed SHA tag, preserving the database service and volume.
+
+```bash
+export IMAGE_TAG="$(cat .deployed-image-tag)"
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml up --detach --no-deps --force-recreate --no-build --pull never --wait backend
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml exec -T backend python dev.py check-gemini
+docker compose --project-name cityreport-production --env-file .env.production -f compose.production.yaml exec -T backend python dev.py check-gemini-photo
+```
+
+The text and photo checks make live Gemini requests but create no reports. The photo check uses a built-in valid test PNG by default. For meaningful image-content verification, pass `--image /path/to/photo.jpg` with a photo available inside the backend container. This sends that image to Gemini. A configured key indicator confirms presence only and cannot establish that the key, model permissions, quota, and outbound network are working.
+
+Administrators can check `GET /api/ai/status`, which returns only a configuration flag and the model. It never returns the key, and residents receive HTTP 403. The dashboard displays this status. Photo-analysis failures remain visible inside the submission form while preserving the draft and selected photograph.
+
+Production activation and live provider verification remain pending until the key is entered privately after approval. Automated photo regressions mock the provider and verify image forwarding, generated descriptions, stored photographs, and failure handling without contacting Google.
 
 Administrator chat, priority suggestions, similarity analysis and photo descriptions use one Google Gemini model. The default model is `gemini-3.5-flash-lite`. To select another Gemini model that supports image input and structured output, set `GEMINI_MODEL` before starting CityReport. The backend calls Google's [OpenAI-compatible Gemini API](https://ai.google.dev/gemini-api/docs/openai).
 
@@ -285,6 +306,18 @@ Similarity analysis uses unresolved reports and must be supported by their descr
 Ordinary questions and prompts return text without a required JSON Schema. The backend unwraps JSON-wrapped text before rendering. The local DOM renderer supports Markdown tables, emphasis, headings, lists, quotes, code, and links without extra dependencies. Wide tables and code scroll horizontally. Raw HTML appears as text, images are not loaded, and links are restricted to HTTP, HTTPS, and email. User messages stay plain text. Analysis results stay in conversation history as readable text for follow-up questions. Gemini connection, quota, and authentication failures return Polish messages (HTTP 503) without exposing upstream error bodies or API keys. An expired app session (HTTP 401) returns the user to sign-in.
 
 ## Verification
+
+The complete regression set contains 80 Python tests and six browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, and photo description success/failure.
+
+In a Python 3.13 environment, install and run the browser checks separately.
+
+```powershell
+python -m pip install playwright==1.60.0
+python -m playwright install chromium
+python tests/browser_checks.py
+```
+
+CI installs Chromium system dependencies as well. Optional `CITYREPORT_SCREENSHOT_DIR` saves administrator-view screenshots from the synthetic browser fixtures for review.
 
 Run the tests for permissions, context freshness and error handling without a live model. They cover malformed JSON, missing results, unknown report IDs, all priority levels, empty results and authorization failures.
 

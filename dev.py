@@ -1,9 +1,12 @@
 """Local development commands for CityReport."""
 
 import argparse
+import base64
+import mimetypes
 import os
 import sqlite3
 import sys
+from pathlib import Path
 from contextlib import closing
 
 import app
@@ -14,6 +17,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Polecenia deweloperskie CityReport")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check-gemini", help="Sprawdź połączenie z Gemini bez wysyłania zgłoszeń")
+    photo_check = commands.add_parser("check-gemini-photo", help="Sprawdź analizę zdjęcia przez Gemini bez zapisu zgłoszenia")
+    photo_check.add_argument("--image", type=Path, help="Zdjęcie do wysłania do Gemini; bez opcji używany jest testowy PNG")
     commands.add_parser("seed-chat-reports", help="Dodaj 150 fikcyjnych zgłoszeń do testowania asystenta AI")
     single = commands.add_parser("delete-report", help="Usuń jedno zgłoszenie wraz ze zdjęciem")
     single.add_argument("id", type=int, help="Numer zgłoszenia z panelu obsługi")
@@ -22,10 +27,20 @@ def main(argv=None):
     entry.add_argument("id", type=int, help="Numer wpisu z dziennika operacji")
     commands.add_parser("clear-log", help="Trwale usuń wszystkie wpisy z dziennika operacji")
     args = parser.parse_args(argv)
-    if args.command == "check-gemini":
+    if args.command in ("check-gemini", "check-gemini-photo"):
         try:
-            app.gemini_chat([{"role": "user", "content": "Reply with OK."}])
-        except RuntimeError as error:
+            if args.command == "check-gemini-photo":
+                if args.image:
+                    mime = mimetypes.guess_type(args.image.name)[0] or ""
+                    if not mime.startswith("image/"):
+                        raise ValueError("Wybierz plik zdjęcia.")
+                    image = "data:" + mime + ";base64," + base64.b64encode(args.image.read_bytes()).decode()
+                else:
+                    image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+                app.describe_photo(image)
+            else:
+                app.gemini_chat([{"role": "user", "content": "Reply with OK."}])
+        except (RuntimeError, ValueError, OSError) as error:
             print(error, file=sys.stderr)
             return 1
         print("Gemini API: połączenie działa.")

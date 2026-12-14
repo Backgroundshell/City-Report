@@ -5,6 +5,9 @@
     const results = document.querySelector('#workspace-search-results');
     const descriptions = {
         admin: 'Wszystko, co dzieje się w Twoim mieście, w jednym miejscu.',
+        'admin-reports': 'Przeglądaj zgłoszenia, filtruj sprawy i aktualizuj statusy oraz priorytety.',
+        'admin-map': 'Sprawdź lokalizacje zgłoszeń i rozmieszczenie problemów w mieście.',
+        'admin-audit': 'Przeglądaj historię działań i zmian w systemie.',
         home: 'Sprawdź postępy swoich spraw i pomóż zadbać o okolicę.',
         city: 'Korespondencja, ustalenia i postępy prac służb miejskich.',
         ai: 'Pytaj o zgłoszenia, analizuj podobne problemy i ustalaj priorytety.',
@@ -12,10 +15,7 @@
     };
 
     function updateHeading() {
-        const route = location.hash.slice(2);
-        const page = route.startsWith('reports/') ? 'detail'
-            : route.startsWith('city') ? 'city' : route === 'ai' ? 'ai'
-            : snapshot?.user.role === 'Administrator' ? 'admin' : 'home';
+        const page = document.body.dataset.view || (snapshot?.user.role === 'Administrator' ? 'admin' : 'home');
         document.querySelector('#page-description').textContent = descriptions[page];
         document.querySelector('#workspace-date').textContent = new Intl.DateTimeFormat(
             'pl-PL', {day:'numeric', month:'long', year:'numeric'}
@@ -97,30 +97,6 @@
         renderSearch();
     };
 
-    document.querySelectorAll('[data-jump]').forEach(button => {
-        button.addEventListener('click', () => {
-            if (snapshot?.user.role !== 'Administrator') return;
-            const target = document.getElementById(button.dataset.jump);
-            const jump = () => {
-                target.scrollIntoView({behavior:'instant', block:'start'});
-                document.querySelectorAll('.workspace-sidebar nav button').forEach(item =>
-                    item.classList.toggle('active', item === button)
-                );
-                const heading = target.querySelector('h2,h3');
-                if (heading) { heading.tabIndex = -1; heading.focus({preventScroll:true}); }
-            };
-            if (matchMedia('(max-width:1050px)').matches
-                && document.querySelector('#navigation-toggle').getAttribute('aria-expanded') === 'true') {
-                document.querySelector('#navigation-toggle').click();
-            }
-            if (location.hash !== '#/admin') {
-                window.addEventListener('hashchange', () => requestAnimationFrame(jump), {once:true});
-                location.hash = '/admin';
-            } else {
-                jump();
-            }
-        });
-    });
     search.addEventListener('input', renderSearch);
     search.addEventListener('focus', () => { if (search.value) renderSearch(); });
     search.addEventListener('keydown', event => {
@@ -134,7 +110,7 @@
         if (!event.target.closest('.workspace-search')) results.hidden = true;
     });
     results.addEventListener('click', () => { results.hidden = true; search.value = ''; });
-    window.addEventListener('hashchange', updateHeading);
+    document.addEventListener('cityreport:viewchange', updateHeading);
     for (const id of ['report-query', 'report-status-filter']) {
         document.getElementById(id).addEventListener(id === 'report-query' ? 'input' : 'change', renderAdminTable);
     }

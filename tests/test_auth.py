@@ -71,13 +71,92 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/overview")[0], 401)
         self.assertEqual(self.request("POST", "/api/reports", {})[0], 401)
 
-    def test_public_login_assets_do_not_disclose_demo_passwords(self):
+    def test_gemini_configuration_status_is_admin_only_and_never_returns_key(self):
+        self.assertEqual(self.request("GET", "/api/ai/status")[0], 401)
+        resident = self.login()
+        self.assertEqual(self.request("GET", "/api/ai/status", cookie=resident)[0], 403)
+        admin = self.login(admin=True)
+        for key, configured in (("", False), ("server-only-private-key", True)):
+            with patch.dict(app.os.environ, {"GEMINI_API_KEY": key}):
+                status, _, body = self.request("GET", "/api/ai/status", cookie=admin)
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL})
+                self.assertNotIn(b"server-only-private-key", body)
+
+    def test_resident_uploaded_photo_reaches_gemini_and_saves_generated_description(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "photo-provider-flow.db"):
+            app.init_db()
+            cookie = self.login()
+            image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+            suggestion = "Uszkodzona nawierzchnia wymaga naprawy."
+            with patch.dict(app.os.environ, {"GEMINI_API_KEY": "server-only-private-key"}), \
+                    patch.object(app.urllib.request, "urlopen") as upstream:
+                upstream.return_value.__enter__.return_value.read.return_value = json.dumps({
+                    "choices": [{"message": {"content": suggestion}, "finish_reason": "stop"}]
+                }).encode()
+                status, _, body = self.request("POST", "/api/ai/describe", {"image_data": image}, cookie)
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["description"], suggestion)
+                self.assertNotIn(b"server-only-private-key", body)
+                outbound = upstream.call_args.args[0]
+                self.assertEqual(outbound.get_header("Authorization"), "Bearer server-only-private-key")
+                self.assertEqual(json.loads(outbound.data)["messages"][0]["content"][1]["image_url"]["url"], image)
+                status, _, body = self.request("POST", "/api/reports", {
+                    "title":"Photo regression", "category_id":1, "address":"Test location",
+                    "photo_data":image, "photo_name":"test.png", "description":"",
+                }, cookie)
+                self.assertEqual(status, 200, body)
+                report_id = json.loads(body)["id"]
+                stored = app.rows("SELECT description,description_source,photo_data FROM reports WHERE id=?", (report_id,))[0]
+                self.assertEqual(stored, {"description":suggestion, "description_source":"ai", "photo_data":image})
+                self.assertEqual(upstream.call_count, 2)
+
+    def test_photo_provider_errors_preserve_reports_and_hide_upstream_details(self):
+        cookie = self.login()
+        before = app.rows("SELECT id FROM reports ORDER BY id")
+        for code in (401, 403, 429, 500):
+            with self.subTest(code=code), patch.dict(app.os.environ, {"GEMINI_API_KEY":"server-only-private-key"}), \
+                    patch.object(app.urllib.request, "urlopen", side_effect=urllib.error.HTTPError(
+                        app.GEMINI_BASE_URL, code, "upstream-private-detail", {}, io.BytesIO(b"server-only-private-key"))):
+                for path, data in (
+                    ("/api/ai/describe", {"image_data":"data:image/png;base64,dGVzdA=="}),
+                    ("/api/reports", {"title":"Provider error test", "category_id":1,
+                      "address":"Test", "photo_data":"data:image/png;base64,dGVzdA==", "description":""}),
+                ):
+                    status, _, body = self.request("POST", path, data, cookie)
+                    self.assertEqual(status, 503)
+                    self.assertNotIn(b"server-only-private-key", body)
+                    self.assertNotIn(b"upstream-private-detail", body)
+        self.assertEqual(app.rows("SELECT id FROM reports ORDER BY id"), before)
+
+    def test_photo_smoke_command_uses_image_input_without_saving_a_report(self):
+        before = app.rows("SELECT id FROM reports ORDER BY id")
+        with patch.object(app, "describe_photo", return_value="Test description") as describe, redirect_stdout(io.StringIO()):
+            self.assertEqual(dev.main(["check-gemini-photo"]), 0)
+        self.assertTrue(describe.call_args.args[0].startswith("data:image/png;base64,"))
+        import base64
+        import struct
+        import zlib
+        image = base64.b64decode(describe.call_args.args[0].split(",", 1)[1])
+        self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+        offset = 8
+        while offset < len(image):
+            size = struct.unpack(">I", image[offset:offset + 4])[0]
+            body = image[offset + 4:offset + 8 + size]
+            crc = struct.unpack(">I", image[offset + 8 + size:offset + 12 + size])[0]
+            self.assertEqual(zlib.crc32(body), crc)
+            offset += size + 12
+        self.assertEqual(app.rows("SELECT id FROM reports ORDER BY id"), before)
+
+    def test_public_login_assets_do_not_disclose_demo_credentials(self):
         for path in ("/login", "/login.html", "/login.js"):
             with self.subTest(path=path):
                 status, _, body = self.request("GET", path)
                 self.assertEqual(status, 200)
                 self.assertNotIn(b"CityReport123!", body)
                 self.assertNotIn(b"CityReportAdmin123!", body)
+                self.assertNotIn(b"jan@cityreport.local", body)
+                self.assertNotIn(b"anna@cityreport.local", body)
 
     def test_registration_creates_resident_and_signs_in(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
