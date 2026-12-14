@@ -77,6 +77,7 @@ switchButton.addEventListener('click', () => {
   error.hidden = registerError.hidden = true;
   password.value = registration.elements.password.value = registration.elements.confirm.value = '';
   registration.elements.confirm.setCustomValidity('');
+  checkPasswordRequirements();
   (creatingAccount ? registration.elements.name : form.elements.email).focus();
 });
 
@@ -86,12 +87,34 @@ function checkConfirmation() {
       ? 'Hasła muszą być takie same.' : ''
   );
 }
+function checkPasswordRequirements() {
+  const value = registration.elements.password.value;
+  const length = [...value].length;
+  const rules = {
+    length: length >= 8 && length <= 128,
+    upper: /\p{Uppercase}/u.test(value),
+    lower: /\p{Lowercase}/u.test(value),
+    number: /\p{Nd}/u.test(value),
+    special: /[\p{P}\p{S}]/u.test(value),
+  };
+  document.querySelectorAll('[data-password-rule]').forEach(item => {
+    const met = rules[item.dataset.passwordRule];
+    item.classList.toggle('met', met);
+    item.setAttribute('aria-label', (met ? 'Spełnione: ' : 'Wymagane: ') + item.textContent);
+  });
+  registration.elements.password.setCustomValidity(
+    value && !Object.values(rules).every(Boolean)
+      ? 'Hasło musi mieć 8–128 znaków, małą i wielką literę, cyfrę oraz znak specjalny (np. %, @ lub !).' : ''
+  );
+}
 registration.addEventListener('input', () => {
   registerError.hidden = true;
+  checkPasswordRequirements();
   checkConfirmation();
 });
 registration.addEventListener('submit', async event => {
   event.preventDefault();
+  checkPasswordRequirements();
   checkConfirmation();
   if (!registration.reportValidity()) return;
   registerError.hidden = true;

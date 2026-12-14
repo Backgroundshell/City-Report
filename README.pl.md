@@ -58,7 +58,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-Zestaw SQLite zawiera 68 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 69 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 68 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 69 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -204,11 +204,13 @@ Podstaw numer zgłoszenia z panelu obsługi lub numer wpisu z dziennika operacji
 
 ## Logowanie
 
-Na stronie logowania wybierz **Utwórz konto**, aby zarejestrować się, podając imię i nazwisko, adres e-mail, hasło i powtórzenie hasła. Hasła muszą mieć 8–128 znaków, imię i nazwisko 1–100 znaków, a adres e-mail najwyżej 254 znaki. Udana rejestracja automatycznie loguje użytkownika. Nowe konta zawsze otrzymują rolę mieszkańca i początkowo nie mają zgłoszeń.
+Na stronie logowania wybierz **Utwórz konto**, aby zarejestrować się, podając imię i nazwisko, adres e-mail, hasło i powtórzenie hasła. Nowe hasła muszą mieć 8–128 znaków i zawierać wielką literę, małą literę, cyfrę dziesiętną oraz znak interpunkcyjny lub symbol, np. `%`, `@` lub `!`. Same spacje nie spełniają wymagania znaku specjalnego. Lista aktualizowana podczas wpisywania pokazuje spełnione wymagania, a backend wymusza je również przy pominięciu formularza. Istniejące konta nadal mogą logować się zapisanymi hasłami.
+
+Imię i nazwisko musi mieć 1–100 znaków, a adres e-mail najwyżej 254 znaki. Udana rejestracja automatycznie loguje użytkownika. Nowe konta zawsze otrzymują rolę mieszkańca i początkowo nie mają zgłoszeń.
 
 Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. Białe znaki na końcach imienia i nazwiska są usuwane, a wielokrotne odstępy łączone. Adres e-mail jest przycinany i zamieniany na małe litery. Powtórzone adresy są odrzucane niezależnie od wielkości liter, także przy jednoczesnych próbach rejestracji. Pole roli przesłane przez klienta nie może nadać uprawnień administratora. Endpoint zwraca HTTP 201 i ciasteczko sesji przy sukcesie, HTTP 400 dla niepoprawnych pól i HTTP 409 dla istniejącego adresu.
 
-Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
+Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
 
 Po otwarciu aplikacji pojawi się ekran logowania. Konta demonstracyjne:
 

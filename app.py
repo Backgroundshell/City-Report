@@ -265,6 +265,14 @@ def chat_answer(answer):
     raise RuntimeError("Model zwrócił dane zamiast odpowiedzi tekstowej. Spróbuj ponownie.")
 
 
+def valid_registration_password(password):
+    return (isinstance(password, str) and 8 <= len(password) <= 128
+            and any(char.isupper() for char in password)
+            and any(char.islower() for char in password)
+            and any(char.isdecimal() for char in password)
+            and any(unicodedata.category(char)[0] in "PS" for char in password))
+
+
 def hash_password(password, salt=None):
     salt = salt or secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000).hex()
@@ -540,8 +548,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "Imię i nazwisko musi mieć od 1 do 100 znaków."}, 400)
                 if len(email) > 254 or not re.fullmatch(r"[^\s@<>\"(),:;]+@[^\s@<>\"(),:;]+\.[^\s@<>\"(),:;]+", email):
                     return self.send_json({"error": "Podaj poprawny adres e-mail."}, 400)
-                if not 8 <= len(password) <= 128:
-                    return self.send_json({"error": "Hasło musi mieć od 8 do 128 znaków."}, 400)
+                if not valid_registration_password(password):
+                    return self.send_json({"error": "Hasło musi mieć 8–128 znaków oraz zawierać małą i wielką literę, cyfrę i znak specjalny (np. %, @ lub !)."}, 400)
                 if rows("SELECT id FROM users WHERE lower(email)=?", (email,)):
                     return self.send_json({"error": "Konto z tym adresem e-mail już istnieje."}, 409)
                 with closing(db()) as c, c:

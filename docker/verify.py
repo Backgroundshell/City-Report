@@ -91,7 +91,7 @@ def verify_registration():
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
     )
     email = "ci-" + uuid.uuid4().hex + "@example.com"
-    payload = {"name": "CI Resident", "email": email, "password": "CI-resident-password",
+    payload = {"name": "CI Resident", "email": email, "password": "CI-resident-password-123!",
                "role": "Administrator"}
 
     def request(path, data=None):

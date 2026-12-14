@@ -137,6 +137,26 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(sorted(statuses), [201, 409])
             self.assertEqual(len(app.rows("SELECT id FROM users WHERE email=?", (payload["email"],))), 1)
 
+    def test_registration_requires_each_password_character_type(self):
+        with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-password-policy.db"):
+            app.init_db()
+            invalid = ["lowercase123!", "UPPERCASE123!", "NoNumbers!", "NoSymbols123",
+                       "Abc123  ", "Aa1     ", "Aa1!aaa"]
+            for password in invalid:
+                with self.subTest(password=password):
+                    status, headers, body = self.request("POST", "/api/register", {
+                        "name": "Password Test", "email": "policy@example.com", "password": password,
+                    })
+                    self.assertEqual(status, 400, body)
+                    self.assertNotIn("Set-Cookie", headers)
+            self.assertEqual(len(app.rows("SELECT id FROM users")), 2)
+            for index, password in enumerate(("Aa1!aaaa", "Żółw123@", "Aa1!" + "a" * 124)):
+                with self.subTest(password_length=len(password)):
+                    status, _, body = self.request("POST", "/api/register", {
+                        "name": "Password Test", "email": f"policy-{index}@example.com", "password": password,
+                    })
+                    self.assertEqual(status, 201, body)
+
     def test_dev_delete_reports_updates_overview_and_preserves_accounts(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "dev-delete.db"), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

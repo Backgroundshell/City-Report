@@ -23,8 +23,15 @@
           <label for="register-email">Adres e-mail</label>
           <input type="email" id="register-email" name="email" autocomplete="email" maxlength="254" required placeholder="twoj@email.pl">
           <label for="register-password">Hasło</label>
-          <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint">
-          <p id="register-password-hint" class="auth-hint">Od 8 do 128 znaków.</p>
+          <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint register-password-rules">
+          <p id="register-password-hint" class="auth-hint">Hasło musi spełniać wszystkie poniższe wymagania.</p>
+          <ul id="register-password-rules" class="password-rules" aria-label="Wymagania hasła">
+            <li data-password-rule="length">Od 8 do 128 znaków</li>
+            <li data-password-rule="upper">Wielka litera</li>
+            <li data-password-rule="lower">Mała litera</li>
+            <li data-password-rule="number">Cyfra</li>
+            <li data-password-rule="special">Znak specjalny, np. %, @ lub !</li>
+          </ul>
           <label for="register-confirm">Powtórz hasło</label>
           <input type="password" id="register-confirm" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required>
           <p id="register-error" class="login-error" role="alert" hidden></p>

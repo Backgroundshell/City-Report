@@ -58,7 +58,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-The SQLite suite has 68 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 69 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 68 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 69 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -204,11 +204,13 @@ Replace the example ID with the report number from the dashboard or the entry nu
 
 ## Sign-in
 
-On the sign-in page, choose **Utwórz konto** (Create account) to register with a name, email address, password, and repeated password. Passwords must contain 8–128 characters, names 1–100 characters, and email addresses at most 254 characters. Successful registration signs you in automatically. New accounts always receive the resident role and initially have no reports.
+On the sign-in page, choose **Utwórz konto** (Create account) to register with a name, email address, password, and repeated password. New passwords must contain 8–128 characters, an uppercase letter, a lowercase letter, a decimal digit, and a punctuation character or symbol such as `%`, `@`, or `!`. Spaces alone do not satisfy the special-character requirement. A live checklist shows the requirements, and the backend enforces them even when the form is bypassed. Existing accounts can continue signing in with their saved passwords.
+
+Names must contain 1–100 characters and email addresses at most 254 characters. Successful registration signs you in automatically. New accounts always receive the resident role and initially have no reports.
 
 The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed. Emails are trimmed and converted to lowercase. Duplicate emails are rejected regardless of capitalization, including simultaneous registration attempts. Submitted role fields cannot grant administrator access. The endpoint returns HTTP 201 and a session cookie on success, HTTP 400 for invalid fields, and HTTP 409 for an existing email.
 
-Verify registration on desktop and at 320–390 px. Check mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
+Verify registration on desktop and at 320–390 px. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
 
 The sign-in screen lists these demo accounts.
 
