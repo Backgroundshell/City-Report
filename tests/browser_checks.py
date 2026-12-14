@@ -378,6 +378,47 @@ class InterfaceChecks(unittest.TestCase):
                 expect(page.locator('#report-history-list .report-history-body').last).to_have_text('Reason '+str(width))
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
 
+    def test_resident_composer_replies_in_report_and_preserves_filters_draft_and_retry_uuid(self):
+        for width in (320,768,1440):
+            with self.subTest(width=width):
+                admin=self.login(width=width,route='#/reports/1')
+                admin.locator('#report-message-type').select_option('information_request')
+                admin.locator('#report-message-body').fill('Please provide more details '+str(width))
+                admin.locator('#report-message-send').click()
+                expect(admin.locator('#report-message-feedback')).to_have_text('Wiadomość wysłana.')
+                resident=self.login(role='resident',width=width,route='#/my-reports?status=in_progress&sort=activity')
+                cards=resident.locator('#resident-report-results .report-card');expect(cards).to_have_count(1)
+                self.activate_card_body(resident,cards.first)
+                form=resident.locator('#report-message-form');body=form.locator('[name=body]')
+                expect(form.locator('[name=status],[name=type],[name=reason]')).to_have_count(0)
+                expect(resident.locator('#detail-back')).to_have_attribute('href','#/my-reports?status=in_progress&sort=activity')
+                original=app.rows('SELECT status,status_version FROM reports WHERE id=1')
+                pattern='**/api/reports/1/messages'
+                def lost_response(route):
+                    result=route.fetch();self.assertEqual(result.status,201)
+                    route.fulfill(status=503,content_type='application/json',body='{}')
+                resident.route(pattern,lost_response)
+                text='<b>Resident evidence details</b> '+str(width);body.fill(text)
+                resident.locator('#report-message-send').click()
+                expect(resident.locator('#report-message-feedback')).to_contain_text('Nie udało')
+                expect(body).to_have_value(text)
+                before=len(app.rows("SELECT id FROM report_events WHERE actor_role='resident'"))
+                resident.go_back();expect(cards).to_have_count(1)
+                resident.go_forward();expect(body).to_have_value(text)
+                resident.unroute(pattern);resident.locator('#report-message-send').click()
+                expect(resident.locator('#report-message-feedback')).to_have_text('Wiadomość wysłana.')
+                expect(body).to_have_value('')
+                self.assertEqual(len(app.rows("SELECT id FROM report_events WHERE actor_role='resident'")),before)
+                self.assertEqual(app.rows('SELECT status,status_version FROM reports WHERE id=1'),original)
+                resident.reload()
+                history=resident.locator('#report-history-list [data-event-type=message]')
+                expect(history.last.locator('.report-history-body')).to_have_text(text)
+                expect(history.last.locator('.report-history-actor')).to_contain_text('Mieszkaniec')
+                expect(history.last.locator('.report-history-body b')).to_have_count(0)
+                admin.reload()
+                expect(admin.locator('#report-history-list .report-history-body').last).to_have_text(text)
+                self.assertLessEqual(resident.evaluate('document.documentElement.scrollWidth'),width)
+
     def assert_section(self, page, name):
         expect(page.locator('#view-'+name)).to_be_visible()
         self.assertEqual(page.locator(".view:not(.hidden)").count(), 1)

@@ -15,21 +15,21 @@
         return control;
     }
     function open(report,user,signal,onSent) {
-        root.replaceChildren();root.hidden=user.role!=='Administrator';
+        const administrator=user.role==='Administrator';
+        root.replaceChildren();root.hidden=!administrator && user.role!=='Mieszkaniec';
         if(root.hidden)return;
         const key=user.id+':'+report.id;
         const draft=drafts.get(key) || {body:'',type:'message',status:'',reason:''};drafts.set(key,draft);
-        root.append(element('h3',t('admin_title')));
-        const form=element('form');form.id='report-message-form';form.setAttribute('aria-label',t('admin_title'));root.append(form);
-        const kind=field(form,'type',select(types.map(code=>[code,t('type.'+code)])),t('type'));
-        kind.value=draft.type;
+        const title=t(administrator?'admin_title':'resident_title');root.append(element('h3',title));
+        const form=element('form');form.id='report-message-form';form.setAttribute('aria-label',title);root.append(form);
+        const kind=administrator ? field(form,'type',select(types.map(code=>[code,t('type.'+code)])),t('type')) : {value:'message'};
+        if(administrator)kind.value=draft.type;
         const body=field(form,'body',element('textarea'),t('body'));
         body.maxLength=4000;body.required=true;body.rows=5;body.value=draft.body;
-        const status=field(form,'status',select([['',t('keep_status')],...['new','in_progress','resolved','rejected'].map(code=>[code,CityReportI18n.t('status.'+code)])]),t('status'));
-        status.value=draft.status;
-        const reason=field(form,'reason',element('textarea'),CityReportI18n.t('rejection.reason'));
-        reason.maxLength=2000;reason.value=draft.reason;
-        function showReason(){reason.parentElement.hidden=status.value!=='rejected';reason.required=status.value==='rejected';}
+        const status=administrator ? field(form,'status',select([['',t('keep_status')],...['new','in_progress','resolved','rejected'].map(code=>[code,CityReportI18n.t('status.'+code)])]),t('status')) : {value:''};
+        const reason=administrator ? field(form,'reason',element('textarea'),CityReportI18n.t('rejection.reason')) : {value:''};
+        if(administrator){status.value=draft.status;reason.maxLength=2000;reason.value=draft.reason;}
+        function showReason(){if(administrator){reason.parentElement.hidden=status.value!=='rejected';reason.required=status.value==='rejected';}}
         showReason();
         const evidence=element('div');evidence.id='report-evidence-controls';evidence.hidden=true;form.append(evidence);
         const feedback=element('p',draft.sent?t('sent'):'');feedback.id='report-message-feedback';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');form.append(feedback);

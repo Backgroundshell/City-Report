@@ -54,5 +54,6 @@
   "conversation.type.work_completed": "Wykonane prace",
   "conversation.type.repair_confirmed": "Potwierdzenie naprawy",
   "conversation.type.rejection_explanation": "Wyjaśnienie problemu",
-  "conversation.type.information_request": "Prośba o dodatkowe informacje"
+  "conversation.type.information_request": "Prośba o dodatkowe informacje",
+  "conversation.resident_title": "Odpowiedz w zgłoszeniu"
 }
