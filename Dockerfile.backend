@@ -1,5 +1,5 @@
-FROM python:3.13-slim
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+FROM python:3.13-alpine3.25
+RUN apk upgrade --no-cache
 ENV CITYREPORT_HOST=0.0.0.0 CITYREPORT_FRONTEND=1
 WORKDIR /app
 COPY requirements.txt ./
