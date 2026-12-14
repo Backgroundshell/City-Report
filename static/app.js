@@ -677,6 +677,7 @@ async function sendChat(message,mode='chat',reportIds){
             const element=addChatMessage('bot',reply.node,result.mode==='map'?'Asystent CityReport':`Asystent • ${result.model}`);
             if(reply.dispose)chatSurfaceDisposers.push(reply.dispose);
             element.classList.add(analysis ? 'analysis-message' : 'formatted-message');
+            reply.mount?.();
             if(analysis)element.scrollIntoView({block:'start'});
         }
         else{

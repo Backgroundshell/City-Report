@@ -498,17 +498,17 @@ class InterfaceChecks(unittest.TestCase):
                     page.locator('[data-chat-mode="map"]').click()
                     card = page.locator('.chat-map-card')
                     expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 2 z 3 zgłoszeń.')
-                    toggle = card.locator('.chat-map-disclosure > summary')
-                    if width < 650:
-                        toggle.tap()
-                    else:
-                        toggle.focus()
-                        page.keyboard.press('Enter')
+                    expect(card.locator('details, summary')).to_have_count(0)
+                    expect(card.locator('.chat-map-located .map-report-list > li')).to_have_count(2)
+                    expect(card.locator('.chat-map-located .map-report-list')).to_be_visible()
+                    expect(card.locator('.chat-map-missing .map-report-list > li')).to_have_count(1)
+                    expect(card.locator('.chat-map-missing .map-report-list')).to_be_visible()
                     container = card.locator('.chat-report-map')
                     expect(container).to_have_class(re.compile(r'\bleaflet-container\b'))
                     expect(container.locator('.leaflet-marker-icon')).to_have_count(1)
                     self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
                     self.assertGreater(container.bounding_box()['width'],150)
+                    self.assertGreaterEqual(container.bounding_box()['height'],340)
                     bounds = container.bounding_box()
                     log = page.locator('#chat-messages').bounding_box()
                     self.assertGreaterEqual(bounds['y'] + 1,log['y'])
@@ -527,17 +527,14 @@ class InterfaceChecks(unittest.TestCase):
                     page.locator('#detail-back').click()
                     expect(page.locator('body')).to_have_attribute('data-view','ai')
                     card.get_by_role('button',name='Dopasuj widok').click()
-                    # Collapsing releases Leaflet; reopening must initialize a working map again.
-                    toggle.click()
-                    expect(container.locator('.leaflet-map-pane')).to_have_count(0)
-                    toggle.click()
+                    expect(container.locator('.leaflet-map-pane')).to_have_count(1)
                     expect(container.locator('.leaflet-marker-icon')).to_have_count(1)
                     directory = os.getenv('CITYREPORT_SCREENSHOT_DIR')
                     if directory:
                         path = Path(directory)
                         path.mkdir(parents=True,exist_ok=True)
                         page.screenshot(path=str(path / ('assistant-map-' + str(width) + '.png')),full_page=True)
-                    card.locator('.chat-map-disclosure a[href="#/admin/map"]').click()
+                    card.locator('.chat-map-toolbar a[href="#/admin/map"]').click()
                     expect(page.locator('body')).to_have_attribute('data-view','admin-map')
                     page.go_back()
                     expect(page.locator('body')).to_have_attribute('data-view','ai')
@@ -556,8 +553,7 @@ class InterfaceChecks(unittest.TestCase):
         card = page.locator('.chat-map-card')
         expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 1 zgłoszeń.')
         expect(card).to_contain_text('nie mają zapisanych współrzędnych')
-        expect(card.locator('.chat-map-disclosure')).to_have_count(0)
-        card.locator('summary').click()
+        expect(card.locator('.chat-report-map, details, summary')).to_have_count(0)
         expect(card.locator('a[href="#/reports/1"]')).to_be_visible()
         page.locator('#chat-reset').click()
         with closing(app.db()) as connection, connection:
@@ -565,7 +561,7 @@ class InterfaceChecks(unittest.TestCase):
         page.locator('[data-chat-mode="map"]').click()
         expect(page.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 0 zgłoszeń.')
         expect(page.locator('#chat-messages')).to_contain_text('Brak zgłoszeń do pokazania na mapie.')
-        expect(page.locator('.chat-map-disclosure')).to_have_count(0)
+        expect(page.locator('.chat-report-map, .chat-map-card details')).to_have_count(0)
         expect(page.locator('.priority-apply')).to_have_count(0)
 
     def test_assistant_map_tile_failure_preserves_accessible_report_list(self):
@@ -573,11 +569,9 @@ class InterfaceChecks(unittest.TestCase):
         page.route('https://tile.openstreetmap.org/**',lambda route: route.fulfill(status=503,body='Unavailable'))
         page.locator('[data-chat-mode="map"]').click()
         card = page.locator('.chat-map-card')
-        card.locator('.chat-map-disclosure > summary').click()
         expect(card.locator('.chat-map-error')).to_be_visible()
-        card.locator('summary').filter(has_text='Lista zgłoszeń na mapie').click()
-        expect(card.locator('details > .map-report-list a')).to_have_count(2)
-        expect(card.locator('details > .map-report-list a').first).to_be_visible()
+        expect(card.locator('.chat-map-located .map-report-list a')).to_have_count(2)
+        expect(card.locator('.chat-map-located .map-report-list a').first).to_be_visible()
 
 
 if __name__ == "__main__":

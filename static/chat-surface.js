@@ -17,6 +17,7 @@ function renderChatSurface(messages) {
     node.className = 'chat-surface';
     const paragraphs = [];
     const disposers = [];
+    const mounts = [];
     for (const id of root.children) {
         const child = components.get(id);
         if (child?.component === 'Markdown' && typeof child.text === 'string') {
@@ -37,11 +38,14 @@ function renderChatSurface(messages) {
             const view = renderChatMap(child.reports);
             node.append(view.node);
             disposers.push(view.dispose);
+            mounts.push(view.mount);
         } else {
             throw invalid();
         }
     }
-    return {node, transcript: paragraphs.join('\n\n'), dispose: () => disposers.forEach(dispose => dispose())};
+    return {node, transcript: paragraphs.join('\n\n'),
+        mount: () => mounts.forEach(mount => mount()),
+        dispose: () => disposers.forEach(dispose => dispose())};
 }
 
 function renderChatMap(reports) {
@@ -54,13 +58,20 @@ function renderChatMap(reports) {
     summary.textContent = 'Na mapie ' + mapped.length + ' z ' + reports.length + ' zgłoszeń.';
     node.append(summary);
     let map;
-    const dispose = () => { if (map) { map.remove(); map = null; } };
+    let disposed = false;
+    const dispose = () => { disposed = true; if (map) { map.remove(); map = null; } };
+    let mount = () => {};
+
+    function appendReports(title, items, className) {
+        const section = document.createElement('section');
+        section.className = 'chat-map-reports ' + className;
+        const heading = document.createElement('h4');
+        heading.textContent = title + ' (' + items.length + ')';
+        section.append(heading, reportMapList(items));
+        node.append(section);
+    }
 
     if (mapped.length) {
-        const details = document.createElement('details');
-        details.className = 'chat-map-disclosure';
-        const toggle = document.createElement('summary');
-        toggle.textContent = 'Otwórz mapę zgłoszeń';
         const toolbar = document.createElement('div');
         toolbar.className = 'chat-map-toolbar';
         const fit = document.createElement('button');
@@ -80,11 +91,9 @@ function renderChatMap(reports) {
         error.setAttribute('role', 'status');
         error.hidden = true;
         error.textContent = 'Nie udało się wczytać mapy. Adresy i szczegóły zgłoszeń znajdziesz na liście poniżej.';
-        details.append(toggle, toolbar, container, error);
-        node.append(details);
-        details.addEventListener('toggle', () => {
-            if (!details.open) { dispose(); return; }
-            if (map || !node.isConnected) return;
+        node.append(toolbar, container, error);
+        mount = () => {
+            if (map || disposed || !node.isConnected) return;
             error.hidden = true;
             map = createReportMap(container, error, {scrollWheelZoom: false});
             const markers = L.featureGroup().addTo(map);
@@ -106,23 +115,15 @@ function renderChatMap(reports) {
             fit.onclick = fitBounds;
             fitBounds();
             container.scrollIntoView({block: 'nearest'});
-        });
-        const list = document.createElement('details');
-        const heading = document.createElement('summary');
-        heading.textContent = 'Lista zgłoszeń na mapie (' + mapped.length + ')';
-        list.append(heading, reportMapList(mapped));
-        node.append(list);
+        };
+        appendReports('Zgłoszenia na mapie', mapped, 'chat-map-located');
     } else {
         const empty = document.createElement('p');
         empty.textContent = reports.length ? 'Wybrane zgłoszenia nie mają zapisanych współrzędnych.' : 'Brak zgłoszeń.';
         node.append(empty);
     }
     if (missing.length) {
-        const list = document.createElement('details');
-        const heading = document.createElement('summary');
-        heading.textContent = 'Zgłoszenia bez położenia na mapie (' + missing.length + ')';
-        list.append(heading, reportMapList(missing));
-        node.append(list);
+        appendReports('Zgłoszenia bez położenia na mapie', missing, 'chat-map-missing');
     }
-    return {node, dispose};
+    return {node, mount, dispose};
 }

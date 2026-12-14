@@ -212,7 +212,7 @@ tbody tr:hover{background:#fbfdff}
 .chat-prompts{display:flex;flex-direction:column;gap:8px}
 .chat-prompts button{padding:12px;text-align:left;border:1px solid var(--line);background:#f8fafd;border-radius:6px;font-size:13px;color:#506d8b;min-height:44px}
 .chat-prompts button:hover{background:#edf5ff;border-color:#c5dcf8}
-.chat{grid-column:2;grid-row:1;height:calc(100dvh - 240px);min-height:530px;max-height:850px;padding:0;display:flex;flex-direction:column}
+.chat{grid-column:2;grid-row:1;height:calc(100dvh - 160px);min-height:620px;max-height:950px;padding:0;display:flex;flex-direction:column}
 .chat-heading{padding:20px 24px;margin:0;border-bottom:1px solid var(--line)}
 .assistant-identity{display:flex;align-items:center;gap:10px}
 .assistant-avatar{width:34px;height:34px;display:grid;place-items:center;border-radius:8px;background:#edf5ff;color:var(--blue)}
@@ -362,7 +362,7 @@ dialog::backdrop{background:#17273370;backdrop-filter:blur(3px)}
   .city-layout .city-inbox{border-right:0;border-bottom:1px solid var(--line)}
   #city-case-list{max-height:300px;overflow-y:auto}
   .ai-grid{grid-template-columns:minmax(0,1fr)}
-  .chat{grid-column:1;grid-row:1;height:65dvh;min-height:500px}
+  .chat{grid-column:1;grid-row:1;height:75dvh;min-height:620px}
   .ai-help{grid-row:2;grid-column:1}
   .ai-help .chat-prompts{flex-direction:row;flex-wrap:wrap}
   .chat-prompts button{flex:1}
@@ -455,7 +455,7 @@ dialog::backdrop{background:#17273370;backdrop-filter:blur(3px)}
   .city-message-actions{flex-wrap:wrap;gap:14px}
   .city-message-actions .primary{width:100%}
   .ai-grid{gap:16px}
-  .chat{padding:0;min-height:510px}
+  .chat{padding:0;min-height:640px}
   .chat-heading{padding:16px;align-items:center}
   .assistant-identity{gap:8px}
   .assistant-identity h3{font-size:13px}

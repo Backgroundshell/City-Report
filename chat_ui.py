@@ -7,7 +7,7 @@ import uuid
 def map_reply(reports):
     """Use saved locations, without asking the model to invent map data."""
     return {
-        "answer": ("Otwórz mapę poniżej, aby zobaczyć lokalizacje wybranych zgłoszeń."
+        "answer": ("Poniżej znajdziesz mapę i listę wybranych zgłoszeń."
                    if reports else "Brak zgłoszeń do pokazania na mapie."),
         "map_reports": [{field: report.get(field) for field in
                          ("id", "title", "address", "latitude", "longitude", "status", "priority")}
