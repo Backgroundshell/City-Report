@@ -481,7 +481,8 @@ $('#hero-report').onclick=reportModal;$('#my-report-button').onclick=reportModal
 let chatHistory=[];
 let chatBusy=false;
 let chatRetry=null;
-const chatWelcome='Cześć! Widzę wszystkie zgłoszenia i ich opisy, adresy, kategorie oraz statusy. Mogę wyjaśnić, czego dotyczą, podsumować problemy lub zaproponować priorytety. Zapytaj też o konkretne zgłoszenie, np. #1.';
+const chatSurfaceDisposers=[];
+const chatWelcome='Cześć! Widzę wszystkie zgłoszenia i ich opisy, adresy, kategorie oraz statusy. Mogę wyjaśnić, czego dotyczą, podsumować problemy, otworzyć mapę lub zaproponować priorytety. Zapytaj też o konkretne zgłoszenie, np. #1.';
 function addChatMessage(role,text,label,formatted=false){
     const element=document.createElement('div');
     element.className=`message ${role}`;
@@ -641,6 +642,7 @@ function resetChat(){
     if(chatBusy)return;
     chatHistory=[];
     chatRetry=null;
+    chatSurfaceDisposers.splice(0).forEach(dispose=>dispose());
     $('#chat-messages').replaceChildren();
     addChatMessage('bot',chatWelcome,'Asystent CityReport');
     $('#chat-status').textContent='Przy każdym pytaniu pobieram aktualne dane wszystkich zgłoszeń.';
@@ -672,7 +674,8 @@ async function sendChat(message,mode='chat',reportIds){
         if(result.a2ui || analysis){
             const reply=result.a2ui ? renderChatSurface(result.a2ui) : renderChatAnalysis(result);
             answer=reply.transcript;
-            const element=addChatMessage('bot',reply.node,`Asystent • ${result.model}`);
+            const element=addChatMessage('bot',reply.node,result.mode==='map'?'Asystent CityReport':`Asystent • ${result.model}`);
+            if(reply.dispose)chatSurfaceDisposers.push(reply.dispose);
             element.classList.add(analysis ? 'analysis-message' : 'formatted-message');
             if(analysis)element.scrollIntoView({block:'start'});
         }

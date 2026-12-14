@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+from contextlib import closing
 from pathlib import Path
 import struct
 import sys
@@ -437,6 +438,102 @@ class InterfaceChecks(unittest.TestCase):
             expect(resident.locator('#description')).to_have_value('Draft with missing key')
             expect(resident.locator('#photo-preview')).to_be_visible()
             self.assertEqual(len(self.images),before)
+
+    def test_assistant_map_mouse_touch_keyboard_popups_and_reset(self):
+        with closing(app.db()) as connection, connection:
+            connection.execute("UPDATE reports SET latitude=50.07,longitude=19.95")
+            connection.execute("UPDATE reports SET title='<em>Literal report title</em>' WHERE id=1")
+            connection.execute("""INSERT INTO reports
+                (user_id,category_id,title,description,address,status,created_at,updated_at)
+                VALUES(2,1,'Missing location','No saved coordinates','Unknown address','Nowe',?,?)""",
+                (app.now(), app.now()))
+        with patch.dict(os.environ, {'GEMINI_API_KEY':''}), patch.object(app, 'gemini_chat') as provider:
+            for width in (320,390,1440):
+                with self.subTest(width=width):
+                    page = self.login(width=width,route='#/ai')
+                    page.locator('[data-chat-mode="map"]').click()
+                    card = page.locator('.chat-map-card')
+                    expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 2 z 3 zgłoszeń.')
+                    toggle = card.locator('.chat-map-disclosure > summary')
+                    if width < 650:
+                        toggle.tap()
+                    else:
+                        toggle.focus()
+                        page.keyboard.press('Enter')
+                    container = card.locator('.chat-report-map')
+                    expect(container).to_have_class(re.compile(r'\bleaflet-container\b'))
+                    expect(container.locator('.leaflet-marker-icon')).to_have_count(1)
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    self.assertGreater(container.bounding_box()['width'],150)
+                    bounds = container.bounding_box()
+                    log = page.locator('#chat-messages').bounding_box()
+                    self.assertGreaterEqual(bounds['y'] + 1,log['y'])
+                    self.assertLessEqual(bounds['y'] + bounds['height'],log['y'] + log['height'] + 1)
+                    marker = container.locator('.leaflet-marker-icon')
+                    if width < 650:
+                        marker.tap()
+                    else:
+                        marker.focus()
+                        page.keyboard.press('Enter')
+                    expect(container.locator('.leaflet-popup-content a')).to_have_count(2)
+                    expect(container.locator('.leaflet-popup-content')).to_contain_text('<em>Literal report title</em>')
+                    expect(container.locator('.leaflet-popup-content em')).to_have_count(0)
+                    container.locator('.leaflet-popup-content a[href="#/reports/1"]').click()
+                    expect(page.locator('body')).to_have_attribute('data-view','detail')
+                    page.locator('#detail-back').click()
+                    expect(page.locator('body')).to_have_attribute('data-view','ai')
+                    card.get_by_role('button',name='Dopasuj widok').click()
+                    # Collapsing releases Leaflet; reopening must initialize a working map again.
+                    toggle.click()
+                    expect(container.locator('.leaflet-map-pane')).to_have_count(0)
+                    toggle.click()
+                    expect(container.locator('.leaflet-marker-icon')).to_have_count(1)
+                    directory = os.getenv('CITYREPORT_SCREENSHOT_DIR')
+                    if directory:
+                        path = Path(directory)
+                        path.mkdir(parents=True,exist_ok=True)
+                        page.screenshot(path=str(path / ('assistant-map-' + str(width) + '.png')),full_page=True)
+                    card.locator('.chat-map-disclosure a[href="#/admin/map"]').click()
+                    expect(page.locator('body')).to_have_attribute('data-view','admin-map')
+                    page.go_back()
+                    expect(page.locator('body')).to_have_attribute('data-view','ai')
+                    page.evaluate('() => { window.previousChatMapElement = document.querySelector(".chat-report-map"); }')
+                    page.locator('#chat-reset').click()
+                    expect(page.locator('.chat-map-card')).to_have_count(0)
+                    self.assertTrue(page.evaluate('() => window.previousChatMapElement._leaflet_id === undefined'))
+            provider.assert_not_called()
+
+    def test_assistant_map_missing_coordinates_and_empty_reports(self):
+        with closing(app.db()) as connection, connection:
+            connection.execute('UPDATE reports SET latitude=NULL,longitude=NULL')
+        page = self.login(width=390,route='#/ai')
+        page.locator('#chat-input').fill('Pokaż zgłoszenie #1 na mapie')
+        page.locator('#chat-form button').click()
+        card = page.locator('.chat-map-card')
+        expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 1 zgłoszeń.')
+        expect(card).to_contain_text('nie mają zapisanych współrzędnych')
+        expect(card.locator('.chat-map-disclosure')).to_have_count(0)
+        card.locator('summary').click()
+        expect(card.locator('a[href="#/reports/1"]')).to_be_visible()
+        page.locator('#chat-reset').click()
+        with closing(app.db()) as connection, connection:
+            connection.execute('DELETE FROM reports')
+        page.locator('[data-chat-mode="map"]').click()
+        expect(page.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 0 zgłoszeń.')
+        expect(page.locator('#chat-messages')).to_contain_text('Brak zgłoszeń do pokazania na mapie.')
+        expect(page.locator('.chat-map-disclosure')).to_have_count(0)
+        expect(page.locator('.priority-apply')).to_have_count(0)
+
+    def test_assistant_map_tile_failure_preserves_accessible_report_list(self):
+        page = self.login(width=390,route='#/ai')
+        page.route('https://tile.openstreetmap.org/**',lambda route: route.fulfill(status=503,body='Unavailable'))
+        page.locator('[data-chat-mode="map"]').click()
+        card = page.locator('.chat-map-card')
+        card.locator('.chat-map-disclosure > summary').click()
+        expect(card.locator('.chat-map-error')).to_be_visible()
+        card.locator('summary').filter(has_text='Lista zgłoszeń na mapie').click()
+        expect(card.locator('details > .map-report-list a')).to_have_count(2)
+        expect(card.locator('details > .map-report-list a').first).to_be_visible()
 
 
 if __name__ == "__main__":

@@ -8,6 +8,15 @@
 .chat .formatted-message{max-width:100%}
 .chat-content{min-width:0;line-height:1.65}
 .chat-surface{display:grid;min-width:0;gap:8px}
+.chat-map-card{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--white)}
+.chat-map-card summary{min-height:44px;align-content:center;cursor:pointer;color:var(--blue);font-size:.875rem}
+.chat-map-card summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.chat-map-summary{margin:0 0 8px;color:var(--muted);font-size:.8125rem}
+.chat-report-map{height:300px;width:100%;margin-top:8px}
+.chat-map-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.chat-map-toolbar button,.chat-map-toolbar a{min-height:44px;align-content:center;font-size:.8125rem}
+.chat-map-error{padding:10px;background:#fff8eb;color:#875719;font-size:.8125rem}
+.chat-map-card .map-report-list{padding:0;list-style:none}
 .chat-report-link{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:9px 12px;background:var(--white);border:1px solid var(--line);border-radius:8px;color:var(--blue);text-decoration:none;font-size:.875rem}
 .chat-report-link span{color:var(--muted);font-size:.8125rem}
 .chat-report-link:hover strong,.chat-report-link:focus-visible strong{text-decoration:underline}
