@@ -21,6 +21,8 @@ Otwórz [http://127.0.0.1:8000](http://127.0.0.1:8000/). Po aktualizacji backend
 
 ## Uruchomienie w Dockerze
 
+Start bazy korzysta teraz z uporządkowanych migracji z sumami kontrolnymi i trwałym rejestrem `schema_migrations`. Oczekujące zmiany schematu/danych oraz inicjalizacja startowa dzielą jedną transakcję i blokadę bazy; nieudany upgrade jest wycofywany bez zastępowania kont, zgłoszeń, zdjęć ani korespondencji miejskiej. Dotychczasowe naprawy starszego schematu i inicjalizacja kategorii domyślnych pozostają powtarzalne. `python dev.py db-status` sprawdza zgodność bez zapisu, a `python dev.py db-migrate` jawnie wykonuje standardowy upgrade startowy. Kolejne migracje funkcji deklarują najstarszą zgodną wersję czytnika schematu; niezgodne starsze wydania odmawiają startu. [Instrukcja migracji i odtwarzania](MIGRATIONS.md) opisuje tworzenie migracji, preflight, pełne kopie, sprawdzone próby odtworzenia i ograniczenia cofania obrazów. Tożsamość produkcyjnego wolumenu PostgreSQL pozostaje bez zmian. Regresje używają syntetycznych danych SQLite/PostgreSQL, w tym równoczesnego startu i kontrolowanej awarii; weryfikacja deweloperska nie wykonuje migracji ani wdrożenia na produkcji.
+
 Docker Compose uruchamia trzy usługi, każdą z osobnym plikiem Dockerfile.
 
 | Usługa | Dockerfile | Przeznaczenie |
@@ -65,7 +67,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-Zestaw SQLite zawiera 101 testów. Używaj Pythona 3.13, zgodnie z CI; zależność do walidacji obrazów nie obsługuje Pythona 3.9. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Uruchamiaj pełny zestaw regresji SQLite w Pythonie 3.13, zgodnie z CI; zależność do walidacji obrazów nie obsługuje Pythona 3.9. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -77,7 +79,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 101 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Kontrola pip-audit z przypiętą wersją odrzuca znane podatności w zależnościach Python. Pierwsze zadanie wykonuje też 15 regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do zestawu regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Kontrola pip-audit z przypiętą wersją odrzuca znane podatności w zależnościach Python. Pierwsze zadanie wykonuje też zestaw regresji przeglądarkowych Playwright na tymczasowej bazie i z atrapą Gemini, obejmujących nawigację komputerową i mobilną, karty oraz wysyłanie zdjęć. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -341,7 +343,7 @@ Zwykłe pytania i pozostałe gotowe pytania nadal korzystają z odpowiedzi tekst
 
 ## Weryfikacja
 
-Pełny zestaw regresji zawiera 101 testów Python i 15 testów przeglądarkowych. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski, sukces i błąd opisu zdjęcia oraz mapy w asystencie ze wspólnymi znacznikami, brakiem lokalizacji, błędami kafelków i zwalnianiem zasobów.
+Pełny zestaw regresji obejmuje testy API i jednostkowe Python oraz testy przeglądarkowe. Testy przeglądarkowe uruchamiają aplikację na tymczasowej bazie, z syntetycznymi zdjęciami, atrapą Gemini i atrapą kafelków mapy. Nie używają kont ani danych produkcyjnych oraz rzeczywistego klucza API. Obejmują niezależne trasy administratora przy 320, 390 i 1440 px, historię i odświeżanie, linki po logowaniu, ograniczenia ról, aktywację karty myszą, dotykiem i klawiaturą, niezależne przyciski, sukces i błąd opisu zdjęcia oraz mapy w asystencie ze wspólnymi znacznikami, brakiem lokalizacji, błędami kafelków i zwalnianiem zasobów.
 
 W środowisku Python 3.13 zainstaluj i uruchom testy przeglądarkowe osobno.
 
@@ -420,7 +422,7 @@ Domyślna weryfikacja tworzy dwa świeże środowiska Ubuntu 24.04. Używa Pytho
 
 Skrypt kopiuje tylko dozwolone źródła, bez `.git`, prywatnych plików środowiska, kluczy, istniejących baz, cache Pythona, środowisk wirtualnych i innych lokalnych artefaktów. Sprawdza wzorce poświadczeń i skróty istniejących lokalnych baz SQLite. Silniki testowe mają unikalne izolowane sieci, nie montują hostowego gniazda Docker ani wolumenów aplikacji i nie publikują portów hosta. Docker musi obsługiwać uprzywilejowane kontenery Linux dla tych tymczasowych silników. Polecenie pobiera publiczne narzędzia i zależności oraz zapisuje duże archiwa obrazów i ślady przeglądarki lokalnie; nie wdraża, nie publikuje obrazów ani nie wykonuje operacji Git/GitHub.
 
-Każdy przebieg sprawdza podatności zależności, wszystkie 101 testów Python, składnię JavaScript i Bash, wszystkie 15 przypadków przeglądarkowych, workflowy, konfiguracje Compose, wykluczenia kontekstu budowania, świeże obrazy, kontrole stanu oraz integrację PostgreSQL/Nginx. Eksportuje i importuje dokładne archiwum trzech obrazów, sprawdza 48 kombinacji warunków wydania, tożsamość obrazów w formatach klasycznym i OCI oraz tworzy wyłącznie lokalne tagi testowe w formacie SHA. Testowy SHA pochodzi z manifestu źródeł i nie jest przedstawiany jako prawdziwy commit ani opublikowane wydanie.
+Każdy przebieg sprawdza podatności zależności, wszystkie testy Python, składnię JavaScript i Bash, pełny zestaw przypadków przeglądarkowych, workflowy, konfiguracje Compose, wykluczenia kontekstu budowania, świeże obrazy, kontrole stanu oraz integrację PostgreSQL/Nginx. Eksportuje i importuje dokładne archiwum trzech obrazów, sprawdza 48 kombinacji warunków wydania, tożsamość obrazów w formatach klasycznym i OCI oraz tworzy wyłącznie lokalne tagi testowe w formacie SHA. Testowy SHA pochodzi z manifestu źródeł i nie jest przedstawiany jako prawdziwy commit ani opublikowane wydanie.
 
 Pierwsze czyste środowisko wykonuje dodatkowo dziesięć kolejnych pełnych zestawów przeglądarkowych jako osobne procesy Python, bez automatycznych ponowień. Każdy test ma własną tymczasową bazę, serwer i stan dostawcy. Żądania przeglądarki mogą używać tylko serwera testowego i atrap kafelków mapy; odpowiedzi Gemini i wyszukiwania adresów są atrapami. Nieoczekiwany ruch zewnętrzny, błędy JavaScript, nieobsłużone odrzucenia obietnic, wyjątki serwera i niezamknięte połączenia bazy powodują niepowodzenie testów. Interakcje z kartami czekają na fonty i używają zwykłych kontroli gotowości elementów do przewijania, myszy i dotyku, bez wymuszonych kliknięć i obchodzenia CSP.
 

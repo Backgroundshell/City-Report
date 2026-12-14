@@ -25,6 +25,7 @@ import city
 import priorities
 import validation
 import security
+import database
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -331,9 +332,8 @@ def seed_categories(connection):
         connection.execute("DELETE FROM categories WHERE id=?", (legacy["id"],))
 
 
-def init_db():
-    with closing(db()) as c, c:
-        c.executescript("""
+def _upgrade_legacy_schema(c):
+    for statement in """
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,role TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE NOT NULL,color TEXT NOT NULL DEFAULT '#2f80ed');
         CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id),category_id INTEGER NOT NULL REFERENCES categories(id),title TEXT NOT NULL,description TEXT NOT NULL,address TEXT NOT NULL,latitude REAL,longitude REAL,status TEXT NOT NULL DEFAULT 'Nowe',photo_name TEXT,photo_data TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -354,31 +354,48 @@ def init_db():
             direction TEXT NOT NULL CHECK(direction IN ('outgoing','incoming')),
             body TEXT NOT NULL,created_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS city_messages_case_id ON city_messages(case_id,id);
-        """)
-        c.execute("BEGIN")
-        priorities.migrate(c)
-        if "department" not in {r[1] for r in c.execute("PRAGMA table_info(city_messages)")}:
-            c.execute("ALTER TABLE city_messages ADD COLUMN department TEXT")
-            c.execute("UPDATE city_messages SET department=(SELECT department FROM city_cases WHERE id=city_messages.case_id)")
-        if "password_hash" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
-            c.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
-        if "description_source" not in {r[1] for r in c.execute("PRAGMA table_info(reports)")}:
-            c.execute("ALTER TABLE reports ADD COLUMN description_source TEXT CHECK (description_source IN ('manual', 'ai', 'ai_edited'))")
-            # Only automatic generation had a report-specific audit record in older versions.
-            c.execute("""UPDATE reports SET description_source='ai' WHERE EXISTS (
-                SELECT 1 FROM audit_log a WHERE a.entity='report' AND a.entity_id=reports.id
-                AND a.event_type='CREATE' AND a.details LIKE 'Utworzono zgłoszenie „%” z opisem AI')""")
-        seed_categories(c)
-        if c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
-            c.executemany("INSERT INTO users(name,email,role) VALUES(?,?,?)", [("Anna Kowalska","anna@cityreport.local","Administrator"),("Jan Nowak","jan@cityreport.local","Mieszkaniec")])
-            c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,1,"Duża dziura na jezdni","Uszkodzona nawierzchnia utrudnia przejazd rowerem.","ul. Chmielna 12",50.0618,19.9383,"W toku",now(),now()))
-            c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,2,"Niedziałająca latarnia","Latarnia nie działa od kilku dni.","ul. Długa 7",50.0641,19.9368,"Nowe",now(),now()))
-            log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
-        for email, password in [("jan@cityreport.local", os.getenv("CITYREPORT_RESIDENT_PASSWORD", "CityReport123!")), ("anna@cityreport.local", os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"))]:
-            user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
-            if user:
-                c.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user["id"]))
-        security.initialize(c)
+    """.split(";"):
+        if statement.strip():
+            c.execute(statement)
+    priorities.migrate(c)
+    if "department" not in {r[1] for r in c.execute("PRAGMA table_info(city_messages)")}:
+        c.execute("ALTER TABLE city_messages ADD COLUMN department TEXT")
+        c.execute("UPDATE city_messages SET department=(SELECT department FROM city_cases WHERE id=city_messages.case_id)")
+    if "password_hash" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
+        c.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+    if "description_source" not in {r[1] for r in c.execute("PRAGMA table_info(reports)")}:
+        c.execute("ALTER TABLE reports ADD COLUMN description_source TEXT CHECK (description_source IN ('manual', 'ai', 'ai_edited'))")
+        # Only automatic generation had a report-specific audit record in older versions.
+        c.execute("""UPDATE reports SET description_source='ai' WHERE EXISTS (
+            SELECT 1 FROM audit_log a WHERE a.entity='report' AND a.entity_id=reports.id
+            AND a.event_type='CREATE' AND a.details LIKE 'Utworzono zgłoszenie „%” z opisem AI')""")
+    security.initialize(c)
+
+
+def _initialize_data(c):
+    # Retain idempotent baseline reconciliation for legacy restores.
+    _upgrade_legacy_schema(c)
+    seed_categories(c)
+    if c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+        c.executemany("INSERT INTO users(name,email,role) VALUES(?,?,?)", [("Anna Kowalska","anna@cityreport.local","Administrator"),("Jan Nowak","jan@cityreport.local","Mieszkaniec")])
+        c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,1,"Duża dziura na jezdni","Uszkodzona nawierzchnia utrudnia przejazd rowerem.","ul. Chmielna 12",50.0618,19.9383,"W toku",now(),now()))
+        c.execute("INSERT INTO reports(user_id,category_id,title,description,address,latitude,longitude,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",(2,2,"Niedziałająca latarnia","Latarnia nie działa od kilku dni.","ul. Długa 7",50.0641,19.9368,"Nowe",now(),now()))
+        log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
+    for email, password in [("jan@cityreport.local", os.getenv("CITYREPORT_RESIDENT_PASSWORD", "CityReport123!")), ("anna@cityreport.local", os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"))]:
+        user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
+        if user:
+            c.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user["id"]))
+
+
+def migration_registry():
+    return (database.Migration(1, "legacy-schema", _upgrade_legacy_schema, 1,
+        dependencies=(priorities.migrate, security.initialize)),)
+
+
+def init_db():
+    with closing(db()) as connection:
+        return database.migrate(connection, migration_registry(), initialize=_initialize_data)
+
 
 def rows(query, args=()):
     with closing(db()) as c, c: return [dict(r) for r in c.execute(query,args).fetchall()]

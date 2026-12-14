@@ -16,6 +16,10 @@ import urllib.error
 import app
 import dev
 import locations
+import database
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 PHOTO_FIXTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
 
@@ -1230,6 +1234,228 @@ class AuthenticationTests(unittest.TestCase):
         with closing(app.db()) as connection, connection:
             self.assertEqual(before, [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")])
             self.assertEqual(passwords, [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")])
+
+
+class MigrationFoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)/'migration.db'
+        environment = patch.dict(app.os.environ, {'DATABASE_URL':'',
+            'CITYREPORT_ADMIN_PASSWORD':'CityReportAdmin123!', 'CITYREPORT_RESIDENT_PASSWORD':'CityReport123!'})
+        environment.start()
+        self.addCleanup(environment.stop)
+        location = patch.object(app,'DB_PATH',self.path)
+        location.start()
+        self.addCleanup(location.stop)
+
+    @staticmethod
+    def first(connection):
+        connection.execute('CREATE TABLE fixture(id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
+        connection.execute("INSERT INTO fixture VALUES(1,'keeper')")
+
+    @staticmethod
+    def expanded(connection):
+        connection.execute('CREATE TABLE extra(id INTEGER PRIMARY KEY, value TEXT)')
+        connection.execute("INSERT INTO extra VALUES(1,'additional data')")
+
+    @staticmethod
+    def failed(connection):
+        connection.execute('CREATE TABLE partial(id INTEGER PRIMARY KEY)')
+        connection.execute("UPDATE fixture SET value='uncommitted change'")
+        raise ValueError('private database or provider detail')
+
+    def plan(self):
+        return (database.Migration(1,'fixture',self.first,1),)
+
+    def application_versions(self):
+        return [migration.version for migration in app.migration_registry()]
+
+    def snapshot(self, connection):
+        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        return {name:sorted((tuple(row) for row in connection.execute('SELECT * FROM '+name)),key=repr)
+                for name in tables}
+
+    def legacy(self):
+        app.init_db()
+        with closing(app.db()) as connection, connection:
+            connection.execute('DROP TABLE schema_migrations')
+            connection.execute('UPDATE reports SET photo_data=?,photo_name=? WHERE id=1',(PHOTO_FIXTURE,'synthetic.png'))
+            connection.execute("INSERT INTO sessions VALUES('synthetic-session',2,2000000000)")
+            connection.execute("INSERT INTO categories(name,color) VALUES('Własna kategoria','#123456')")
+            user = dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
+            case = app.city.create_case(connection,user,{'report_id':1,'department':'roads',
+                'subject':'Synthetic legacy case','body':'Synthetic saved correspondence'},app.now())
+            app.city.add_message(connection,case['id'],user,{'direction':'incoming','body':'Synthetic reply'},app.now())
+
+    def test_fresh_and_repeated_startup_records_one_immutable_migration(self):
+        result = app.init_db()
+        self.assertEqual(result['applied'],self.application_versions())
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        result = app.init_db()
+        self.assertEqual(result['applied'],[])
+        self.assertEqual(result['pending'],[])
+        self.assertEqual(result['version'],len(self.application_versions()))
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),before)
+
+    def test_legacy_adoption_preserves_accounts_sessions_photos_and_city_correspondence(self):
+        self.legacy()
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        self.assertEqual(app.init_db()['applied'],self.application_versions())
+        app.init_db()
+        with closing(app.db()) as connection:
+            after = self.snapshot(connection)
+        after.pop('schema_migrations')
+        self.assertEqual(after,before)
+
+    def test_failed_upgrade_rolls_back_schema_data_and_ledger_without_private_errors(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan())
+            before = self.snapshot(connection)
+            with self.assertRaises(database.MigrationError) as failure:
+                database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.failed,1),))
+            self.assertNotIn('private',str(failure.exception))
+            self.assertEqual(self.snapshot(connection),before)
+            self.assertFalse(connection.in_transaction)
+            result = database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.expanded,1),))
+            self.assertEqual(result['applied'],[2])
+
+    def test_failed_fresh_batch_leaves_no_partial_schema_and_can_retry(self):
+        with closing(app.db()) as connection:
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.failed,1),))
+            self.assertEqual(self.snapshot(connection),{})
+            result = database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.expanded,1),))
+            self.assertEqual(result['applied'],[1,2])
+
+    def test_four_concurrent_startups_seed_and_upgrade_only_once(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _:app.init_db(),range(4)))
+        self.assertEqual(sum(result['applied'] == self.application_versions() for result in results),1)
+        self.assertEqual(len(app.rows('SELECT id FROM users')),2)
+        self.assertEqual(len(app.rows('SELECT id FROM reports')),2)
+        self.assertEqual(len(app.rows('SELECT version FROM schema_migrations')),len(self.application_versions()))
+
+    def test_failed_initializer_rolls_back_complete_startup_and_recovers(self):
+        with patch.object(app,'_initialize_data',side_effect=RuntimeError('private initialization detail')):
+            with self.assertRaises(database.MigrationError):
+                app.init_db()
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),{})
+        self.assertEqual(app.init_db()['applied'],self.application_versions())
+
+    def test_status_is_read_only_on_an_unversioned_database(self):
+        with closing(app.db()) as connection:
+            state = database.migration_status(connection,app.migration_registry())
+            self.assertEqual(state['version'],0)
+            self.assertEqual(state['pending'],self.application_versions())
+            self.assertEqual(self.snapshot(connection),{})
+
+    def test_invalid_registry_is_rejected_before_starting_a_transaction(self):
+        bad = ((), (database.Migration(2,'gap',self.first,1),),
+            self.plan()+(database.Migration(2,'fixture',self.expanded,1),),
+            (database.Migration(1,'bad-name',self.first,2),))
+        with closing(app.db()) as connection:
+            for plan in bad:
+                with self.subTest(plan=repr(plan)), self.assertRaises(database.MigrationError):
+                    database.migrate(connection,plan)
+                self.assertFalse(connection.in_transaction)
+                self.assertEqual(self.snapshot(connection),{})
+
+    def test_applied_definition_drift_is_rejected_without_changing_data(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan())
+            before = self.snapshot(connection)
+            for changed in (replace(self.plan()[0],apply=self.expanded),replace(self.plan()[0],name='renamed')):
+                with self.assertRaises(database.MigrationError):
+                    database.migrate(connection,(changed,))
+                self.assertEqual(self.snapshot(connection),before)
+
+    def test_expand_contract_allows_old_reader_until_a_breaking_migration(self):
+        with closing(app.db()) as connection:
+            expanded = self.plan()+(database.Migration(2,'expanded',self.expanded,1),)
+            database.migrate(connection,expanded)
+            before = self.snapshot(connection)
+            state = database.migrate(connection,self.plan())
+            self.assertEqual(state['version'],2)
+            self.assertEqual(state['applied'],[])
+            self.assertEqual(self.snapshot(connection),before)
+            def contract(session):
+                session.execute('ALTER TABLE extra ADD COLUMN newer TEXT')
+            database.migrate(connection,expanded+(database.Migration(3,'contract',contract,3),))
+            before = self.snapshot(connection)
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+            self.assertEqual(self.snapshot(connection),before)
+
+    def test_noncontiguous_history_is_rejected(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan()+(database.Migration(2,'expanded',self.expanded,1),))
+            connection.execute('DELETE FROM schema_migrations WHERE version=1')
+            connection.commit()
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+
+    def test_restore_contains_future_feature_tables_and_compatible_older_reader(self):
+        self.legacy()
+        app.init_db()
+        with closing(app.db()) as connection:
+            future_version = len(app.migration_registry())+1
+            plan = app.migration_registry()+(database.Migration(future_version,'expanded',self.expanded,1),)
+            database.migrate(connection,plan)
+            before = self.snapshot(connection)
+            restored_path = Path(self.temp.name)/'restored.db'
+            with closing(sqlite3.connect(restored_path)) as restored:
+                connection.backup(restored)
+        with patch.object(app,'DB_PATH',restored_path):
+            self.assertEqual(app.init_db()['version'],future_version)
+            with closing(app.db()) as restored:
+                self.assertEqual(self.snapshot(restored),before)
+
+    def test_callbacks_cannot_commit_or_use_implicitly_committing_scripts(self):
+        with closing(app.db()) as connection:
+            for operation in ('commit','rollback','executescript','sql','comment-sql','multiple'):
+                def invalid(session):
+                    session.execute('CREATE TABLE incomplete(id INTEGER)')
+                    if operation == 'sql':
+                        session.execute('COMMIT')
+                    elif operation == 'comment-sql':
+                        session.execute('/* legacy note */ -- another note\nCOMMIT')
+                    elif operation == 'multiple':
+                        session.execute('SELECT 1; COMMIT')
+                    elif operation == 'executescript':
+                        session.executescript('SELECT 1;')
+                    else:
+                        getattr(session,operation)()
+                with self.subTest(operation=operation), self.assertRaises(database.MigrationError):
+                    database.migrate(connection,(database.Migration(1,'invalid',invalid,1),))
+                self.assertEqual(self.snapshot(connection),{})
+
+    def test_caller_transaction_is_not_committed_or_rolled_back(self):
+        with closing(app.db()) as connection:
+            connection.execute('CREATE TABLE caller(value TEXT)')
+            connection.execute("INSERT INTO caller VALUES('pending')")
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+            self.assertTrue(connection.in_transaction)
+            self.assertEqual(connection.execute('SELECT value FROM caller').fetchone()[0],'pending')
+            connection.rollback()
+
+    def test_developer_status_does_not_change_rows_and_migrate_is_repeatable(self):
+        app.init_db()
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(dev.main(['db-status']),0)
+        self.assertEqual(json.loads(output.getvalue())['version'],len(self.application_versions()))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(dev.main(['db-migrate']),0)
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),before)
 
 
 if __name__ == "__main__":

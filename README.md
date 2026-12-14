@@ -21,6 +21,8 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000/). Restart the Python process
 
 ## Run with Docker
 
+Database startup now uses ordered, checksummed migrations with a persistent `schema_migrations` ledger. All pending schema/data upgrades and startup initialization share one transaction and database lock; failed upgrades roll back without replacing accounts, reports, photos or city correspondence. Existing legacy repair and default-category initialization remain repeatable. `python dev.py db-status` performs read-only compatibility preflight, and `python dev.py db-migrate` applies the normal startup upgrade explicitly. Future feature migrations declare their oldest compatible schema reader; incompatible older releases refuse startup. The [migration and restore runbook](MIGRATIONS.md) covers authoring, preflight, full backups, verified restore drills and image rollback limits. The production PostgreSQL volume identity is unchanged. Regression checks use synthetic SQLite/PostgreSQL data, including concurrent startup and controlled failure; no live migration or deployment is part of development verification.
+
 Docker Compose starts three services, each with its own Dockerfile.
 
 | Service | Dockerfile | Purpose |
@@ -65,7 +67,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-The SQLite suite has 101 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+Run the complete SQLite regression suite with Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -77,7 +79,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 101 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 15 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the SQLite regression suite and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs the Playwright browser regression suite against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -341,7 +343,7 @@ Ordinary questions and prompts return text without a required JSON Schema. The b
 
 ## Verification
 
-The complete regression set contains 101 Python tests and 15 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, photo description success/failure, and assistant maps with grouped markers, missing locations, tile failures and cleanup.
+The complete regression suite covers Python API/unit tests and browser checks. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, photo description success/failure, and assistant maps with grouped markers, missing locations, tile failures and cleanup.
 
 In a Python 3.13 environment, install and run the browser checks separately.
 
@@ -420,7 +422,7 @@ The default validation runs two fresh Ubuntu 24.04 environments. It uses Python 
 
 The launcher copies an allowlisted snapshot without `.git`, private environments, keys, existing databases, Python caches, virtual environments or other local artifacts. It checks source credential patterns and fingerprints any existing local SQLite databases. The test engines use unique isolated networks, mount no host Docker socket or application volumes, and publish no host ports. Docker must support privileged Linux containers for these temporary engines. The command downloads public tooling/dependencies and stores sizeable image archives and browser traces locally; it does not deploy, publish images or perform Git/GitHub operations.
 
-Each pipeline checks dependency advisories, all 101 Python tests, JavaScript and Bash syntax, all 15 browser cases, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
+Each pipeline checks dependency advisories, all Python tests, JavaScript and Bash syntax, the complete browser suite, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
 
 Clean run 1 additionally executes ten consecutive complete browser suites as separate Python processes, with no automatic retries. Each test has its own temporary database, server and provider state. Browser requests permit only the fixture server and mocked map tiles; Gemini/location responses are mocked. Unexpected external traffic, JavaScript errors, unhandled rejections, server exceptions and leaked database connections fail the tests. Report-card interactions wait for fonts and use normal locator actionability for scrolling, mouse and touch; no forced clicks or CSP bypass are used.
 

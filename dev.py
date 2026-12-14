@@ -11,6 +11,8 @@ from contextlib import closing
 
 import app
 import chat_report_fixtures
+import database
+import json
 
 
 def main(argv=None):
@@ -20,6 +22,8 @@ def main(argv=None):
     photo_check = commands.add_parser("check-gemini-photo", help="Sprawdź analizę zdjęcia przez Gemini bez zapisu zgłoszenia")
     photo_check.add_argument("--image", type=Path, help="Zdjęcie do wysłania do Gemini; bez opcji używany jest testowy PNG")
     commands.add_parser("seed-chat-reports", help="Dodaj 150 fikcyjnych zgłoszeń do testowania asystenta AI")
+    commands.add_parser('db-status', help='Sprawdź wersje i zgodność migracji bez zmieniania danych')
+    commands.add_parser('db-migrate', help='Zastosuj migracje transakcyjnie, bez usuwania istniejących danych')
     single = commands.add_parser("delete-report", help="Usuń jedno zgłoszenie wraz ze zdjęciem")
     single.add_argument("id", type=int, help="Numer zgłoszenia z panelu obsługi")
     commands.add_parser("delete-all-reports", help="Trwale usuń wszystkie zgłoszenia wraz ze zdjęciami")
@@ -52,6 +56,15 @@ def main(argv=None):
         return 1
 
     try:
+        if args.command == 'db-migrate':
+            state = app.init_db()
+            print(json.dumps({key:state[key] for key in ('version','supported_version','minimum_reader','applied')}))
+            return 0
+        if args.command == 'db-status':
+            with closing(app.db()) as connection:
+                state = database.migration_status(connection, app.migration_registry())
+            print(json.dumps(state))
+            return 0
         with closing(app.db()) as connection, connection:
             if args.command == "seed-chat-reports":
                 connection.execute("BEGIN IMMEDIATE")
@@ -78,7 +91,7 @@ def main(argv=None):
             elif args.command == "clear-log":
                 count = connection.execute("DELETE FROM audit_log").rowcount
                 message = f"Usunięto wpisy z dziennika operacji ({count})." if count else "Dziennik operacji jest już pusty."
-    except (sqlite3.Error, ValueError) as error:
+    except (sqlite3.Error, ValueError, database.MigrationError) as error:
         print(f"Nie udało się wykonać polecenia ({error}).", file=sys.stderr)
         return 1
     print(message)
