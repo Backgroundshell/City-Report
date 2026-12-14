@@ -225,7 +225,12 @@ def verify_migrations():
             with closing(connect()) as connection:
                 after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
-                assert after == before, 'Legacy rows changed during the PostgreSQL upgrade'
+                assert set(after)==set(before)|{'report_events'}, 'Unexpected table inventory after feature migration'
+                assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'
+                baselines = list(connection.execute('SELECT * FROM report_events'))
+                assert len(baselines)==2
+                assert all(event['event_type']=='baseline' and event['actor_role']=='legacy'
+                           and event['actor_ref'] is None for event in baselines)
                 for event in connection.execute('SELECT * FROM audit_log'):
                     assert event['actor_kind']=='legacy' and event['actor_id'] is None and event['actor_ref'] is None
                     assert event['event_code']=='legacy' and event['context_json']=='{}'
@@ -380,6 +385,72 @@ def verify_audit_identity():
                 with patch.dict(os.environ,{'GEMINI_API_KEY':''}), patch.object(app.urllib.request,'urlopen') as provider:
                     assert request('POST','/api/ai/check',{},first)[2]['availability']=='unconfigured'
                     provider.assert_not_called()
+
+
+                # The resident conversation is a separate, ownership-scoped
+                # timeline; all author fields come from these authenticated users.
+                from concurrent.futures import ThreadPoolExecutor
+                with closing(connect()) as connection, connection:
+                    connection.execute('''INSERT INTO users(name,email,role,password_hash)
+                        SELECT 'Synthetic other resident','other@example.invalid','Mieszkaniec',password_hash FROM users WHERE id=2''')
+                other = login('other@example.invalid',os.getenv('CITYREPORT_RESIDENT_PASSWORD','CityReport123!'))
+                history_path, message_path = '/api/reports/1/history','/api/reports/1/messages'
+                assert request('GET',history_path)[0]==401
+                assert request('GET',history_path,cookie=other)[0]==404
+                assert request('POST',message_path,{'body':'denied','request_id':str(uuid.uuid4())},other)[0]==404
+                assert request('POST',message_path,{'body':'forged','request_id':str(uuid.uuid4()),'status':'new'},resident)[0]==403
+                status_before = app.rows('SELECT status FROM reports WHERE id=1')[0]['status']
+                result = request('POST',message_path,{'body':'<b>Private resident fixture</b>',
+                    'request_id':str(uuid.uuid4()),'actor_ref':1,'role':'Administrator','created_at':'1900-01-01'},resident)
+                assert result[0]==201
+                assert app.rows('SELECT status FROM reports WHERE id=1')[0]['status']==status_before
+                message_id = result[2]['id']
+                combined = request('POST',message_path,{'body':'Private administrator fixture','type':'progress',
+                    'status':'in_progress','request_id':str(uuid.uuid4())},first)
+                assert combined[0]==201
+                assert app.rows('SELECT status FROM reports WHERE id=1')[0]['status']=='W toku'
+                assert request('GET',path,cookie=first)[2]['status']=='in_progress'
+                retry_payload = {'body':'Private idempotent fixture','request_id':str(uuid.uuid4())}
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    retried = list(pool.map(lambda _:request('POST',message_path,retry_payload,first),range(4)))
+                assert sorted(result[0] for result in retried)==[200,200,200,201]
+                assert len({result[2]['id'] for result in retried})==1
+                assert request('POST',message_path,{**retry_payload,'body':'changed'},first)[0]==409
+                history, cursor = [], None
+                while True:
+                    page = request('GET',history_path+'?limit=2'+('&after='+str(cursor) if cursor else ''),cookie=resident)[2]
+                    history.extend(page['events'])
+                    cursor = page['next_cursor']
+                    if cursor is None:
+                        break
+                assert [(event['created_at'],event['id']) for event in history]==sorted((event['created_at'],event['id']) for event in history)
+                assert len({event['id'] for event in history})==len(history)
+                authored = next(event for event in history if event['id']==message_id)
+                assert authored['actor_ref']==2 and authored['actor_role']=='resident'
+                assert authored['body']=='<b>Private resident fixture</b>' and authored['attachments']==[]
+                changed = next(event for event in history if event['related_event_id']==combined[2]['id'])
+                assert changed['new_status']=='in_progress' and changed['actor_role']=='administrator'
+                assert 'Private resident fixture' not in json.dumps(app.rows('SELECT * FROM audit_log'))
+                tables = ('reports','report_events','audit_log','city_cases','city_messages')
+                before_history = {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}
+                with closing(connect()) as connection, connection:
+                    connection.execute("""CREATE FUNCTION reject_report_history() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN IF NEW.event_type='status_changed' THEN RAISE EXCEPTION 'synthetic history failure'; END IF; RETURN NEW; END; $$""")
+                    connection.execute('CREATE TRIGGER reject_report_history BEFORE INSERT ON report_events FOR EACH ROW EXECUTE FUNCTION reject_report_history()')
+                assert request('POST',message_path,{'body':'Rollback combined fixture',
+                    'request_id':str(uuid.uuid4()),'status':'resolved'},first)[0]==400
+                assert {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in tables}==before_history
+                with closing(connect()) as connection, connection:
+                    connection.execute('DROP TRIGGER reject_report_history ON report_events')
+                app.init_db()
+                assert request('GET',history_path,cookie=resident)[2]['events']==history
+                with closing(connect()) as connection:
+                    try:
+                        database.migration_status(connection,app.migration_registry()[:2])
+                    except database.MigrationError:
+                        pass
+                    else:
+                        raise AssertionError('An older history-free writer passed compatibility preflight')
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:1])
@@ -392,6 +463,7 @@ def verify_audit_identity():
                 server.server_close()
                 thread.join()
         print('PASS PostgreSQL audit actors, UTC/context, privacy, resident denial, atomic failure, restart persistence and older-writer gate')
+        print('PASS PostgreSQL owned report history, immutable roles, pagination, concurrent idempotency, combined status/city/audit rollback and restart')
     finally:
         with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
             connection.execute('DROP SCHEMA '+schema+' CASCADE')

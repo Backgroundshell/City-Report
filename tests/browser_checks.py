@@ -20,6 +20,7 @@ import urllib.error
 from urllib.parse import urlsplit
 import warnings
 import zlib
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app
@@ -242,6 +243,56 @@ class InterfaceChecks(unittest.TestCase):
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")
+
+    def test_report_history_is_scoped_paginated_and_renders_messages_as_text(self):
+        literal = '<img src=x onerror=alert(1)> & resident message'
+        with closing(app.db()) as connection, connection:
+            user = dict(connection.execute('SELECT * FROM users WHERE id=2').fetchone())
+            for index in range(52):
+                database.add_report_message(connection,1,user,{'body':literal if index==0 else f'History fixture {index}',
+                    'request_id':str(uuid.uuid4())})
+        for width in (320,390,768,1440):
+            with self.subTest(width=width):
+                page = self.login(role='resident',width=width,route='#/reports/1')
+                events = page.locator('#report-history-list .report-history-event')
+                expect(events).to_have_count(50)
+                expect(page.locator('.report-history-body').first).to_have_text(literal)
+                self.assertEqual(page.locator('#report-history-list img').count(),0)
+                expect(page.locator('.report-history-actor').nth(1)).to_contain_text('Mieszkaniec')
+                page.locator('#report-history-more').click()
+                expect(events).to_have_count(53)
+                expect(page.locator('#report-history-more')).to_be_hidden()
+                ids = events.evaluate_all('items => items.map(item => item.dataset.eventId)')
+                self.assertEqual(len(ids),len(set(ids)))
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                page.reload()
+                expect(events).to_have_count(50)
+                # Another resident cannot discover this report's history.
+                with closing(app.db()) as connection, connection:
+                    connection.execute('UPDATE reports SET user_id=1 WHERE id=2')
+                self.assertEqual(page.request.get(self.base+'/api/reports/2/history').status,404)
+
+    def test_history_loading_failure_retry_and_empty_states_keep_report_details(self):
+        page = self.login(role='resident',width=390)
+        pending = []
+        pattern = '**/api/reports/1/history?*'
+        page.route(pattern,lambda route:pending.append(route))
+        with page.expect_request(lambda request:'/api/reports/1/history?' in request.url):
+            page.goto(self.base+'/#/reports/1')
+        expect(page.locator('#detail-description')).to_be_visible()
+        expect(page.locator('#report-history-feedback')).to_have_text('Wczytywanie historii…')
+        self.assertEqual(len(pending),1)
+        pending.pop().fulfill(status=500,content_type='application/json',body='{}')
+        expect(page.locator('#report-history-feedback')).to_contain_text('Nie udało się wczytać historii')
+        expect(page.locator('#detail-description')).to_be_visible()
+        page.unroute(pattern)
+        page.locator('#report-history-more').click()
+        expect(page.locator('#report-history-list .report-history-event')).to_have_count(1)
+        page.route(pattern,lambda route:route.fulfill(status=200,content_type='application/json',
+            body=json.dumps({'events':[],'next_cursor':None})))
+        page.reload()
+        expect(page.locator('#report-history-feedback')).to_have_text('Brak wpisów w historii zgłoszenia.')
+        expect(page.locator('#report-history-more')).to_be_hidden()
 
     def test_audit_shows_safe_actor_context_time_and_legacy_on_all_layouts(self):
         name = '<img src=x onerror=alert(1)> Administrator'

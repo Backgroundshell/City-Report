@@ -12,6 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 import urllib.error
+import uuid
 
 import app
 import dev
@@ -1583,6 +1584,211 @@ class GeminiAvailabilityTests(unittest.TestCase):
                 self.assertEqual(future.result(timeout=10)['availability'],'available')
             upstream.assert_called_once()
         self.assertEqual(app.rows('SELECT * FROM security_leases'),[])
+
+
+class ReportHistoryTests(unittest.TestCase):
+    close_server = AuditIdentityTests.close_server
+    request = AuditIdentityTests.request
+    login = AuditIdentityTests.login
+
+    def setUp(self):
+        AuditIdentityTests.setUp(self)
+        self.admin = self.login()
+        self.resident = self.login('jan@cityreport.local','CityReport123!')
+        with closing(app.db()) as connection, connection:
+            self.other_id = connection.execute("""INSERT INTO users(name,email,role,password_hash)
+                SELECT 'Other resident','other@example.invalid','Mieszkaniec',password_hash FROM users WHERE id=2""").lastrowid
+        self.other = self.login('other@example.invalid','CityReport123!')
+
+    def message(self, cookie=None, **changes):
+        return self.request('POST','/api/reports/1/messages',
+            {'body':'Synthetic reply','request_id':str(uuid.uuid4()),**changes},cookie or self.admin)
+
+    def history(self, query='', cookie=None, report_id=1):
+        status, _, result = self.request('GET',f'/api/reports/{report_id}/history'+query,cookie=cookie or self.resident)
+        self.assertEqual(status,200,result)
+        return result
+
+    def snapshot(self):
+        return {name:app.rows('SELECT * FROM '+name+' ORDER BY id')
+                for name in ('reports','report_events','audit_log','city_cases','city_messages')}
+
+    def test_owner_other_admin_anonymous_matrix_and_server_attribution(self):
+        self.assertEqual(self.request('GET','/api/reports/1/history')[0],401)
+        self.assertEqual(self.request('POST','/api/reports/1/messages',{})[0],401)
+        for path in ('/api/reports/1/history','/api/reports/999999/history'):
+            self.assertEqual(self.request('GET',path,cookie=self.other)[0],404)
+        self.assertEqual(self.message(self.other)[0],404)
+        before = datetime.fromisoformat(app.now())
+        literal = '<img src=x onerror=alert(1)> & private reply'
+        for cookie, actor, role in ((self.resident,2,'resident'),(self.admin,1,'administrator')):
+            status, _, result = self.message(cookie,body=literal,author_id=self.other_id,
+                actor_ref=self.other_id,role='Administrator',created_at='1900-01-01T00:00:00Z')
+            self.assertEqual(status,201,result)
+            event = next(event for event in self.history()['events'] if event['id']==result['id'])
+            self.assertEqual(event['actor_ref'],actor)
+            self.assertEqual(event['actor_role'],role)
+            self.assertEqual(event['body'],literal)
+            self.assertEqual(event['attachments'],[])
+            self.assertNotIn('payload_hash',event)
+            self.assertNotIn('request_id',event)
+            timestamp = datetime.fromisoformat(event['created_at'])
+            self.assertEqual(timestamp.utcoffset().total_seconds(),0)
+            self.assertGreaterEqual(timestamp,before)
+        self.assertEqual(self.history(cookie=self.admin),self.history())
+        self.assertNotIn('private reply',json.dumps(app.rows('SELECT * FROM audit_log')))
+        self.assertEqual(self.request('GET','/api/city/cases',cookie=self.resident)[0],403)
+
+    def test_plain_message_and_combined_status_are_atomic_and_city_case_stays_consistent(self):
+        case = AuditIdentityTests.create_case(self,self.admin)
+        before = app.rows('SELECT status FROM reports WHERE id=1')[0]['status']
+        self.assertEqual(self.message(body='Plain message')[0],201)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],before)
+        status, _, result = self.message(body='Repair completed',type='repair_confirmed',status='resolved')
+        self.assertEqual(status,201,result)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],'Rozwiązane')
+        self.assertEqual(app.rows('SELECT status FROM city_cases WHERE id=?',(case['id'],))[0]['status'],'resolved')
+        events = self.history()['events']
+        changed = [event for event in events if event['event_type']=='status_changed']
+        self.assertEqual(len(changed),1)
+        self.assertEqual(changed[0]['old_status'],'in_progress')
+        self.assertEqual(changed[0]['new_status'],'resolved')
+        self.assertEqual(changed[0]['related_event_id'],result['id'])
+        self.assertEqual(changed[0]['actor_ref'],1)
+        self.assertEqual(self.message(body='Confirmation repeated',status='resolved')[0],201)
+        self.assertEqual(len([event for event in self.history()['events'] if event['event_type']=='status_changed']),1)
+
+    def test_all_message_semantics_are_explicit_and_residents_cannot_elevate(self):
+        initial = app.rows('SELECT status FROM reports WHERE id=1')[0]['status']
+        for kind in database.MESSAGE_TYPES:
+            self.assertEqual(self.message(type=kind)[0],201)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],initial)
+        before = self.snapshot()
+        for changes in ({'status':'resolved'},{'status':None},{'type':'progress'},{'type':'information_request'}):
+            self.assertEqual(self.message(self.resident,**changes)[0],403)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_validation_is_bounded_and_no_attachment_transport_is_implied(self):
+        before = self.snapshot()
+        for changes in ({'body':''},{'body':' '},{'body':[]},{'body':'x'*4001},
+                        {'request_id':None},{'request_id':'private string'},{'type':'unknown'},
+                        {'type':[]},{'status':'Rozwiązane'},{'status':True},{'status':'rejected'},
+                        {'attachments':['data:video/mp4;base64,private']}):
+            self.assertEqual(self.message(**changes)[0],400,changes)
+        self.assertEqual(self.snapshot(),before)
+        self.assertEqual(self.message(self.resident,body='x'*4000,attachments=[])[0],201)
+
+    def test_idempotent_retry_reuses_original_event_and_conflicts_on_changed_payload(self):
+        key = str(uuid.uuid4())
+        status, _, first = self.message(request_id=key,body='Exact reply',status='resolved')
+        self.assertEqual(status,201)
+        before = self.snapshot()
+        status, _, retry = self.message(request_id=key.upper(),body=' Exact reply ',status='resolved')
+        self.assertEqual(status,200)
+        self.assertEqual(retry['id'],first['id'])
+        self.assertTrue(retry['replayed'])
+        self.assertEqual(self.snapshot(),before)
+        for changes in ({'body':'Changed reply'},{'status':'new'},{'type':'progress'}):
+            payload = {'request_id':key,'body':'Exact reply','status':'resolved',**changes}
+            self.assertEqual(self.message(**payload)[0],409)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_concurrent_retries_and_independent_messages_have_no_duplicates(self):
+        key = str(uuid.uuid4())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _:self.message(request_id=key),range(4)))
+        self.assertEqual(sorted(result[0] for result in results),[200,200,200,201])
+        self.assertEqual(len({result[2]['id'] for result in results}),1)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda index:self.message(body=f'Concurrent {index}'),range(4)))
+        self.assertTrue(all(result[0]==201 for result in results),results)
+        events = [event for event in self.history()['events'] if event['event_type']=='message']
+        self.assertEqual(len(events),5)
+        self.assertEqual(len(app.rows("SELECT id FROM audit_log WHERE event_code='report.message_created'")),5)
+
+    def test_history_orders_by_time_then_id_and_paginates_without_cross_report_cursors(self):
+        for index in range(5):
+            self.assertEqual(self.message(body=f'Page message {index}')[0],201)
+        with closing(app.db()) as connection, connection:
+            ids = [row['id'] for row in connection.execute('SELECT id FROM report_events WHERE report_id=1 ORDER BY id')]
+            for index, event_id in enumerate(ids):
+                connection.execute('UPDATE report_events SET created_at=? WHERE id=?',
+                    ('2026-01-01T00:00:0'+str(index%2)+'+00:00',event_id))
+        expected = [row['id'] for row in app.rows('SELECT id FROM report_events WHERE report_id=1 ORDER BY created_at,id')]
+        collected, cursor = [], None
+        while True:
+            page = self.history('?limit=2'+('&after='+str(cursor) if cursor else ''))
+            collected += [event['id'] for event in page['events']]
+            cursor = page['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual(collected,expected)
+        foreign = app.rows('SELECT id FROM report_events WHERE report_id=2')[0]['id']
+        for query in ('?limit=0','?limit=101','?limit=x','?limit=1&limit=2','?other=1',
+                      '?after=0','?after=999999','?after='+str(foreign)):
+            self.assertEqual(self.request('GET','/api/reports/1/history'+query,cookie=self.resident)[0],400)
+
+    def test_audit_and_late_status_history_failures_rollback_the_whole_operation(self):
+        AuditIdentityTests.create_case(self,self.admin)
+        before = self.snapshot()
+        for table, condition in (('audit_log',''),('report_events',"WHEN NEW.event_type='status_changed'")):
+            with self.subTest(table=table):
+                with closing(app.db()) as connection, connection:
+                    connection.execute(f"CREATE TRIGGER reject_history BEFORE INSERT ON {table} {condition} BEGIN SELECT RAISE(ABORT,'history fixture'); END")
+                try:
+                    self.assertEqual(self.message(status='resolved')[0],400)
+                    self.assertEqual(self.snapshot(),before)
+                finally:
+                    with closing(app.db()) as connection, connection:
+                        connection.execute('DROP TRIGGER reject_history')
+
+    def test_existing_status_and_city_paths_record_report_history(self):
+        case = AuditIdentityTests.create_case(self,self.admin)
+        self.assertEqual(self.request('POST','/api/reports/1/status',{'status':'Nowe'},self.admin)[0],200)
+        self.assertEqual(self.request('POST',f"/api/city/cases/{case['id']}/settings",
+            {'department':'roads','status':'resolved'},self.admin)[0],200)
+        changes = [event for event in self.history()['events'] if event['event_type']=='status_changed']
+        self.assertEqual([(event['old_status'],event['new_status']) for event in changes],
+                         [('in_progress','new'),('new','resolved')])
+        self.assertTrue(all(event['actor_ref']==1 and event['actor_role']=='administrator' for event in changes))
+
+    def test_role_attribution_survives_role_change_account_deletion_and_audit_cleanup(self):
+        status, _, result = self.message()
+        self.assertEqual(status,201)
+        with closing(app.db()) as connection, connection:
+            connection.execute("UPDATE users SET role='Mieszkaniec' WHERE id=1")
+            connection.execute('DELETE FROM sessions WHERE user_id=1')
+            connection.execute('DELETE FROM users WHERE id=1')
+            connection.execute('DELETE FROM audit_log')
+        app.init_db()
+        event = next(event for event in self.history()['events'] if event['id']==result['id'])
+        self.assertEqual(event['actor_role'],'administrator')
+        self.assertEqual(event['actor_ref'],1)
+        self.assertIsNone(event['actor_name'])
+        self.assertEqual(event['body'],'Synthetic reply')
+        with closing(app.db()) as connection:
+            self.assertEqual(list(connection.execute('PRAGMA foreign_key_check')),[])
+
+    def test_upgrade_preserves_legacy_rows_and_marks_current_snapshot_without_invented_authors(self):
+        with patch.object(app,'DB_PATH',Path(self.temp.name)/'legacy-history.db'):
+            with closing(app.db()) as connection:
+                database.migrate(connection,app.migration_registry()[:2],initialize=app._initialize_data)
+                connection.execute("UPDATE reports SET status='Unknown legacy status',photo_data=? WHERE id=1",(PHOTO_FIXTURE,))
+                connection.commit()
+            before = {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in ('users','reports','audit_log')}
+            self.assertEqual(app.init_db()['applied'],[3])
+            self.assertEqual({name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in before},before)
+            events = app.rows('SELECT * FROM report_events ORDER BY id')
+            self.assertEqual(len(events),2)
+            self.assertTrue(all(event['event_type']=='baseline' and event['actor_role']=='legacy'
+                                and event['actor_ref'] is None for event in events))
+            self.assertEqual(events[0]['new_status'],'legacy')
+            self.assertEqual(events[0]['legacy_status'],'Unknown legacy status')
+            app.init_db()
+            self.assertEqual(app.rows('SELECT * FROM report_events ORDER BY id'),events)
+            with closing(app.db()) as connection:
+                with self.assertRaises(database.MigrationError):
+                    database.migration_status(connection,app.migration_registry()[:2])
 
 
 class MigrationFoundationTests(unittest.TestCase):
