@@ -243,27 +243,75 @@ $$('[data-action="new-report"]').forEach(button => button.onclick = reportModal)
 $('#status-filter')?.addEventListener('change',event=>{filter=event.target.value;render()});
 $('#search')?.addEventListener('input',render);
 let geminiStatusRequest;
+let geminiChecking = false;
+function displayGeminiStatus(result) {
+    const config = $('#gemini-config-status');
+    config.textContent = result.configured
+        ? 'Klucz Gemini jest skonfigurowany na serwerze. Sama konfiguracja nie potwierdza dostępności.'
+        : 'Brak klucza Gemini na serwerze. Analiza zdjęć i asystent wymagają konfiguracji przez administratora wdrożenia.';
+    config.dataset.state = result.configured ? 'configured' : 'missing';
+    const availability = result.availability || (result.configured ? 'unchecked' : 'unconfigured');
+    const status = $('#gemini-availability-status');
+    status.dataset.state = availability;
+    const messages = {
+        unconfigured:'Dostępność: brak konfiguracji. Nie wysłano zapytania do Gemini.',
+        unchecked:'Dostępność: nie sprawdzono. Użyj przycisku, aby wykonać krótkie zapytanie testowe.',
+        available:'Ostatnie sprawdzenie: Gemini odpowiedziało poprawnie.',
+        unavailable:'Ostatnie sprawdzenie: nie udało się potwierdzić dostępności Gemini.',
+    };
+    status.textContent = (messages[availability] || messages.unchecked)
+        + (availability === 'unavailable' && result.message ? ' ' + result.message : '');
+    const checked = $('#gemini-last-check');
+    checked.hidden = !result.checked_at;
+    checked.dateTime = result.checked_at || '';
+    checked.textContent = result.checked_at ? 'Sprawdzono: ' + new Date(result.checked_at).toLocaleString('pl-PL') : '';
+    checked.title = result.checked_at ? result.checked_at + ' (UTC)' : '';
+    $('#gemini-check').disabled = geminiChecking || !result.configured;
+}
 async function refreshGeminiStatus() {
     if (state.user?.role !== 'Administrator') return;
     geminiStatusRequest?.abort();
     const request = new AbortController();
     geminiStatusRequest = request;
-    const status = $('#gemini-config-status');
-    status.textContent = 'Sprawdzanie konfiguracji serwera…';
     try {
         const response = await fetch('/api/ai/status', {signal:request.signal});
         if (!response.ok) throw new Error();
         const result = await response.json();
         if (request.signal.aborted) return;
-        status.textContent = result.configured
-            ? 'Klucz jest skonfigurowany na serwerze. Dostępność usługi sprawdzisz podczas analizy zdjęcia lub rozmowy.'
-            : 'Brak klucza Gemini na serwerze. Analiza zdjęć i asystent wymagają konfiguracji przez administratora wdrożenia.';
-        status.dataset.state = result.configured ? 'configured' : 'missing';
+        if (!geminiChecking) displayGeminiStatus(result);
     } catch (error) {
-        if (!request.signal.aborted) status.textContent = 'Nie udało się sprawdzić konfiguracji Gemini.';
+        if (!request.signal.aborted && !geminiChecking) $('#gemini-availability-status').textContent = 'Nie udało się odczytać stanu Gemini. Odśwież stronę, aby spróbować ponownie.';
     }
 }
-$('#gemini-check').addEventListener('click', refreshGeminiStatus);
+$('#gemini-check').addEventListener('click', async () => {
+    if (geminiChecking || state.user?.role !== 'Administrator') return;
+    geminiChecking = true;
+    geminiStatusRequest?.abort();
+    const button = $('#gemini-check');
+    button.disabled = true;
+    button.textContent = 'Sprawdzanie…';
+    button.setAttribute('aria-busy', 'true');
+    const request = new AbortController();
+    const timer = setTimeout(() => request.abort(), 20000);
+    try {
+        const response = await api('/api/ai/check', {}, request.signal);
+        const result = await response.json();
+        if (!response.ok) throw new Error(response.status === 429
+            ? 'Sprawdzenie jest już wykonywane lub osiągnięto limit. Spróbuj ponownie za chwilę.'
+            : 'Nie udało się wykonać sprawdzenia Gemini. Spróbuj ponownie.');
+        geminiChecking = false;
+        displayGeminiStatus(result);
+    } catch (error) {
+        $('#gemini-availability-status').textContent = error.name === 'AbortError'
+            ? 'Minął czas oczekiwania na sprawdzenie. Odśwież stronę, aby odczytać ostatni wynik.' : error.message;
+    } finally {
+        clearTimeout(timer);
+        geminiChecking = false;
+        button.disabled = $('#gemini-config-status').dataset.state === 'missing';
+        button.textContent = 'Sprawdź dostępność';
+        button.removeAttribute('aria-busy');
+    }
+});
 function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2500)}
 let detailRequest;
 let previousSection;

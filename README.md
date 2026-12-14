@@ -10,6 +10,10 @@ Forwarded client addresses are ignored unless the socket peer belongs to an expl
 
 CityReport is a web application for reporting urban infrastructure problems, including potholes, broken streetlights, damaged pavements, overflowing bins, and maintenance issues. Residents submit reports with locations and optional photos; administrators manage repairs, priorities, city-service correspondence, and a Gemini-powered AI assistant. The interface uses Polish labels.
 
+The administrator's **Gemini AI** panel separates key configuration from verified availability: unconfigured, configured/unchecked, available or unavailable. **Sprawdź dostępność** sends one minimal test prompt, uses a 10-second network timeout and shows the UTC check time in local display. Safe feedback distinguishes rejected credentials, inaccessible model, quota limits, timeout, network/provider errors and malformed replies. Checks can consume provider quota; no reports, photos or conversation are included. Missing configuration makes no provider request.
+
+`GET /api/ai/status` only reads the last result; `POST /api/ai/check` initiates a diagnostic. Both are administrator-only. Navigation never polls Google. Diagnostics use the shared Gemini concurrency budget, allow one diagnostic at a time across processes, and have a separate fixed-window limit of 10 per minute per client/user (`CITYREPORT_RATE_VERIFY`, read from the backend environment). Rejected/busy requests return 429 with `Retry-After` and keep the last verified result. Results describe the latest explicit check, remain in server-process memory, and reset to unchecked after a backend restart or key/model configuration change. Ordinary photo/chat requests keep their existing behavior and do not update this explicit-check result. Credentials and raw provider bodies never appear in status responses.
+
 ## Run locally
 
 ```powershell

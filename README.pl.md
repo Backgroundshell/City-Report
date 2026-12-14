@@ -10,6 +10,10 @@ Przekazane adresy klienta są ignorowane, jeśli bezpośredni nadawca nie należ
 
 CityReport to platforma internetowa do zgłaszania problemów w przestrzeni miejskiej: dziur, niedziałających latarni, uszkodzonych chodników, przepełnionych koszy i innych usterek. Mieszkańcy podają lokalizację i mogą dołączyć zdjęcie. Administratorzy zarządzają naprawami, priorytetami i korespondencją ze służbami oraz korzystają z asystenta Gemini. Interfejs jest w języku polskim.
 
+Panel administratora **Gemini AI** oddziela konfigurację klucza od potwierdzonej dostępności: brak konfiguracji, skonfigurowano/nie sprawdzono, dostępne lub niedostępne. **Sprawdź dostępność** wysyła jedno minimalne zapytanie testowe, stosuje 10-sekundowy limit oczekiwania sieciowego i pokazuje czas sprawdzenia UTC w formacie lokalnym. Bezpieczne komunikaty rozróżniają odrzucony klucz, niedostępny model, limit zapytań, timeout, problemy sieci/dostawcy i nieprawidłową odpowiedź. Sprawdzenie może zużyć limit dostawcy; nie zawiera zgłoszeń, zdjęć ani rozmowy. Brak konfiguracji nie powoduje połączenia z dostawcą.
+
+`GET /api/ai/status` tylko odczytuje ostatni wynik, a `POST /api/ai/check` rozpoczyna diagnostykę. Oba endpointy wymagają roli administratora. Nawigacja nie odpytuje Google. Diagnostyka korzysta ze wspólnego budżetu współbieżności Gemini, dopuszcza jedno sprawdzenie naraz między procesami i ma osobny limit stałego okna: 10 na minutę na klienta/użytkownika (`CITYREPORT_RATE_VERIFY`, odczytywany ze środowiska backendu). Odrzucone lub zajęte żądania zwracają 429 z `Retry-After` i zachowują poprzedni potwierdzony wynik. Wynik dotyczy ostatniego jawnego sprawdzenia, pozostaje w pamięci procesu serwera i wraca do stanu „nie sprawdzono” po restarcie backendu lub zmianie klucza/modelu. Zwykła analiza zdjęć i czat zachowują dotychczasowe działanie i nie aktualizują wyniku tej diagnostyki. Odpowiedzi statusu nie ujawniają poświadczeń ani surowych treści błędów dostawcy.
+
 ## Uruchomienie
 
 ```powershell

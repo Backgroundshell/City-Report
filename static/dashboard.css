@@ -159,6 +159,12 @@ tbody tr:hover{background:#fbfdff}
 .gemini-settings{margin-top:22px;display:flex;align-items:center;justify-content:space-between;gap:18px}
 .gemini-settings p,.photo-ai-feedback{font-size:12px;line-height:1.7;color:#758494;margin:8px 0 0}
 .gemini-settings [data-state="missing"]{color:#94641b}
+.gemini-settings [data-state="unavailable"]{color:#a5363a}
+.gemini-settings [data-state="available"]{color:#216e4d}
+.gemini-settings time{display:block;color:var(--muted);font-size:12px;margin-top:8px}
+.gemini-settings time[hidden]{display:none}
+.gemini-settings .gemini-check-note{font-size:11px}
+.gemini-settings button{flex-shrink:0}
 @media(max-width:650px){.gemini-settings{align-items:stretch;flex-direction:column}}
 #view-admin-map #admin-map{height:clamp(340px,60vh,650px)}
 @media(max-width:1100px){.reports-layout{grid-template-columns:minmax(0,1fr)}}

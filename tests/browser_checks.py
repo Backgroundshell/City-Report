@@ -575,6 +575,8 @@ class InterfaceChecks(unittest.TestCase):
         with patch.dict(os.environ,{'GEMINI_API_KEY':''}):
             admin = self.login()
             expect(admin.locator('#gemini-config-status')).to_contain_text('Brak klucza Gemini')
+            expect(admin.locator('#gemini-availability-status')).to_have_attribute('data-state','unconfigured')
+            expect(admin.locator('#gemini-check')).to_be_disabled()
             resident = self.login(role='resident',width=390)
             resident.locator('#my-report-button').click()
             resident.locator('#description').fill('Draft with missing key')
@@ -587,6 +589,73 @@ class InterfaceChecks(unittest.TestCase):
             expect(resident.locator('#description')).to_have_value('Draft with missing key')
             expect(resident.locator('#photo-preview')).to_be_visible()
             self.assertEqual(len(self.images),before)
+
+    def test_gemini_explicit_availability_check_and_navigation_do_not_poll_provider(self):
+        calls = []
+        def provider(request,**kwargs):
+            calls.append(kwargs)
+            return io.BytesIO(b'{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}')
+        with patch.object(app,'_gemini_status',{}), patch.object(app.urllib.request,'urlopen',side_effect=provider):
+            for width in (320,390,1440):
+                with self.subTest(width=width):
+                    page = self.login(width=width)
+                    expect(page.locator('#gemini-config-status')).to_contain_text('Sama konfiguracja nie potwierdza dostępności')
+                    status = page.locator('#gemini-availability-status')
+                    expect(status).to_have_attribute('data-state','unchecked' if not calls else 'available')
+                    before = len(calls)
+                    for _ in range(2):
+                        self.navigate(page,'admin-reports')
+                        self.navigate(page,'admin')
+                    self.assertEqual(len(calls),before)
+                    with page.expect_response(lambda response: response.url.endswith('/api/ai/check')
+                            and response.request.method == 'POST') as checked_response:
+                        page.locator('#gemini-check').click()
+                    self.assertEqual(checked_response.value.status,200)
+                    expect(page.locator('#gemini-check')).to_be_enabled()
+                    expect(status).to_have_attribute('data-state','available')
+                    expect(page.locator('#gemini-last-check')).to_be_visible()
+                    timestamp = page.locator('#gemini-last-check').get_attribute('datetime')
+                    self.assertTrue(timestamp.endswith('+00:00'))
+                    self.assertEqual(len(calls),before+1)
+                    self.assertEqual(calls[-1]['timeout'],10)
+                    page.reload()
+                    expect(status).to_have_attribute('data-state','available')
+                    expect(page.locator('#gemini-last-check')).to_have_attribute('datetime',timestamp)
+                    self.assertEqual(len(calls),before+1)
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+
+    def test_gemini_availability_failures_are_safe_and_recover_on_phone(self):
+        outcome = [None]
+        def provider(request,**kwargs):
+            if outcome[0] is not None:
+                if isinstance(outcome[0],bytes):
+                    return io.BytesIO(outcome[0])
+                raise outcome[0]
+            return io.BytesIO(b'{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}')
+        with patch.object(app,'_gemini_status',{}), patch.object(app.urllib.request,'urlopen',side_effect=provider):
+            page = self.login(width=390)
+            cases = [(urllib.error.HTTPError(app.GEMINI_BASE_URL,code,'private provider detail',{},
+                       io.BytesIO(b'{"error":{"message":"invalid API key; private provider detail"}}')),reason)
+                     for code,reason in ((400,'klucz'),(401,'autoryzację'),(403,'autoryzację'),
+                                         (404,'model'),(429,'limit'),(500,'HTTP 500'))]
+            cases += [(TimeoutError('private provider detail'),'czas oczekiwania'),
+                      (urllib.error.URLError('private provider detail'),'połączyć'),
+                      (b'private provider detail','nieprawidłową')]
+            for failure, message in cases:
+                with self.subTest(message=message):
+                    outcome[0] = failure
+                    page.locator('#gemini-check').click()
+                    status = page.locator('#gemini-availability-status')
+                    expect(status).to_have_attribute('data-state','unavailable')
+                    expect(status).to_contain_text(message)
+                    expect(page.locator('#gemini-last-check')).to_be_visible()
+                    expect(page.locator('#gemini-check')).to_be_enabled()
+                    self.assertNotIn('private provider detail',status.inner_text())
+                    self.assertNotIn('browser-only-fake-key',status.inner_text())
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),390)
+            outcome[0] = None
+            page.locator('#gemini-check').click()
+            expect(page.locator('#gemini-availability-status')).to_have_attribute('data-state','available')
 
     def test_assistant_map_mouse_touch_keyboard_popups_and_reset(self):
         with closing(app.db()) as connection, connection:

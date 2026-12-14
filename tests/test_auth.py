@@ -290,7 +290,9 @@ class AuthenticationTests(unittest.TestCase):
             with patch.dict(app.os.environ, {"GEMINI_API_KEY": key}):
                 status, _, body = self.request("GET", "/api/ai/status", cookie=admin)
                 self.assertEqual(status, 200)
-                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL})
+                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL,
+                    'availability':'unchecked' if configured else 'unconfigured',
+                    'checked_at':None, 'reason':None, 'message':None})
                 self.assertNotIn(b"server-only-private-key", body)
 
     def test_resident_uploaded_photo_reaches_gemini_and_saves_generated_description(self):
@@ -1433,6 +1435,154 @@ class AuthenticationTests(unittest.TestCase):
         with closing(app.db()) as connection, connection:
             self.assertEqual(before, [tuple(row) for row in connection.execute("SELECT * FROM reports ORDER BY id")])
             self.assertEqual(passwords, [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")])
+
+
+class GeminiAvailabilityTests(unittest.TestCase):
+    setUpClass = classmethod(AuthenticationTests.setUpClass.__func__)
+    tearDownClass = classmethod(AuthenticationTests.tearDownClass.__func__)
+    request = AuthenticationTests.request
+    login = AuthenticationTests.login
+
+    def setUp(self):
+        AuthenticationTests.setUp(self)
+        config = patch.dict(app.os.environ, {'GEMINI_API_KEY':'status-only-private-key'})
+        config.start()
+        self.addCleanup(config.stop)
+        cache = patch.object(app, '_gemini_status', {})
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.admin = self.login(admin=True)
+
+    @staticmethod
+    def provider_reply(content='OK'):
+        return io.BytesIO(json.dumps({'choices':[{'message':{'content':content},'finish_reason':'stop'}]}).encode())
+
+    def status(self):
+        status, _, body = self.request('GET','/api/ai/status',cookie=self.admin)
+        self.assertEqual(status,200)
+        return json.loads(body)
+
+    def check(self):
+        status, _, body = self.request('POST','/api/ai/check',{},self.admin)
+        self.assertEqual(status,200,body)
+        self.assertNotIn(b'status-only-private-key',body)
+        self.assertNotIn(b'private provider body',body)
+        self.assertNotIn(b'Authorization',body)
+        return json.loads(body)
+
+    def test_configuration_read_is_unchecked_and_absent_key_never_calls_provider(self):
+        with patch.object(app.urllib.request,'urlopen') as provider:
+            for _ in range(3):
+                result = self.status()
+                self.assertTrue(result['configured'])
+                self.assertEqual(result['availability'],'unchecked')
+                self.assertIsNone(result['checked_at'])
+            with patch.dict(app.os.environ,{'GEMINI_API_KEY':'   '}):
+                for result in (self.status(),self.check()):
+                    self.assertFalse(result['configured'])
+                    self.assertEqual(result['availability'],'unconfigured')
+                    self.assertIsNone(result['checked_at'])
+            provider.assert_not_called()
+
+    def test_explicit_success_is_bounded_cached_and_reset_after_configuration_changes(self):
+        with patch.object(app.urllib.request,'urlopen',return_value=self.provider_reply()) as provider:
+            result = self.check()
+            self.assertEqual(result['availability'],'available')
+            self.assertIsNone(result['reason'])
+            self.assertEqual(datetime.fromisoformat(result['checked_at']).utcoffset().total_seconds(),0)
+            self.assertEqual(provider.call_args.kwargs['timeout'],10)
+            payload = json.loads(provider.call_args.args[0].data)
+            self.assertEqual(payload['messages'],[{'role':'user','content':'Reply with OK.'}])
+            self.assertEqual(payload['max_tokens'],32)
+            for _ in range(3):
+                self.assertEqual(self.status(),result)
+            provider.assert_called_once()
+        with patch.dict(app.os.environ,{'GEMINI_API_KEY':'different-private-key'}):
+            self.assertEqual(self.status()['availability'],'unchecked')
+            self.assertIsNone(self.status()['checked_at'])
+        with patch.object(app,'GEMINI_MODEL','different-model'):
+            self.assertEqual(self.status()['availability'],'unchecked')
+
+    def test_http_failures_are_safe_actionable_and_allow_a_successful_retry(self):
+        for code, reason in ((400,'invalid_credentials'),(401,'invalid_credentials'),(403,'invalid_credentials'),
+                             (404,'model'),(429,'quota'),(500,'provider')):
+            with self.subTest(code=code):
+                body = json.dumps({'error':{'message':'private provider body',
+                    'details':[{'reason':'API_KEY_INVALID'}]}}).encode()
+                error = urllib.error.HTTPError(app.GEMINI_BASE_URL,code,'private provider body',{},io.BytesIO(body))
+                with patch.object(app.urllib.request,'urlopen',side_effect=error):
+                    result = self.check()
+                self.assertEqual(result['availability'],'unavailable')
+                self.assertEqual(result['reason'],reason)
+                self.assertTrue(result['message'])
+                self.assertEqual(self.status(),result)
+        with patch.object(app.urllib.request,'urlopen',return_value=self.provider_reply()):
+            result = self.check()
+        self.assertEqual(result['availability'],'available')
+        self.assertIsNone(result['reason'])
+        self.assertIsNone(result['message'])
+
+    def test_timeout_network_empty_malformed_and_oversized_replies_are_safe(self):
+        for error, reason in ((TimeoutError('private provider body'),'timeout'),
+                             (urllib.error.URLError(TimeoutError('private provider body')),'timeout'),
+                             (urllib.error.URLError('private provider body'),'network')):
+            with self.subTest(reason=reason), patch.object(app.urllib.request,'urlopen',side_effect=error):
+                self.assertEqual(self.check()['reason'],reason)
+        for body in (b'private provider body',b'{}',b'[]',b'null',
+                     b'{"choices":[{"message":{"content":""}}]}',b'x'*(2*1024*1024+1)):
+            with self.subTest(body_size=len(body)), patch.object(app.urllib.request,'urlopen',return_value=io.BytesIO(body)):
+                self.assertEqual(self.check()['reason'],'malformed_response')
+
+    def test_check_denies_anonymous_resident_and_cross_origin_before_provider_work(self):
+        resident = self.login()
+        before = self.status()
+        with patch.object(app.urllib.request,'urlopen') as provider:
+            self.assertEqual(self.request('POST','/api/ai/check',{})[0],401)
+            self.assertEqual(self.request('POST','/api/ai/check',{},resident)[0],403)
+            connection = http.client.HTTPConnection(*self.server.server_address,timeout=10)
+            try:
+                connection.request('POST','/api/ai/check','{}',{'Content-Type':'application/json',
+                    'Cookie':self.admin,'Origin':'https://other.invalid'})
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status,403)
+            finally:
+                connection.close()
+            self.assertEqual(self.status(),before)
+            provider.assert_not_called()
+
+    def test_check_has_a_separate_persistent_rate_budget(self):
+        with patch.dict(app.os.environ,{'CITYREPORT_RATE_VERIFY':'1'}), patch.object(
+                app.urllib.request,'urlopen',return_value=self.provider_reply()) as provider:
+            result = self.check()
+            for _ in range(2):
+                status, headers, body = self.request('POST','/api/ai/check',{},self.admin)
+                self.assertEqual(status,429,body)
+                self.assertGreater(int(headers['Retry-After']),0)
+            self.assertEqual(self.status(),result)
+            provider.assert_called_once()
+
+    def test_simultaneous_diagnostic_is_rejected_and_leases_release_after_completion(self):
+        entered, release = threading.Event(), threading.Event()
+        def provider(*args,**kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError('Fixture diagnostic was not released')
+            return self.provider_reply()
+        with patch.object(app.urllib.request,'urlopen',side_effect=provider) as upstream:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(self.check)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    status, headers, body = self.request('POST','/api/ai/check',{},self.admin)
+                    self.assertEqual(status,429,body)
+                    self.assertIn('Retry-After',headers)
+                    self.assertEqual(self.status()['availability'],'unchecked')
+                finally:
+                    release.set()
+                self.assertEqual(future.result(timeout=10)['availability'],'available')
+            upstream.assert_called_once()
+        self.assertEqual(app.rows('SELECT * FROM security_leases'),[])
 
 
 class MigrationFoundationTests(unittest.TestCase):

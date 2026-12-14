@@ -363,6 +363,23 @@ def verify_audit_identity():
                     connection.execute('DROP TRIGGER reject_audit_fixture ON audit_log')
                 app.init_db()
                 assert request('GET','/api/overview',cookie=first)[2]['events']==events
+                # Both reads and explicit diagnostics keep the provider private;
+                # navigation reads never cause a network request.
+                import io
+                with patch.dict(os.environ,{'GEMINI_API_KEY':'synthetic-status-key'}), patch.object(app,'_gemini_status',{}), patch.object(
+                        app.urllib.request,'urlopen',return_value=io.BytesIO(b'{"choices":[{"message":{"content":"OK"}}]}')) as provider:
+                    assert request('GET','/api/ai/status',cookie=first)[2]['availability']=='unchecked'
+                    assert request('POST','/api/ai/check',{},resident)[0]==403
+                    checked = request('POST','/api/ai/check',{},first)[2]
+                    assert checked['availability']=='available' and checked['checked_at'].endswith('+00:00')
+                    assert 'synthetic-status-key' not in json.dumps(checked)
+                    assert provider.call_args.kwargs['timeout']==10
+                    for _ in range(3):
+                        assert request('GET','/api/ai/status',cookie=second)[2]==checked
+                    provider.assert_called_once()
+                with patch.dict(os.environ,{'GEMINI_API_KEY':''}), patch.object(app.urllib.request,'urlopen') as provider:
+                    assert request('POST','/api/ai/check',{},first)[2]['availability']=='unconfigured'
+                    provider.assert_not_called()
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:1])

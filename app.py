@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import urllib.error
 import urllib.request
 import unicodedata
@@ -34,6 +35,9 @@ DB_PATH = Path(os.getenv("CITYREPORT_DATA_DIR", ROOT)) / "cityreport.db"
 STATIC = ROOT / "static"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_CHECK_TIMEOUT = 10
+_gemini_status_lock = threading.Lock()
+_gemini_status = {}
 SESSION_SECONDS = 12 * 60 * 60
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
 CHAT_MESSAGE_LIMIT = 2000
@@ -443,6 +447,52 @@ def gemini_bad_request(error):
     return "Gemini API (HTTP 400): Google odrzuciło żądanie. Sprawdź klucz i model poleceniem python dev.py check-gemini."
 
 
+class GeminiFailure(RuntimeError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _gemini_fingerprint():
+    return hashlib.sha256(json.dumps([os.getenv('GEMINI_API_KEY','').strip(),
+        GEMINI_MODEL, GEMINI_BASE_URL]).encode()).hexdigest()
+
+
+def gemini_availability():
+    """Last explicit check in this process/configuration; never contacts Google."""
+    fingerprint = _gemini_fingerprint()
+    configured = bool(os.getenv('GEMINI_API_KEY','').strip())
+    with _gemini_status_lock:
+        if _gemini_status.get('configuration') != fingerprint:
+            _gemini_status.clear()
+            _gemini_status.update(configuration=fingerprint, availability='unchecked' if configured else 'unconfigured',
+                                  checked_at=None, reason=None, message=None)
+        return {'configured':configured, 'model':GEMINI_MODEL,
+                **{key:_gemini_status[key] for key in ('availability','checked_at','reason','message')}}
+
+
+def check_gemini_availability():
+    result = gemini_availability()
+    if not result['configured']:
+        return result
+    fingerprint = _gemini_fingerprint()
+    # One explicit diagnostic at a time across processes, also counted against
+    # the existing shared provider budget. No background task or automatic retry.
+    with security.expensive_operation(db, 'gemini-check', maximum=1), security.expensive_operation(db):
+        try:
+            _gemini_chat([{'role':'user','content':'Reply with OK.'}],max_tokens=32,timeout=GEMINI_CHECK_TIMEOUT)
+            outcome = {'availability':'available','reason':None,'message':None}
+        except GeminiFailure as error:
+            outcome = {'availability':'unavailable','reason':error.reason,'message':str(error)}
+        except RuntimeError:
+            outcome = {'availability':'unavailable','reason':'provider',
+                       'message':'Nie udało się potwierdzić dostępności Gemini. Spróbuj ponownie.'}
+        with _gemini_status_lock:
+            if fingerprint == _gemini_fingerprint() and _gemini_status.get('configuration') == fingerprint:
+                _gemini_status.update(outcome, checked_at=now())
+    return gemini_availability()
+
+
 def gemini_chat(messages, *, max_tokens=1600, response_format=None):
     if not os.getenv('GEMINI_API_KEY','').strip():
         return _gemini_chat(messages,max_tokens=max_tokens,response_format=response_format)
@@ -450,10 +500,10 @@ def gemini_chat(messages, *, max_tokens=1600, response_format=None):
         return _gemini_chat(messages,max_tokens=max_tokens,response_format=response_format)
 
 
-def _gemini_chat(messages, *, max_tokens=1600, response_format=None):
+def _gemini_chat(messages, *, max_tokens=1600, response_format=None, timeout=180):
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("Brak klucza Gemini. Ustaw GEMINI_API_KEY i uruchom ponownie CityReport.")
+        raise GeminiFailure('unconfigured', "Brak klucza Gemini. Ustaw GEMINI_API_KEY i uruchom ponownie CityReport.")
     payload = {"model": GEMINI_MODEL, "messages": messages, "max_tokens": max_tokens}
     if response_format is not None:
         payload["response_format"] = response_format
@@ -461,14 +511,14 @@ def _gemini_chat(messages, *, max_tokens=1600, response_format=None):
     request = urllib.request.Request(f"{GEMINI_BASE_URL}/chat/completions",
                                      data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request,timeout=180) as response:
+        with urllib.request.urlopen(request,timeout=timeout) as response:
             raw = response.read(2 * 1024 * 1024 + 1)
             if len(raw) > 2 * 1024 * 1024:
                 raise ValueError('Provider response exceeds limit')
             result = json.loads(raw)
         choice = result["choices"][0]
         if choice.get("finish_reason") == "length":
-            raise RuntimeError("Gemini API: model nie ukończył odpowiedzi w dostępnym limicie. Spróbuj zawęzić pytanie.")
+            raise GeminiFailure('incomplete_response', "Gemini API: model nie ukończył odpowiedzi w dostępnym limicie. Spróbuj zawęzić pytanie.")
         answer = choice["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("empty content")
@@ -476,21 +526,28 @@ def _gemini_chat(messages, *, max_tokens=1600, response_format=None):
     except urllib.error.HTTPError as error:
         if error.code == 400:
             message = gemini_bad_request(error)
+            reason = 'invalid_credentials' if 'Google odrzuciło klucz.' in message else 'configuration'
         elif error.code in (401, 403):
+            reason = 'invalid_credentials'
             message = "Gemini API: odrzucono autoryzację. Sprawdź klucz API w konfiguracji aplikacji."
         elif error.code == 404:
+            reason = 'model'
             message = "Gemini API: wybrany model jest niedostępny. Sprawdź jego identyfikator."
         elif error.code == 429:
+            reason = 'quota'
             message = "Gemini API: przekroczono limit zapytań lub tokenów. Sprawdź dostępny limit i spróbuj ponownie."
         else:
+            reason = 'provider'
             message = f"Gemini API: nie udało się wykonać żądania (HTTP {error.code}). Sprawdź konfigurację modelu."
-        raise RuntimeError(message) from error
+        raise GeminiFailure(reason, message) from error
     except TimeoutError as error:
-        raise RuntimeError("Przekroczono czas oczekiwania na Gemini API. Spróbuj ponownie.") from error
+        raise GeminiFailure('timeout', "Przekroczono czas oczekiwania na Gemini API. Spróbuj ponownie.") from error
     except (urllib.error.URLError, OSError) as error:
-        raise RuntimeError("Nie można połączyć się z Gemini API. Sprawdź połączenie i spróbuj ponownie.") from error
+        if isinstance(getattr(error,'reason',None), TimeoutError):
+            raise GeminiFailure('timeout', "Przekroczono czas oczekiwania na Gemini API. Spróbuj ponownie.") from error
+        raise GeminiFailure('network', "Nie można połączyć się z Gemini API. Sprawdź połączenie i spróbuj ponownie.") from error
     except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
-        raise RuntimeError("Gemini API: otrzymano nieprawidłową lub pustą odpowiedź. Spróbuj ponownie.") from error
+        raise GeminiFailure('malformed_response', "Gemini API: otrzymano nieprawidłową lub pustą odpowiedź. Spróbuj ponownie.") from error
 
 
 def describe_photo(image_data):
@@ -599,8 +656,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/ai/status":
                     if user["role"] != "Administrator":
                         return self.send_json({"error": "Ta funkcja jest dostępna dla administratora"}, 403)
-                    return self.send_json({"configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
-                                           "model": GEMINI_MODEL})
+                    return self.send_json(gemini_availability())
                 if path.startswith("/api/city/"):
                     if user["role"] != "Administrator":
                         return self.send_json({"error":"Ta funkcja jest dostępna dla administratora"},403)
@@ -657,6 +713,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
+                    'VERIFY' if path=='/api/ai/check' else
                     'AI' if path in ('/api/ai/chat','/api/ai/describe') else 'WRITE')
             client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
             self.consume_limit(policy,'client:'+client)
@@ -709,6 +766,10 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            if path == '/api/ai/check':
+                if user['role'] != 'Administrator':
+                    return self.send_json({'error':'Ta funkcja jest dostępna dla administratora'},403)
+                return self.send_json(check_gemini_availability())
             if path=='/api/reports' and data.get('photo_data'):
                 self.consume_limit('UPLOAD','user:'+str(user['id']))
                 if not data.get('description'):
