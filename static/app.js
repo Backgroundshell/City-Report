@@ -466,6 +466,7 @@ async function showReport(id, signal) {
             photoMessage.hidden = true;
         }
         openReportHistory(id, signal);
+        window.ReportConversation.open(report,state.user,signal,load);
         feedback.textContent = '';
         body.hidden = false;
     } catch (error) {
@@ -482,9 +483,8 @@ function openReportHistory(id, signal) {
     let cursor = null, loading = false;
     const statusLabels = Object.fromEntries(['new','in_progress','resolved','rejected'].map(code=>[code,I18n.t('status.'+code)]));
     statusLabels.legacy='Status archiwalny';
-    const messageLabels = {message:'Wiadomość',progress:'Informacja o postępie',work_planned:'Planowane prace',
-        work_completed:'Wykonane prace',repair_confirmed:'Potwierdzenie naprawy',
-        rejection_explanation:'Wyjaśnienie odrzucenia',information_request:'Prośba o informacje'};
+    const messageLabels = Object.fromEntries(['message','progress','work_planned','work_completed','repair_confirmed','rejection_explanation','information_request']
+        .map(code=>[code,I18n.t('conversation.type.'+code)]));
     async function nextPage() {
         if (loading || signal.aborted) return;
         loading = true;

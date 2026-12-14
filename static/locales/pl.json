@@ -37,5 +37,22 @@
   "rejection.title": "Odrzuć zgłoszenie",
   "rejection.reason": "Uzasadnienie odrzucenia",
   "rejection.confirm": "Odrzuć z uzasadnieniem",
-  "rejection.failed": "Nie udało się zapisać odrzucenia. Spróbuj ponownie."
+  "rejection.failed": "Nie udało się zapisać odrzucenia. Spróbuj ponownie.",
+  "conversation.admin_title": "Odpowiedz mieszkańcowi",
+  "conversation.type": "Rodzaj odpowiedzi",
+  "conversation.body": "Treść wiadomości",
+  "conversation.status": "Opcjonalna zmiana statusu",
+  "conversation.keep_status": "Bez zmiany statusu",
+  "conversation.send": "Wyślij wiadomość",
+  "conversation.sent": "Wiadomość wysłana.",
+  "conversation.empty": "Wpisz treść wiadomości.",
+  "conversation.sending": "Wysyłanie wiadomości…",
+  "conversation.failed": "Nie udało się wysłać wiadomości. Zachowano tekst; spróbuj ponownie.",
+  "conversation.type.message": "Wiadomość",
+  "conversation.type.progress": "Postęp prac",
+  "conversation.type.work_planned": "Planowane prace",
+  "conversation.type.work_completed": "Wykonane prace",
+  "conversation.type.repair_confirmed": "Potwierdzenie naprawy",
+  "conversation.type.rejection_explanation": "Wyjaśnienie problemu",
+  "conversation.type.information_request": "Prośba o dodatkowe informacje"
 }

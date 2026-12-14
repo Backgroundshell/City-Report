@@ -37,5 +37,22 @@
   "rejection.title": "Відхилити звернення",
   "rejection.reason": "Причина відхилення",
   "rejection.confirm": "Відхилити з причиною",
-  "rejection.failed": "Не вдалося зберегти відхилення. Спробуйте ще раз."
+  "rejection.failed": "Не вдалося зберегти відхилення. Спробуйте ще раз.",
+  "conversation.admin_title": "Відповісти мешканцю",
+  "conversation.type": "Тип відповіді",
+  "conversation.body": "Текст повідомлення",
+  "conversation.status": "Необов’язкова зміна статусу",
+  "conversation.keep_status": "Без зміни статусу",
+  "conversation.send": "Надіслати повідомлення",
+  "conversation.sent": "Повідомлення надіслано.",
+  "conversation.empty": "Введіть текст повідомлення.",
+  "conversation.sending": "Надсилання…",
+  "conversation.failed": "Не вдалося надіслати. Текст збережено; спробуйте ще раз.",
+  "conversation.type.message": "Повідомлення",
+  "conversation.type.progress": "Хід робіт",
+  "conversation.type.work_planned": "Заплановані роботи",
+  "conversation.type.work_completed": "Виконані роботи",
+  "conversation.type.repair_confirmed": "Підтвердження ремонту",
+  "conversation.type.rejection_explanation": "Пояснення проблеми",
+  "conversation.type.information_request": "Запит додаткової інформації"
 }

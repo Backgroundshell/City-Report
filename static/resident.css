@@ -53,6 +53,14 @@
 @media(max-width:750px){.detail-body{grid-template-columns:minmax(0,1fr);gap:22px}}
 .resident-report-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:15px 0}
 .badge.rejected{background:#fff0f0;color:#a52a36}
+.report-conversation-composer{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);min-width:0}
+#report-message-form{display:grid;gap:14px;max-width:740px}
+#report-message-form label{display:grid;gap:6px;min-width:0}
+#report-message-form :is(textarea,select){width:100%;max-width:100%;min-height:44px;background:var(--white);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+#report-message-form textarea{resize:vertical;line-height:1.5}
+#report-message-form :is(textarea,select,button):focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+#report-message-feedback{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.3em}
+#report-message-send{justify-self:start;min-height:44px}
 .resident-stats{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 .resident-report-filters label{display:grid;gap:5px;flex:1;min-width:145px}
 .resident-report-filters input,.resident-report-filters select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:7px;padding:8px;font:inherit;background:var(--white)}

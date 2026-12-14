@@ -37,5 +37,22 @@
   "rejection.title": "Reject report",
   "rejection.reason": "Reason for rejection",
   "rejection.confirm": "Reject with reason",
-  "rejection.failed": "Unable to save the rejection. Please retry."
+  "rejection.failed": "Unable to save the rejection. Please retry.",
+  "conversation.admin_title": "Respond to resident",
+  "conversation.type": "Response type",
+  "conversation.body": "Message",
+  "conversation.status": "Optional status change",
+  "conversation.keep_status": "Keep current status",
+  "conversation.send": "Send message",
+  "conversation.sent": "Message sent.",
+  "conversation.empty": "Enter a message.",
+  "conversation.sending": "Sending message…",
+  "conversation.failed": "Unable to send. Your draft is preserved; please retry.",
+  "conversation.type.message": "Message",
+  "conversation.type.progress": "Progress update",
+  "conversation.type.work_planned": "Planned work",
+  "conversation.type.work_completed": "Work performed",
+  "conversation.type.repair_confirmed": "Repair confirmation",
+  "conversation.type.rejection_explanation": "Problem explanation",
+  "conversation.type.information_request": "Request additional information"
 }
