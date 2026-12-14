@@ -371,12 +371,44 @@ class InterfaceChecks(unittest.TestCase):
             self.vision_error = False
 
     def test_registration_on_phone_and_desktop(self):
-        for width in (390,1440):
+        for width in (320,390,1440):
             with self.subTest(width=width):
                 page = self.open_page(width=width)
                 page.locator('#auth-switch').click()
                 page.locator('#register-name').fill("O'Reilly Test Resident")
                 page.locator('#register-email').fill('browser-'+str(width)+'@example.com')
+                page.locator('#register-password').fill('BrowserResident123!')
+                page.locator('#register-confirm').fill('BrowserResident123!')
+                for field_id, toggle_id in (('register-password','toggle-register-password'),
+                                             ('register-confirm','toggle-register-confirm')):
+                    field = page.locator('#' + field_id)
+                    button = page.locator('#' + toggle_id)
+                    expect(field).to_have_attribute('type','password')
+                    if width < 650:
+                        button.tap()
+                    else:
+                        button.focus()
+                        page.keyboard.press('Enter')
+                    expect(field).to_have_attribute('type','text')
+                    expect(field).to_have_value('BrowserResident123!')
+                    expect(button).to_have_attribute('aria-pressed','true')
+                    expect(button).to_have_text('Ukryj')
+                    other_id = 'register-confirm' if field_id == 'register-password' else 'register-password'
+                    expect(page.locator('#' + other_id)).to_have_attribute('type','password')
+                    button.press('Space')
+                    expect(field).to_have_attribute('type','password')
+                    expect(button).to_have_attribute('aria-pressed','false')
+                    expect(button).to_have_text('Pokaż')
+                # Leaving registration must clear both fields and restore hidden input on return.
+                page.locator('#toggle-register-password').click()
+                page.locator('#toggle-register-confirm').click()
+                page.locator('#auth-switch').click()
+                page.locator('#toggle-password').click()
+                expect(page.locator('#password')).to_have_attribute('type','text')
+                page.locator('#auth-switch').click()
+                for field_id in ('password','register-password','register-confirm'):
+                    expect(page.locator('#' + field_id)).to_have_attribute('type','password')
+                    expect(page.locator('#' + field_id)).to_have_value('')
                 page.locator('#register-password').fill('BrowserResident123!')
                 page.locator('#register-confirm').fill('BrowserResident123!')
                 self.assertEqual(page.locator('[data-password-rule].met').count(),5)

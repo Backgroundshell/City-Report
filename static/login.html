@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zaloguj się — CityReport</title>
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=2"></head>
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=3"></head>
 <body class="login-page">
   <main class="signin-layout">
     <a class="brand signin-brand" href="/login"><b>CR</b><strong>CityReport</strong></a>
@@ -12,7 +12,7 @@
           <label for="password">Hasło</label>
           <div class="password-field">
             <input type="password" id="password" name="password" placeholder="Wpisz swoje hasło" autocomplete="current-password" required>
-            <button type="button" id="toggle-password" aria-label="Pokaż hasło" aria-pressed="false">Pokaż</button>
+            <button type="button" id="toggle-password" data-password-toggle aria-controls="password" aria-label="Pokaż hasło" aria-pressed="false">Pokaż</button>
           </div>
           <p id="login-error" class="login-error" role="alert" hidden></p>
           <button type="submit" class="primary login-submit" id="login-submit">Zaloguj się <span aria-hidden="true">→</span></button>
@@ -23,7 +23,10 @@
           <label for="register-email">Adres e-mail</label>
           <input type="email" id="register-email" name="email" autocomplete="email" maxlength="254" required placeholder="twoj@email.pl">
           <label for="register-password">Hasło</label>
-          <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint register-password-rules">
+          <div class="password-field">
+            <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint register-password-rules">
+            <button type="button" id="toggle-register-password" data-password-toggle aria-controls="register-password" aria-label="Pokaż hasło" aria-pressed="false">Pokaż</button>
+          </div>
           <p id="register-password-hint" class="auth-hint">Hasło musi spełniać wszystkie poniższe wymagania.</p>
           <ul id="register-password-rules" class="password-rules" aria-label="Wymagania hasła">
             <li data-password-rule="length">Od 8 do 128 znaków</li>
@@ -33,7 +36,10 @@
             <li data-password-rule="special">Znak specjalny, np. %, @ lub !</li>
           </ul>
           <label for="register-confirm">Powtórz hasło</label>
-          <input type="password" id="register-confirm" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required>
+          <div class="password-field">
+            <input type="password" id="register-confirm" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required>
+            <button type="button" id="toggle-register-confirm" data-password-toggle data-password-label="powtórzone hasło" aria-controls="register-confirm" aria-label="Pokaż powtórzone hasło" aria-pressed="false">Pokaż</button>
+          </div>
           <p id="register-error" class="login-error" role="alert" hidden></p>
           <button type="submit" class="primary login-submit" id="register-submit">Utwórz konto <span aria-hidden="true">→</span></button>
           <p class="auth-hint">Nowe konto umożliwia zgłaszanie problemów jako mieszkaniec.</p>
@@ -42,5 +48,5 @@
         <p class="signin-note">Dostęp dla mieszkańców i administratorów.</p>
     </section>
     <p class="signin-footer">Twoje miasto. Wspólna sprawa.</p>
-  </main><script src="/login.js"></script>
+  </main><script src="/login.js?v=2"></script>
 </body></html>

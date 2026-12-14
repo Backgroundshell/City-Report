@@ -248,6 +248,8 @@ Na stronie logowania wybierz **Utwórz konto**, aby zarejestrować się, podają
 
 Imię i nazwisko musi mieć 1–100 znaków, a adres e-mail najwyżej 254 znaki. Udana rejestracja automatycznie loguje użytkownika. Nowe konta zawsze otrzymują rolę mieszkańca i początkowo nie mają zgłoszeń.
 
+Oba pola hasła podczas rejestracji mają niezależne przyciski **Pokaż** / **Ukryj**, obsługiwane myszą, dotykiem i klawiaturą. Hasła są początkowo ukryte; przełączenie między logowaniem a rejestracją czyści je i ponownie ukrywa. Pokazanie hasła zachowuje jego wartość, walidację i autouzupełnianie przez menedżer haseł.
+
 Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. Białe znaki na końcach imienia i nazwiska są usuwane, a wielokrotne odstępy łączone. Adres e-mail jest przycinany i zamieniany na małe litery. Powtórzone adresy są odrzucane niezależnie od wielkości liter, także przy jednoczesnych próbach rejestracji. Pole roli przesłane przez klienta nie może nadać uprawnień administratora. Endpoint zwraca HTTP 201 i ciasteczko sesji przy sukcesie, HTTP 400 dla niepoprawnych pól i HTTP 409 dla istniejącego adresu.
 
 Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.

@@ -309,8 +309,9 @@ dialog::backdrop{background:#17273370;backdrop-filter:blur(3px)}
 .password-rules li.met::before{content:"✓"}
 .signin-card input{width:100%;height:44px;padding:12px;border:1px solid #dce5f0;border-radius:6px;background:#fbfcfe;font-size:14px}
 .password-field{position:relative}
-.password-field input{padding-right:65px}
-#toggle-password{position:absolute;right:12px;top:0;height:44px;border:0;background:transparent;font-size:12px;color:#8c9eb2}
+.password-field input{padding-right:72px}
+.password-field [data-password-toggle]{position:absolute;right:4px;top:0;min-width:56px;height:44px;padding:0 8px;border:0;border-radius:6px;background:transparent;font-size:12px;color:#5c728b;cursor:pointer}
+.password-field [data-password-toggle]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .login-submit{width:100%;min-height:44px;margin-top:24px;justify-content:space-between}
 .login-error{font-size:13px;line-height:1.7;color:#b23e4e;border:1px solid #f5d6dc;background:#fff6f7;border-radius:6px;padding:10px 12px;margin-top:16px}
 .signin-demo{border-top:1px solid var(--line);margin-top:26px;padding-top:18px}
@@ -495,7 +496,7 @@ dialog::backdrop{background:#17273370;backdrop-filter:blur(3px)}
   .signin-heading p{font-size:14px}
   .signin-card :is(#login-form,#register-form)>label{font-size:14px}
   .signin-card input{height:48px}
-  #toggle-password{height:48px}
+  .password-field [data-password-toggle]{height:48px}
   .login-submit{min-height:48px;font-size:14px}
   .signin-footer{font-size:12px}
   .demo-accounts small{font-size:12px}
