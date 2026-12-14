@@ -5,3 +5,10 @@
 !requirements.txt
 !docker/
 !docker/**
+# Exclude credentials even inside the whitelisted source directories.
+**/.env
+**/.env.*
+**/.aws
+**/.aws/**
+**/*.pem
+**/*.key

@@ -58,7 +58,7 @@ Po zmianie kodu lub konfiguracji ponownie wykonaj powyższe polecenie uruchomien
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-Zestaw SQLite zawiera 69 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
+Zestaw SQLite zawiera 70 testów. Lokalny Python 3.9 ma znany błąd testu HTTP Gemini `KeyError: 'file'`. Integrację PostgreSQL sprawdź osobno przez działający frontend. Test tworzy tymczasowe zgłoszenie i sprawę miejską, sprawdza transakcje i wylogowanie, a następnie usuwa utworzone zgłoszenie i sprawę.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Bezpośrednie uruchomienie `python app.py` nadal domyślnie korzysta z SQLite. `
 
 Workflowy GitHub Actions znajdują się w `.github/workflows/ci.yml` i `.github/workflows/cd.yml`.
 
-**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 69 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
+**CI** uruchamia się po pushu, dla pull requestów i ręcznie. Korzysta z Pythona 3.13 do 70 testów regresji SQLite oraz Node.js 24 do kontroli składni JavaScript aplikacji. Drugie zadanie buduje trzy obrazy Docker, uruchamia izolowany zestaw z PostgreSQL, czeka na pozytywne kontrole stanu i wykonuje `docker/verify.py` przez Nginx. Integracja obejmuje logowanie, rejestrację, uprawnienia mieszkańca, tworzenie zgłoszeń, priorytety, korespondencję miejską, wycofanie transakcji i wylogowanie. Korzysta z danych testowych i nie wymaga klucza Gemini. Logi kontenerów są przechowywane jako artefakty przez siedem dni, a kontenery i wolumen testowy są usuwane po zadaniu.
 
 `compose.ci.yaml` zastępuje port frontendu losowym portem localhost. Projekt CI ma nazwę `cityreport-ci` i jest oddzielony od lokalnej aplikacji i jej bazy. Wymaga wersji Compose obsługującej `!override`. Aby odtworzyć sprawdzenie kontenerów w PowerShell, wykonaj poniższe polecenia w katalogu repozytorium.
 
@@ -80,15 +80,37 @@ Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.y
 docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
 ```
 
-**Dostarczanie CD** uruchamia się po udanym CI dla pushu do `prod`, gałęzi wydania używanej podczas dodawania workflowów. Pull requesty, nieudane uruchomienia i ręcznie uruchomione CI nie publikują obrazów. CI zapisuje trzy przetestowane obrazy jako artefakt, a CD pobiera go z udanego uruchomienia. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write`, aby opublikować je w GitHub Container Registry bez ponownego budowania. Konto Docker Hub ani sekret z hasłem do rejestru nie są potrzebne.
+**Dostarczanie CD** uruchamia się po udanym CI dla pushu do `main`, będącej jednocześnie gałęzią domyślną i gałęzią wydania. Pull requesty, nieudane uruchomienia i ręcznie uruchomione CI nie publikują obrazów. CI zapisuje trzy przetestowane obrazy jako artefakt, a CD pobiera go z udanego uruchomienia. CD używa repozytoryjnego `GITHUB_TOKEN` z uprawnieniem `packages: write`, aby opublikować je w GitHub Container Registry bez ponownego budowania. Konto Docker Hub ani sekret z hasłem do rejestru nie są potrzebne.
 
-Dla tego repozytorium publikowane obrazy to `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend` i `ghcr.io/backgroundshell/city-report-database`. Każdy otrzymuje tagi `sha-<pełny-SHA-commita>` i `prod`. Tag commita identyfikuje wersję kodu, a `prod` wskazuje ostatnio dostarczone obrazy. Budowane są tylko obrazy Linux AMD64. Odwołania do obrazów są wypisywane w podsumowaniu zadania CD.
+Dla tego repozytorium publikowane obrazy to `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend` i `ghcr.io/backgroundshell/city-report-database`. Każdy otrzymuje tagi `sha-<pełny-SHA-commita>` i `main`. Tag commita identyfikuje wersję kodu, a `main` wskazuje ostatnio dostarczone obrazy. Budowane są tylko obrazy Linux AMD64. Odwołania do obrazów są wypisywane w podsumowaniu zadania CD.
 
-Zapisz oba workflowy na domyślnej gałęzi GitHub (`main`) oraz na gałęzi wydania. GitHub wymaga obecności workflowu CD `workflow_run` na domyślnej gałęzi. Ustawienia repozytorium lub organizacji muszą zezwalać na Actions i publikowanie pakietów. Istniejące pakiety mogą wymagać nadania temu repozytorium dostępu Actions. Zewnętrzne akcje są przypięte do hashy commitów.
+Oba workflowy muszą być dostępne na `main`, która musi też pozostać domyślną gałęzią GitHub. GitHub wymaga obecności workflowu CD `workflow_run` na domyślnej gałęzi. Ustawienia repozytorium lub organizacji muszą zezwalać na Actions i publikowanie pakietów. Istniejące pakiety mogą wymagać nadania temu repozytorium dostępu Actions. Zewnętrzne akcje są przypięte do hashy commitów.
 
-Wdrożenie w chmurze czeka na wybór usługi hostingowej i zasobu docelowego. Obecny workflow CD publikuje obrazy i nie wdraża aplikacji na serwer ani nie tworzy zasobów chmurowych. Repozytorium nie zawiera danych uwierzytelniających hostingu. Lokalna weryfikacja obejmuje lint workflowów, składnię JavaScript, zestaw regresji, budowanie obrazów i sprawdzenie integracji. Uruchomienie na GitHub i publikacja w rejestrze wymagają zapisania i wypchnięcia workflowów.
+Przygotowanie wdrożenia AWS opisano poniżej. Przed wdrożeniem nadal potrzebne są połączenie z kontem AWS i szczegóły serwera. Obecny workflow CD publikuje obrazy i nie wdraża aplikacji na serwer ani nie tworzy zasobów chmurowych. Repozytorium nie zawiera danych uwierzytelniających hostingu. Lokalna weryfikacja obejmuje lint workflowów, składnię JavaScript, zestaw regresji, budowanie obrazów i sprawdzenie integracji. Uruchomienie na GitHub i publikacja w rejestrze wymagają zapisania i wypchnięcia workflowów.
 
 Materiały źródłowe obejmują [instrukcję publikowania obrazów GitHub](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [dokumentację workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) oraz [dokumentację łączenia plików Compose](https://docs.docker.com/reference/compose-file/merge/).
+
+## Przygotowanie wdrożenia AWS
+
+Proponowany punkt wyjścia to jeden serwer Linux AMD64 z trzema istniejącymi kontenerami. Plan Amazon Lightsail z publicznym IPv4 i 2 GB pamięci dla systemu Linux ma cenę 12 USD miesięcznie przed podatkiem, migawkami i zużyciem ponad wliczony limit. Zobacz [cennik AWS Lightsail](https://aws.amazon.com/lightsail/pricing/). Propozycja czeka na szczegóły konta, regionu, budżetu i domeny. Nie utworzono żadnych zasobów AWS.
+
+`compose.production.yaml` uruchamia obrazy CD z tagiem commita, z automatycznym restartem kontenerów, ograniczeniem rozmiaru logów i trwałym wolumenem PostgreSQL. Porty backendu i bazy są prywatne. Frontend domyślnie używa `127.0.0.1:8000` dla hostowego reverse proxy HTTPS. Zmienne `APP_BIND_ADDRESS` i `APP_PORT` pozwalają zmienić ten adres. Publiczny DNS, HTTPS i zapora AWS wymagają konfiguracji dla wybranego serwera. Sam plik Compose nie zapewnia TLS.
+
+Na serwerze skopiuj `.env.production.example` do `.env.production`, ustaw unikalne hasła bazy i kont demonstracyjnych oraz tag wydania. Hasło bazy musi być bezpieczne do użycia w URL, ponieważ trafia do `DATABASE_URL`. Chroń plik, np. poleceniem `chmod 600 .env.production`. Rzeczywiste pliki `.env` i `.env.*`, katalog `.aws/`, prywatne pliki `.pem` i `.key`, katalog kopii zapasowych i znacznik wdrożonego tagu są wykluczone z Git. Przykładowe szablony środowiska nadal można śledzić. Pliki środowiska i kluczy są też wykluczone z kontekstu budowania Docker, również wewnątrz dozwolonych katalogów źródłowych. Gemini jest opcjonalne i wymaga własnego klucza API. Hasła istniejącej bazy nie można zmienić przez samą edycję pliku środowiska.
+
+Na hoście Linux muszą być zainstalowane Docker Engine i Compose. Serwer musi mieć możliwość pobrania opublikowanych obrazów GHCR. Dla prywatnych pakietów zaloguj Docker kontem z dostępem do odczytu pakietów. [Instrukcja instalacji Docker na Ubuntu](https://docs.docker.com/engine/install/ubuntu/) opisuje konfigurację Dockera.
+
+Po opublikowaniu obrazów i skonfigurowaniu pliku środowiska polecenie wdrożenia na hoście wygląda następująco.
+
+```bash
+bash deploy/deploy.sh sha-<pełny-SHA-commita>
+```
+
+Zastąp przykładowy tag dokładnym tagiem `sha-` z CD. Opcjonalny drugi argument wskazuje inny plik środowiska. Skrypt pobiera trzy obrazy wydania, wykonuje kopię już działającej bazy w `backups/`, uruchamia wydanie, czeka na pozytywne kontrole stanu i zapisuje udany tag w `.deployed-image-tag`. Nieudana kopia bazy zatrzymuje aktualizację. Skrypt nie tworzy kopii zatrzymanej bazy. Kopie pozostają na hoście i wymagają osobnej ochrony poza serwerem oraz zarządzania retencją.
+
+Pierwsze wdrożenie korzysta z nowego wolumenu `cityreport-production_postgres_data` i danych demonstracyjnych. Istniejące bazy lokalne nie są automatycznie przesyłane ani migrowane. Zmiana obrazów wydania zachowuje wolumen produkcyjny. Uruchomienie skryptu ze wcześniejszym tagiem może przywrócić obrazy aplikacji, ale nie odwraca zmian schematu ani danych bazy. Zachowuj kopie bazy przy aktualizacji.
+
+Manifest produkcyjny, integrację aplikacji i format kopii PostgreSQL sprawdzono lokalnie na danych jednorazowych. CI sprawdza również składnię skryptu i konfigurację Compose produkcji. Tworzenie zasobów AWS, dostęp serwera do rejestru, publiczny HTTPS i wykonanie chmurowego CD nie zostały jeszcze zweryfikowane. Plik `.gitattributes` zachowuje linuksowe zakończenia linii skryptów wdrożenia. Istniejące pliki `cityreport.db` i `projektflow.db` są już śledzone w Git. Reguły ignorowania nie usuwają śledzonych plików ani ich historii. Pliki te pozostają nienaruszone i są wykluczone z obrazów Docker.
 
 ## Wygląd panelu i nawigacja
 
@@ -212,16 +234,16 @@ Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. 
 
 Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
 
-Po otwarciu aplikacji pojawi się ekran logowania. Konta demonstracyjne:
+Lokalne środowisko deweloperskie tworzy poniższe konta demonstracyjne. Publiczne pliki HTML i JavaScript logowania nie wyświetlają ani nie uzupełniają już ich haseł. Usunięcie tych kontrolek nie usuwa ani nie wyłącza kont.
 
 | Rola | E-mail | Hasło |
 | --- | --- | --- |
 | Mieszkaniec | [jan@cityreport.local](mailto:jan@cityreport.local) | CityReport123! |
 | Administrator | [anna@cityreport.local](mailto:anna@cityreport.local) | CityReportAdmin123! |
 
-Możesz uzupełnić formularz przyciskiem w sekcji „Konta demonstracyjne”. Mieszkaniec widzi własne zgłoszenia; administrator ma dostęp do wszystkich zgłoszeń, korespondencji miejskiej i asystenta AI. Przycisk „Wyloguj się” kończy sesję. Sesja wygasa po 12 godzinach.
+Wpisz dane ręcznie na stronie logowania. Mieszkaniec widzi własne zgłoszenia, a administrator ma dostęp do wszystkich zgłoszeń, korespondencji miejskiej i asystenta AI. Przycisk „Wyloguj się” kończy sesję. Sesja wygasa po 12 godzinach.
 
-Hasła są przechowywane jako skróty PBKDF2, a sesje korzystają z ciasteczek HttpOnly. Przy pierwszym uruchomieniu tej wersji hasła zostaną dodane do istniejących kont demonstracyjnych bez usuwania zgłoszeń. Przed tym uruchomieniem można ustawić własne hasła przez `CITYREPORT_RESIDENT_PASSWORD` i `CITYREPORT_ADMIN_PASSWORD`; późniejsze zmiany tych zmiennych nie nadpisują zapisanych haseł. Podpowiedzi kont na ekranie logowania dotyczą domyślnych haseł demonstracyjnych.
+Hasła są przechowywane jako skróty PBKDF2, a sesje korzystają z ciasteczek HttpOnly. Przy pierwszym uruchomieniu tej wersji hasła zostaną dodane do istniejących kont demonstracyjnych bez usuwania zgłoszeń. Przed tym uruchomieniem można ustawić własne hasła przez `CITYREPORT_RESIDENT_PASSWORD` i `CITYREPORT_ADMIN_PASSWORD`; późniejsze zmiany tych zmiennych nie nadpisują zapisanych haseł. Przed pierwszą inicjalizacją produkcji ustaw unikalne hasła. Domyślne dane pozostają opisane tutaj wyłącznie na potrzeby lokalnego środowiska deweloperskiego.
 
 ## Czat i analiza zdjęć w Gemini
 

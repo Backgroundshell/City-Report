@@ -58,7 +58,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -v "${PWD}/tests:/tests:ro" -v "${PWD}/static:/app/static:ro" backend python -B -W ignore::ResourceWarning -m unittest discover -s /tests
 ```
 
-The SQLite suite has 69 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+The SQLite suite has 70 tests. Local Python 3.9 has a known Gemini HTTP error test failure with `KeyError: 'file'`. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -70,7 +70,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 69 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 70 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -80,15 +80,37 @@ Get-Content -Raw docker/verify.py | docker compose -p cityreport-ci -f compose.y
 docker compose -p cityreport-ci -f compose.yaml -f compose.ci.yaml down --volumes --remove-orphans
 ```
 
-**CD delivery** runs after successful CI for a push to `prod`, the release branch used when these workflows were added. Pull requests, failed runs, and manually dispatched CI runs do not publish images. CI saves the three tested images as an artifact, and CD downloads that artifact from the successful run. CD uses the repository's `GITHUB_TOKEN` with `packages: write` to publish them to GitHub Container Registry without rebuilding. No Docker Hub account or registry password secret is needed.
+**CD delivery** runs after successful CI for a push to `main`, which is both the default and release branch. Pull requests, failed runs, and manually dispatched CI runs do not publish images. CI saves the three tested images as an artifact, and CD downloads that artifact from the successful run. CD uses the repository's `GITHUB_TOKEN` with `packages: write` to publish them to GitHub Container Registry without rebuilding. No Docker Hub account or registry password secret is needed.
 
-For this repository the published images are `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend`, and `ghcr.io/backgroundshell/city-report-database`. Each receives `sha-<full-commit-SHA>` and `prod` tags. The commit tag identifies the source revision, and `prod` tracks the latest delivered images. Only Linux AMD64 images are built. The image references are listed in the CD job summary.
+For this repository the published images are `ghcr.io/backgroundshell/city-report-frontend`, `ghcr.io/backgroundshell/city-report-backend`, and `ghcr.io/backgroundshell/city-report-database`. Each receives `sha-<full-commit-SHA>` and `main` tags. The commit tag identifies the source revision, and `main` tracks the latest delivered images. Only Linux AMD64 images are built. The image references are listed in the CD job summary.
 
-Commit both workflows to the GitHub default branch (`main`) as well as the release branch. GitHub requires the CD `workflow_run` workflow to exist on the default branch. Actions and package publishing must be allowed in the repository or organization settings. Existing packages may also need to grant this repository Actions access. The workflow files pin third-party actions to commit hashes.
+Both workflows must be available on `main`, which must also be the GitHub default branch. GitHub requires the CD `workflow_run` workflow to exist on the default branch. Actions and package publishing must be allowed in the repository or organization settings. Existing packages may also need to grant this repository Actions access. The workflow files pin third-party actions to commit hashes.
 
-Cloud deployment is pending selection of the hosting service and target. The current CD workflow publishes images and does not deploy to a server or create cloud resources. No hosting credentials are included in the repository. Local validation covers workflow linting, JavaScript syntax, the regression suite, Docker builds, and integration checks. A GitHub-hosted run and registry publication require the workflows to be committed and pushed.
+AWS deployment preparation is described below. An AWS account connection and the server details are still needed before cloud deployment. The current CD workflow publishes images and does not deploy to a server or create cloud resources. No hosting credentials are included in the repository. Local validation covers workflow linting, JavaScript syntax, the regression suite, Docker builds, and integration checks. A GitHub-hosted run and registry publication require the workflows to be committed and pushed.
 
 References are available in the [GitHub image publishing guide](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images), [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run), and [Compose merge documentation](https://docs.docker.com/reference/compose-file/merge/).
+
+## AWS deployment preparation
+
+The proposed starting point is one Linux AMD64 server running the existing three containers. Amazon Lightsail's public IPv4 Linux plan with 2 GB memory is listed at US$12/month before tax, snapshots, or usage beyond the included allowance. See [AWS Lightsail pricing](https://aws.amazon.com/lightsail/pricing/). This is a proposal awaiting account, region, budget, and domain details. No AWS resources have been created.
+
+`compose.production.yaml` runs the commit-tagged images published by CD, with automatic container restarts, bounded container logs, and a persistent PostgreSQL volume. Backend and database ports are private. The frontend defaults to `127.0.0.1:8000` for a host HTTPS reverse proxy. `APP_BIND_ADDRESS` and `APP_PORT` can change this binding. Public DNS, HTTPS, and AWS firewall configuration still need to be configured for the chosen server. The Compose file itself does not provide TLS.
+
+On the server, copy `.env.production.example` to `.env.production`, set unique database and demo-account passwords, and set the release tag. The database password must be URL-safe because it is included in `DATABASE_URL`. Keep the file private, for example with `chmod 600 .env.production`. Real `.env` and `.env.*` files, `.aws/`, private `.pem` and `.key` files, the backup directory, and the deployed-tag marker are excluded from Git. Example environment templates remain trackable. Secret environment and key files are also excluded from Docker build contexts, including inside the whitelisted source directories. Gemini is optional and needs its own API key. Existing database passwords cannot be changed by simply editing the environment file.
+
+Docker Engine and Compose must be installed on the Linux host. The server must be able to pull the published GHCR images. For private packages, authenticate Docker with an identity that has package read access. The [Docker Ubuntu installation guide](https://docs.docker.com/engine/install/ubuntu/) describes the Docker setup.
+
+After the images have been published and the environment file is configured, run this command on the host.
+
+```bash
+bash deploy/deploy.sh sha-<full-commit-SHA>
+```
+
+Replace the example tag with the exact `sha-` tag from CD. An optional second argument selects another environment file. The script pulls the three release images, backs up an already running database into `backups/`, starts the release, waits for health checks, and records the successful tag in `.deployed-image-tag`. Database backup failure stops the update. A stopped database is not backed up by this script. Backups remain on the host and require separate off-host protection and retention management.
+
+A first deployment uses a new `cityreport-production_postgres_data` volume and demo records. Existing local databases are not uploaded or migrated automatically. Changing release images preserves the production volume. Running the script with an earlier release tag can roll back application images, but does not reverse database schema or data changes. Keep database backups when making an upgrade.
+
+The production manifest, application integration, and PostgreSQL backup format were checked locally with disposable data. Deployment script syntax and production Compose validation are also checked in CI. AWS provisioning, registry access from the server, public HTTPS, and cloud CD execution have not yet been verified. Deployment scripts retain Linux line endings through `.gitattributes`. The existing `cityreport.db` and `projektflow.db` files are already tracked in Git. Ignore rules do not remove tracked files or their history. They remain untouched and are excluded from Docker images.
 
 ## Dashboard appearance and navigation
 
@@ -212,16 +234,16 @@ The public `POST /api/register` endpoint accepts `name`, `email`, and `password`
 
 Verify registration on desktop and at 320–390 px. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
 
-The sign-in screen lists these demo accounts.
+Local development seeds these demo accounts. Public login HTML and JavaScript no longer display or prefill their passwords. Removing those controls does not remove or disable the accounts.
 
 | Role | Email | Password |
 | --- | --- | --- |
 | Resident | [jan@cityreport.local](mailto:jan@cityreport.local) | CityReport123! |
 | Administrator | [anna@cityreport.local](mailto:anna@cityreport.local) | CityReportAdmin123! |
 
-The login page includes buttons that fill these demo credentials. Residents see their own reports; administrators can access all reports, city communication, and AI. **Wyloguj się** ends the session. Sessions expire after 12 hours.
+Enter credentials manually on the login page. Residents see their own reports, and administrators can access all reports, city communication, and AI. **Wyloguj się** ends the session. Sessions expire after 12 hours.
 
-Passwords use PBKDF2 hashes and sessions use HttpOnly cookies. Startup adds passwords to existing demo accounts and preserves their reports. Before the first initialization of demo passwords, you can set `CITYREPORT_RESIDENT_PASSWORD` and `CITYREPORT_ADMIN_PASSWORD`. Changing those variables later does not overwrite saved passwords. The login hints describe the default demo passwords.
+Passwords use PBKDF2 hashes and sessions use HttpOnly cookies. Startup adds passwords to existing demo accounts and preserves their reports. Before the first initialization of demo passwords, you can set `CITYREPORT_RESIDENT_PASSWORD` and `CITYREPORT_ADMIN_PASSWORD`. Changing those variables later does not overwrite saved passwords. Use unique production passwords before first initialization. Default credentials remain documented here for local development only.
 
 ## Gemini chat and photo analysis
 
