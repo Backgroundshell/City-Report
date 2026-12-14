@@ -12,16 +12,6 @@ toggle.addEventListener('click', () => {
   toggle.setAttribute('aria-pressed', String(visible));
 });
 
-document.querySelectorAll('[data-demo]').forEach(button => {
-  button.addEventListener('click', () => {
-    const admin = button.dataset.demo === 'admin';
-    form.elements.email.value = admin ? 'anna@cityreport.local' : 'jan@cityreport.local';
-    password.value = admin ? 'CityReportAdmin123!' : 'CityReport123!';
-    error.hidden = true;
-    submit.focus();
-  });
-});
-
 form.addEventListener('input', () => { error.hidden = true; });
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -59,14 +49,12 @@ let creatingAccount = false;
 
 function setAuthBusy(busy) {
   switchButton.disabled = busy;
-  document.querySelectorAll('[data-demo]').forEach(button => { button.disabled = busy; });
 }
 
 switchButton.addEventListener('click', () => {
   creatingAccount = !creatingAccount;
   form.hidden = creatingAccount;
   registration.hidden = !creatingAccount;
-  document.querySelector('.signin-demo').hidden = creatingAccount;
   document.querySelector('#login-title').textContent = creatingAccount ? 'Utwórz konto mieszkańca' : 'Zaloguj się do CityReport';
   document.querySelector('.signin-heading p').textContent = creatingAccount
     ? 'Zgłaszaj problemy w swojej okolicy i śledź postępy spraw.'

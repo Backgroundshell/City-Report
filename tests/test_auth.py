@@ -71,6 +71,14 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/overview")[0], 401)
         self.assertEqual(self.request("POST", "/api/reports", {})[0], 401)
 
+    def test_public_login_assets_do_not_disclose_demo_passwords(self):
+        for path in ("/login", "/login.html", "/login.js"):
+            with self.subTest(path=path):
+                status, _, body = self.request("GET", path)
+                self.assertEqual(status, 200)
+                self.assertNotIn(b"CityReport123!", body)
+                self.assertNotIn(b"CityReportAdmin123!", body)
+
     def test_registration_creates_resident_and_signs_in(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
             app.init_db()
