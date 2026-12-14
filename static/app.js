@@ -370,6 +370,7 @@ async function showReport(id, signal) {
             image.hidden = false;
             photoMessage.hidden = true;
         }
+        openReportHistory(id, signal);
         feedback.textContent = '';
         body.hidden = false;
     } catch (error) {
@@ -377,6 +378,80 @@ async function showReport(id, signal) {
     }
 }
 window.addEventListener('hashchange', renderRoute);
+function openReportHistory(id, signal) {
+    const list = $('#report-history-list');
+    const feedback = $('#report-history-feedback');
+    const more = $('#report-history-more');
+    list.replaceChildren();
+    more.hidden = true;
+    let cursor = null, loading = false;
+    const statusLabels = {new:'Nowe',in_progress:'W toku',resolved:'Rozwiązane',legacy:'Status archiwalny'};
+    const messageLabels = {message:'Wiadomość',progress:'Informacja o postępie',work_planned:'Planowane prace',
+        work_completed:'Wykonane prace',repair_confirmed:'Potwierdzenie naprawy',
+        rejection_explanation:'Wyjaśnienie odrzucenia',information_request:'Prośba o informacje'};
+    async function nextPage() {
+        if (loading || signal.aborted) return;
+        loading = true;
+        more.disabled = true;
+        feedback.textContent = 'Wczytywanie historii…';
+        try {
+            const response = await fetch('/api/reports/'+id+'/history?limit=50'+(cursor ? '&after='+cursor : ''),{signal});
+            if (response.status === 401) { location.replace('/login'+location.hash); return; }
+            if (!response.ok) throw new Error('Nie udało się wczytać historii zgłoszenia. Spróbuj ponownie.');
+            const result = await response.json();
+            if (signal.aborted) return;
+            for (const event of result.events) {
+                const item = document.createElement('li');
+                item.className = 'report-history-event';
+                item.dataset.eventId = event.id;
+                item.dataset.eventType = event.event_type;
+                const heading = document.createElement('strong');
+                heading.textContent = event.event_type === 'baseline' ? 'Stan w chwili włączenia historii'
+                    : event.event_type === 'created' ? 'Utworzono zgłoszenie'
+                    : event.event_type === 'status_changed' ? 'Zmieniono status'
+                    : messageLabels[event.message_type] || 'Wiadomość';
+                const actor = document.createElement('span');
+                actor.className = 'report-history-actor';
+                const role = {administrator:'Administrator',resident:'Mieszkaniec',system:'System',legacy:'Archiwum'}[event.actor_role] || '';
+                actor.textContent = event.actor_ref ? `${event.actor_name || 'Usunięte konto'} (#${event.actor_ref}) · ${role}`
+                    : event.actor_role === 'system' ? 'System' : 'Archiwum — autor nieznany';
+                const time = document.createElement('time');
+                time.dateTime = event.created_at;
+                time.title = event.created_at+' (UTC)';
+                time.textContent = new Date(event.created_at).toLocaleString('pl-PL');
+                item.append(heading, actor, time);
+                if (event.event_type !== 'message' && event.new_status) {
+                    const status = document.createElement('p');
+                    status.textContent = (event.old_status ? (statusLabels[event.old_status] || event.old_status)+' → ' : '')
+                        + (event.new_status === 'legacy' && event.legacy_status ? event.legacy_status : statusLabels[event.new_status] || event.new_status);
+                    item.append(status);
+                }
+                if (event.body) {
+                    const body = document.createElement('p');
+                    body.className = 'report-history-body';
+                    body.textContent = event.body;
+                    item.append(body);
+                }
+                list.append(item);
+            }
+            cursor = result.next_cursor;
+            more.hidden = cursor === null;
+            more.textContent = 'Wczytaj kolejne wpisy';
+            feedback.textContent = list.children.length ? '' : 'Brak wpisów w historii zgłoszenia.';
+        } catch (error) {
+            if (!signal.aborted) {
+                feedback.textContent = error instanceof TypeError ? 'Nie można połączyć się z aplikacją. Spróbuj ponownie.' : error.message;
+                more.textContent = 'Spróbuj ponownie';
+                more.hidden = false;
+            }
+        } finally {
+            loading = false;
+            if (!signal.aborted) more.disabled = false;
+        }
+    }
+    more.onclick = nextPage;
+    nextPage();
+}
 $('#modal .close').onclick=()=>$('#modal').close();
 function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     <small>ZGŁOSZENIE MIESZKAŃCA</small><h2 id="modal-title">Zgłoś problem w mieście</h2>

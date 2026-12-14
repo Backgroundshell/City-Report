@@ -52,7 +52,7 @@ class Connection:
         if query.strip() == "BEGIN IMMEDIATE":
             query = "BEGIN"
         returning = bool(re.match(
-            r"\s*INSERT INTO (users|categories|reports|audit_log|city_cases|city_messages)\b",
+            r"\s*INSERT INTO (users|categories|reports|audit_log|city_cases|city_messages|report_events)\b",
             query, re.IGNORECASE,
         ))
         query = query.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
@@ -131,6 +131,7 @@ AUDIT_EVENTS = {
     'report.created': ('CREATE', 'report', 'Utworzono zgłoszenie'),
     'report.status_changed': ('UPDATE', 'report', 'Zmieniono status zgłoszenia'),
     'report.priority_changed': ('UPDATE', 'report', 'Zmieniono priorytet zgłoszenia'),
+    'report.message_created': ('CREATE', 'report', 'Zapisano wiadomość w zgłoszeniu'),
     'category.created': ('CREATE', 'category', 'Dodano kategorię'),
     'city.case_created': ('CREATE', 'city_case', 'Utworzono sprawę miejską (demo)'),
     'city.message_created': ('CREATE', 'city_message', 'Zapisano wiadomość w sprawie miejskiej (demo)'),
@@ -139,10 +140,10 @@ AUDIT_EVENTS = {
     'ai.photo_described': ('AI', 'report', 'Wygenerowano sugestię opisu zdjęcia'),
 }
 AUDIT_CONTEXT = {
-    'report_id': None, 'case_id': None, 'message_id': None, 'category_id': None, 'account_id': None,
+    'report_id': None, 'case_id': None, 'message_id': None, 'category_id': None, 'account_id': None, 'event_id': None,
     'report_count': 'count', 'attachment': 'bool',
     'report_status': ('new', 'in_progress', 'resolved'),
-    'previous_report_status': ('new', 'in_progress', 'resolved'),
+    'previous_report_status': ('new', 'in_progress', 'resolved', 'legacy'),
     'case_status': ('open', 'in_progress', 'resolved'),
     'department': ('roads', 'lighting', 'cleaning', 'greenery'),
     'direction': ('incoming', 'outgoing'), 'priority': ('critical', 'high', 'medium', 'low'),
@@ -183,11 +184,14 @@ def write_audit(connection, code, entity_id=None, *, actor=None, context=None, t
     created_at = timestamp or datetime.now(timezone.utc).isoformat(timespec='seconds')
     if datetime.fromisoformat(created_at).utcoffset() != timezone.utc.utcoffset(None):
         raise ValueError('Audit timestamps must be UTC.')
-    connection.execute('''INSERT INTO audit_log(event_type,entity,entity_id,details,created_at,
+    cursor = connection.execute('''INSERT INTO audit_log(event_type,entity,entity_id,details,created_at,
         actor_id,actor_ref,actor_kind,event_code,context_json) VALUES(?,?,?,?,?,?,?,?,?,?)''',
         (kind, entity, entity_id, label, created_at, actor_id, actor_id,
          'user' if actor is not None else 'system', code,
          json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(',', ':'))))
+    if code in ('report.created', 'report.status_changed'):
+        append_report_audit_event(connection, code, entity_id, actor, safe, created_at, cursor.lastrowid)
+    return cursor.lastrowid
 
 
 def audit_events(connection):
@@ -198,6 +202,159 @@ def audit_events(connection):
         event['context'] = json.loads(event.pop('context_json'))
         result.append(event)
     return result
+
+
+def initialize_report_history(connection):
+    """Record an explicit activation snapshot only for reports with no history."""
+    connection.execute('''INSERT INTO report_events(report_id,actor_role,event_type,new_status,legacy_status,created_at)
+        SELECT r.id,'legacy','baseline',
+            CASE r.status WHEN 'Nowe' THEN 'new' WHEN 'W toku' THEN 'in_progress'
+                WHEN 'Rozwiązane' THEN 'resolved' ELSE 'legacy' END,
+            CASE WHEN r.status NOT IN ('Nowe','W toku','Rozwiązane') THEN r.status ELSE NULL END,?
+        FROM reports r WHERE NOT EXISTS(SELECT 1 FROM report_events e WHERE e.report_id=r.id)
+        ON CONFLICT DO NOTHING''', (datetime.now(timezone.utc).isoformat(timespec='seconds'),))
+
+
+def migrate_report_history(connection):
+    connection.execute('''CREATE TABLE IF NOT EXISTS report_events(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL, actor_ref INTEGER,
+        actor_role TEXT NOT NULL CHECK(actor_role IN ('administrator','resident','system','legacy')),
+        event_type TEXT NOT NULL CHECK(event_type IN ('baseline','created','message','status_changed')),
+        message_type TEXT, body TEXT, old_status TEXT, new_status TEXT, legacy_status TEXT,
+        created_at TEXT NOT NULL,request_id TEXT,payload_hash TEXT,audit_ref INTEGER,
+        related_event_id INTEGER REFERENCES report_events(id) ON DELETE SET NULL,
+        UNIQUE(report_id,actor_ref,request_id),
+        CHECK(event_type<>'message' OR (body IS NOT NULL AND length(body) BETWEEN 1 AND 4000)))''')
+    connection.execute('CREATE INDEX IF NOT EXISTS report_events_time ON report_events(report_id,created_at,id)')
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS report_events_baseline ON report_events(report_id) WHERE event_type='baseline'")
+    initialize_report_history(connection)
+
+
+REPORT_STATUSES = {'new':'Nowe', 'in_progress':'W toku', 'resolved':'Rozwiązane'}
+MESSAGE_TYPES = ('message','progress','work_planned','work_completed','repair_confirmed',
+                 'rejection_explanation','information_request')
+
+
+class HistoryError(ValueError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def report_status_code(value):
+    return value if value in REPORT_STATUSES else next((key for key,label in REPORT_STATUSES.items() if label==value),'legacy')
+
+
+def _actor_role(actor):
+    if actor is None:
+        return 'system'
+    role = {'Administrator':'administrator','Mieszkaniec':'resident'}.get(actor['role'])
+    if role is None:
+        raise HistoryError('Brak uprawnień do historii zgłoszenia.',403)
+    return role
+
+
+def append_report_audit_event(connection, code, report_id, actor, context, timestamp, audit_ref):
+    previous, current = context.get('previous_report_status'), context.get('report_status')
+    if code=='report.status_changed' and previous==current:
+        return
+    if code=='report.created':
+        current = report_status_code(connection.execute('SELECT status FROM reports WHERE id=?',(report_id,)).fetchone()['status'])
+    # Existing trusted audit callers may supply only a server-resolved actor ID.
+    role_actor = (connection.execute('SELECT role FROM users WHERE id=?',(actor['id'],)).fetchone()
+                  if actor is not None and 'role' not in actor else actor)
+    connection.execute('''INSERT INTO report_events(report_id,actor_id,actor_ref,actor_role,event_type,
+        old_status,new_status,created_at,audit_ref,related_event_id) VALUES(?,?,?,?,?,?,?,?,?,?)''',
+        (report_id,actor['id'] if actor else None,actor['id'] if actor else None,_actor_role(role_actor),
+         'created' if code=='report.created' else 'status_changed',previous,current,timestamp,audit_ref,context.get('event_id')))
+
+
+def authorized_report(connection, report_id, user, *, lock=False):
+    if type(report_id) is not int or not 1<=report_id<=2**63-1:
+        raise HistoryError('Nie znaleziono zgłoszenia.',404)
+    parameters = (report_id,user['id'],user['role'])
+    permission = "id=? AND (user_id=? OR ?='Administrator')"
+    if lock:
+        if not connection.in_transaction:
+            connection.execute('BEGIN IMMEDIATE')
+        # PostgreSQL row lock serializes retries and combined writes per report;
+        # SQLite's admission transaction prevents a deferred lock upgrade race.
+        connection.execute('UPDATE reports SET id=id WHERE '+permission,parameters)
+    report = connection.execute('SELECT id,user_id,status FROM reports WHERE '+permission,parameters).fetchone()
+    if report is None:
+        raise HistoryError('Nie znaleziono zgłoszenia.',404)
+    return report
+
+
+def report_history(connection, report_id, user, *, after=None, limit=50):
+    authorized_report(connection,report_id,user)
+    if type(limit) is not int or not 1<=limit<=100:
+        raise HistoryError('Wybierz limit od 1 do 100 wpisów.')
+    clause, args = '', [report_id]
+    if after is not None:
+        if type(after) is not int or not 1<=after<=2**63-1:
+            raise HistoryError('Nieprawidłowy kursor historii.')
+        anchor = connection.execute('SELECT created_at,id FROM report_events WHERE report_id=? AND id=?',(report_id,after)).fetchone()
+        if anchor is None:
+            raise HistoryError('Nieprawidłowy kursor historii.')
+        clause = ' AND (e.created_at>? OR (e.created_at=? AND e.id>?))'
+        args += [anchor['created_at'],anchor['created_at'],anchor['id']]
+    entries = [dict(row) for row in connection.execute('''SELECT e.id,e.report_id,e.actor_ref,e.actor_role,
+        e.event_type,e.message_type,e.body,e.old_status,e.new_status,e.legacy_status,e.created_at,
+        e.related_event_id,u.name AS actor_name FROM report_events e LEFT JOIN users u ON u.id=e.actor_id
+        WHERE e.report_id=?'''+clause+' ORDER BY e.created_at,e.id LIMIT ?',tuple(args+[limit+1]))]
+    more = len(entries)>limit
+    entries = entries[:limit]
+    for entry in entries:
+        entry['attachments'] = []
+    return {'events':entries,'next_cursor':entries[-1]['id'] if more else None}
+
+
+def add_report_message(connection, report_id, user, data):
+    report = authorized_report(connection,report_id,user,lock=True)
+    role = _actor_role(user)
+    body = data.get('body')
+    kind = data.get('type','message')
+    request_id = data.get('request_id')
+    status = data.get('status')
+    if not isinstance(body,str) or not 1<=len(body.strip())<=4000:
+        raise HistoryError('Wpisz wiadomość od 1 do 4000 znaków.')
+    if not isinstance(kind,str) or kind not in MESSAGE_TYPES:
+        raise HistoryError('Wybierz poprawny rodzaj wiadomości.')
+    if role!='administrator' and ('status' in data or kind!='message'):
+        raise HistoryError('Tylko administrator może zmienić status lub rodzaj odpowiedzi.',403)
+    if status is not None and (not isinstance(status,str) or status not in REPORT_STATUSES):
+        raise HistoryError('Wybierz poprawny kod statusu zgłoszenia.')
+    if data.get('attachments') not in (None,[]):
+        raise HistoryError('Załączniki wymagają osobnego, autoryzowanego przesyłania.')
+    if not isinstance(request_id,str) or not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}',request_id,re.I):
+        raise HistoryError('Przekaż identyfikator UUID request_id, zachowywany przy ponowieniu.')
+    request_id = request_id.lower()
+    payload_hash = hashlib.sha256(json.dumps({'body':body.strip(),'type':kind,'status':status},sort_keys=True).encode()).hexdigest()
+    previous = connection.execute('SELECT id,payload_hash FROM report_events WHERE report_id=? AND actor_ref=? AND request_id=?',
+                                  (report_id,user['id'],request_id)).fetchone()
+    if previous:
+        if previous['payload_hash']!=payload_hash:
+            raise HistoryError('Ten identyfikator ponowienia dotyczy innej wiadomości.',409)
+        return {'ok':True,'id':previous['id'],'report_id':report_id,'replayed':True}
+    timestamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    event_id = connection.execute('''INSERT INTO report_events(report_id,actor_id,actor_ref,actor_role,
+        event_type,message_type,body,created_at,request_id,payload_hash) VALUES(?,?,?,?,'message',?,?,?,?,?)''',
+        (report_id,user['id'],user['id'],role,kind,body.strip(),timestamp,request_id,payload_hash)).lastrowid
+    audit_ref = write_audit(connection,'report.message_created',report_id,actor=user,timestamp=timestamp,context={'event_id':event_id})
+    connection.execute('UPDATE report_events SET audit_ref=? WHERE id=?',(audit_ref,event_id))
+    connection.execute('UPDATE reports SET updated_at=? WHERE id=?',(timestamp,report_id))
+    if status is not None and report_status_code(report['status'])!=status:
+        connection.execute('UPDATE reports SET status=? WHERE id=?',(REPORT_STATUSES[status],report_id))
+        # Reuse the established city-case synchronization and actor-aware audit.
+        import city
+        city.sync_report_status(connection,report_id,REPORT_STATUSES[status],user,timestamp)
+        write_audit(connection,'report.status_changed',report_id,actor=user,timestamp=timestamp,
+                    context={'previous_report_status':report_status_code(report['status']),
+                             'report_status':status,'event_id':event_id})
+    return {'ok':True,'id':event_id,'report_id':report_id,'replayed':False}
 
 
 class MigrationError(RuntimeError):

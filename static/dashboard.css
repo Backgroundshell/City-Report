@@ -145,6 +145,12 @@ tbody tr:hover{background:#fbfdff}
 .audit-context{color:var(--muted);line-height:1.6}
 .audit-context:empty{display:none}
 .audit-context a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.report-history{margin-top:28px;border-top:1px solid var(--line);padding-top:24px}
+.report-history ol{list-style:none;padding:0;margin:20px 0}
+.report-history-event{display:grid;gap:7px;padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;min-width:0}
+.report-history-event strong{font-size:14px}
+.report-history-actor,.report-history-event time{font-size:12px;color:var(--muted)}
+.report-history-event p{white-space:pre-wrap;margin:4px 0;font-size:14px;line-height:1.7}
 .workspace-footer{display:flex;justify-content:space-between;color:#a6b0bd;font-size:11px;margin-top:26px;padding:20px 0 0;border-top:1px solid var(--line)}
 .workspace-footer span:first-child{font-weight:600;color:#8596aa}
 .resident-workspace{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start;gap:22px}

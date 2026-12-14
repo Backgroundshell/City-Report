@@ -227,6 +227,16 @@ Save follow-up messages or manually record an **Odpowiedź służb (demo)**. Cas
 
 This is a local demonstration: messages are not delivered to a city office, and replies do not come from an external service. Only administrators can access the view or `/api/city/` endpoints. Message authors, service history, and repair-stage changes are recorded. Deleting a report also removes its city case and messages.
 
+## Report conversation and status history
+
+Report details include a separate, authorized timeline of resident/administrator messages and status events. It uses chronological UTC time/ID ordering, local date display, escaped text, 50-entry pages and retryable loading feedback. Municipal-service demo correspondence remains separate and private to administrators. Existing reports receive an explicit snapshot of their state when history is enabled; it does not invent an original author or an earlier status change. Unknown legacy status text is retained. Roles are captured when writing each event and numeric authors remain attributable after account deletion. Clearing the global operations log does not erase report history.
+
+`GET /api/reports/{id}/history?limit=50&after={event_id}` returns `events` and `next_cursor`. The default limit is 50, maximum 100; use the last returned cursor until it is null. Each read, cursor and write is scoped to the report owner or an administrator; other residents receive 404. Responses include an `attachments` metadata list, currently empty, and never embed videos/base64 evidence in this conversation API.
+
+`POST /api/reports/{id}/messages` accepts `body` (1–4000 trimmed characters), UUID `request_id`, optional `type` and administrator-only `status` (`new`, `in_progress`, `resolved`). Retain the same request ID when retrying: the same effective payload returns the original event with `replayed: true`; a changed payload conflicts with 409. Concurrent retries are serialized per report. Residents can send only ordinary `message` entries and cannot choose an author, role, time or administrative status. Administrator types are `message`, `progress`, `work_planned`, `work_completed`, `repair_confirmed`, `rejection_explanation` and `information_request`. Types describe the written statement; they never change status implicitly. Formal rejected status/reason rules and the message composer interfaces are separate follow-up features. Nonempty attachment payloads require the later authorized-upload API.
+
+Messages update report activity. A combined message/status operation, city-case synchronization, history and actor-aware audit commit atomically; failures roll back all changes. The global audit stores IDs and event metadata without message bodies. Existing status editors and city settings also append report history. Migration 3 preserves existing report/photo/account data and requires schema reader 3; stop older writers before upgrading and use a verified pre-upgrade backup for an incompatible older release. Tests use synthetic SQLite/PostgreSQL data for permissions, spoofed fields, pagination, simultaneous retries, rollback, migration/restart preservation and the timeline at 320, 390, 768 and 1440 px.
+
 ## AI chatbot test reports
 
 To add a repeatable set of 150 fictional reports to the existing database:

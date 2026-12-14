@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from locations import coordinates, lookup_location
 from chat_ui import map_reply, reply_surface
@@ -386,6 +386,8 @@ def _initialize_data(c):
             database.write_audit(c, 'system.initialized')
         else:
             log_event(c,"SYSTEM","database",None,"Utworzono dane demonstracyjne CityReport")
+    if c.execute('PRAGMA table_info(report_events)').fetchall():
+        database.initialize_report_history(c)
     for email, password in [("jan@cityreport.local", os.getenv("CITYREPORT_RESIDENT_PASSWORD", "CityReport123!")), ("anna@cityreport.local", os.getenv("CITYREPORT_ADMIN_PASSWORD", "CityReportAdmin123!"))]:
         user = c.execute("SELECT id FROM users WHERE email=? AND password_hash IS NULL", (email,)).fetchone()
         if user:
@@ -395,7 +397,9 @@ def _initialize_data(c):
 def migration_registry():
     return (database.Migration(1, "legacy-schema", _upgrade_legacy_schema, 1,
         dependencies=(priorities.migrate, security.initialize)),
-        database.Migration(2, "audit-identity", database.migrate_audit_identity, 2))
+        database.Migration(2, "audit-identity", database.migrate_audit_identity, 2),
+        database.Migration(3, "report-history", database.migrate_report_history, 3,
+                           dependencies=(database.initialize_report_history,)))
 
 
 def init_db():
@@ -615,6 +619,21 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error":str(error)},error.status)
                     return self.send_json({"error":"Nie znaleziono zasobu"},404)
                 if path=="/api/overview": return self.send_json(overview(user))
+                history_match = re.fullmatch(r'/api/reports/([0-9]{1,19})/history',path)
+                if history_match:
+                    try:
+                        query = parse_qs(urlparse(self.path).query,keep_blank_values=True)
+                        if set(query)-{'after','limit'} or any(len(values)!=1 for values in query.values()):
+                            raise database.HistoryError('Nieprawidłowe parametry historii.')
+                        after = int(query['after'][0]) if 'after' in query else None
+                        limit = int(query['limit'][0]) if 'limit' in query else 50
+                        with closing(db()) as connection:
+                            result = database.report_history(connection,int(history_match[1]),user,after=after,limit=limit)
+                        return self.send_json(result)
+                    except database.HistoryError as error:
+                        return self.send_json({'error':str(error)},error.status)
+                    except ValueError:
+                        return self.send_json({'error':'Nieprawidłowe parametry historii.'},400)
                 match = re.fullmatch(r"/api/reports/([0-9]{1,19})", path)
                 if match:
                     report_id = int(match[1])
@@ -709,6 +728,11 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            message_match = re.fullmatch(r'/api/reports/([0-9]{1,19})/messages',path)
+            if message_match:
+                with closing(db()) as connection, connection:
+                    result = database.add_report_message(connection,int(message_match[1]),user,data)
+                return self.send_json(result,200 if result['replayed'] else 201)
             if path=='/api/reports' and data.get('photo_data'):
                 self.consume_limit('UPLOAD','user:'+str(user['id']))
                 if not data.get('description'):
@@ -851,10 +875,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({'error':'Nie znaleziono zgłoszenia.'}, 404)
                     c.execute('UPDATE reports SET status=?,updated_at=? WHERE id=?', (status,now(),report_id))
                     city.sync_report_status(c,report_id,status,user,now())
-                    status_codes = {'Nowe': 'new', 'W toku': 'in_progress', 'Rozwiązane': 'resolved'}
                     database.write_audit(c, 'report.status_changed', report_id, actor=user,
-                                         context={'report_status': status_codes[status],
-                                                  'previous_report_status': status_codes[current['status']]})
+                                         context={'report_status': database.report_status_code(status),
+                                                  'previous_report_status': database.report_status_code(current['status'])})
                     return self.send_json({'ok':True})
                 if path=="/api/categories":
                     name = validation.text(data, 'name', 'Nazwa kategorii', 80)
@@ -866,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
                                          context={'category_id': cur.lastrowid})
                     return self.send_json({'ok':True})
         except security.RateLimited as error: return self.rate_limited(error)
-        except (city.CityError, priorities.PriorityError) as error: return self.send_json({"error":str(error)},error.status)
+        except (city.CityError, priorities.PriorityError, database.HistoryError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
         except OverflowError as error: return self.send_json({'error':str(error)},413)
         except (ValueError, UnicodeError) as error: return self.send_json({"error":str(error)},400)
