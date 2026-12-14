@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from locations import coordinates, lookup_location
-from chat_ui import reply_surface
+from chat_ui import map_reply, reply_surface
 import city
 import priorities
 import validation
@@ -71,6 +71,10 @@ def report_request_mode(message, history):
     definition = re.search(r"\b(?:co oznacza|czym (?:jest|sa)|what (?:is|are)|meaning of)\b", text)
     if definition:
         return "chat"
+    map_word = re.search(r"\b(?:mapa|mape|mapie|mapy|map|maps)\b", text)
+    map_action = re.search(r"\b(?:pokaz|otworz|wyswietl|zobacz|show|open|display|see|gdzie|where)\b", text)
+    if map_word and (map_action or text.strip(" .!?") in ("mapa", "map", "maps")):
+        return "map"
     if similar and (mentions_reports or priority):
         return "similar"
     action = re.search(r"\b(?:zaproponuj|nadaj|dodaj|ustal|ustaw|uszereguj|assign|set|add|give|rank|prioriti[sz]e)\b", text)
@@ -672,12 +676,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"places": places})
             if path=="/api/ai/chat":
                 mode = data.get("mode", "chat")
-                if mode not in ("chat", "prioritize", "similar"):
+                if mode not in ("chat", "prioritize", "similar", "map"):
                     return self.send_json({"error":"Nieprawidłowy tryb rozmowy."},400)
                 if mode == "chat":
                     mode = report_request_mode(data.get("message"), data.get("history", []))
                 options = {"similar": True} if mode == "similar" else {"prioritize": mode=="prioritize"}
-                if mode == "prioritize":
+                if mode in ("prioritize", "map"):
                     selected = data.get("report_ids")
                     if selected is None and isinstance(data.get("message"), str) and not re.search(r"\b(?:all|wszystk\w*)\b", data["message"], re.I):
                         mentioned = list(dict.fromkeys(int(value) for value in re.findall(r"#\s*(\d+)", data["message"])))
@@ -686,7 +690,9 @@ class Handler(BaseHTTPRequestHandler):
                         options["report_ids"] = selected
                 messages, snapshot = report_chat_messages(data.get("message"), data.get("history", []), **options)
                 try:
-                    if mode == "similar":
+                    if mode == "map":
+                        result = map_reply(snapshot["reports"])
+                    elif mode == "similar":
                         result = prioritize_reports(messages, snapshot["reports"], similar=True)
                     elif mode == "prioritize":
                         result = prioritize_reports(messages, snapshot["reports"])
@@ -699,10 +705,13 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(db()) as c, c:
                     if mode in ("prioritize", "similar"):
                         result["proposal_token"] = priorities.create_proposal(c, user, result, snapshot)
-                    log_event(c,"AI","chat",None,"Przeanalizowano sugerowane priorytety" if mode!="chat" else "Wysłano pytanie do Gemini API")
+                    detail = ("Wyświetlono mapę zgłoszeń" if mode == "map" else
+                              "Wysłano pytanie do Gemini API" if mode == "chat" else
+                              "Przeanalizowano sugerowane priorytety")
+                    log_event(c,"AI","chat",None,detail)
                 if data.get("ui") == "a2ui":
                     result = {"a2ui": reply_surface(result, snapshot["reports"])}
-                return self.send_json({**result,"mode":mode,"model":GEMINI_MODEL,
+                return self.send_json({**result,"mode":mode,"model":None if mode == "map" else GEMINI_MODEL,
                     "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
             if path=="/api/ai/describe":
                 answer = describe_photo(data.get("image_data"))

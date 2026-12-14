@@ -2,19 +2,25 @@ const form = document.querySelector('#login-form');
 const password = document.querySelector('#password');
 const error = document.querySelector('#login-error');
 const submit = document.querySelector('#login-submit');
-const toggle = document.querySelector('#toggle-password');
+const passwordToggles = document.querySelectorAll('[data-password-toggle]');
 
 function postLoginRoute() {
   return /^#\/(?:home|admin(?:\/(?:reports|map|audit))?|ai|city(?:\/[1-9]\d{0,18})?|reports\/[1-9]\d{0,18})$/.test(location.hash)
     ? location.hash : '';
 }
 
-toggle.addEventListener('click', () => {
-  const visible = password.type === 'password';
-  password.type = visible ? 'text' : 'password';
-  toggle.textContent = visible ? 'Ukryj' : 'Pokaż';
-  toggle.setAttribute('aria-label', visible ? 'Ukryj hasło' : 'Pokaż hasło');
-  toggle.setAttribute('aria-pressed', String(visible));
+function setPasswordVisibility(button, visible) {
+  const field = document.getElementById(button.getAttribute('aria-controls'));
+  field.type = visible ? 'text' : 'password';
+  button.textContent = visible ? 'Ukryj' : 'Pokaż';
+  button.setAttribute('aria-label', (visible ? 'Ukryj ' : 'Pokaż ') + (button.dataset.passwordLabel || 'hasło'));
+  button.setAttribute('aria-pressed', String(visible));
+}
+passwordToggles.forEach(button => {
+  button.addEventListener('click', () => {
+    const field = document.getElementById(button.getAttribute('aria-controls'));
+    setPasswordVisibility(button, field.type === 'password');
+  });
 });
 
 form.addEventListener('input', () => { error.hidden = true; });
@@ -69,6 +75,7 @@ switchButton.addEventListener('click', () => {
   switchButton.textContent = creatingAccount ? 'Zaloguj się' : 'Utwórz konto';
   error.hidden = registerError.hidden = true;
   password.value = registration.elements.password.value = registration.elements.confirm.value = '';
+  passwordToggles.forEach(button => setPasswordVisibility(button, false));
   registration.elements.confirm.setCustomValidity('');
   checkPasswordRequirements();
   (creatingAccount ? registration.elements.name : form.elements.email).focus();
