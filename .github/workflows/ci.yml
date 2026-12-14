@@ -97,9 +97,31 @@ jobs:
           CITYREPORT_RESIDENT_PASSWORD: CI-validation-resident-123!
         run: docker compose -f compose.production.yaml config --quiet
       - name: Build and start the application
-        run: docker compose up --build --wait --wait-timeout 180
+        run: |
+          docker compose build --pull --no-cache
+          docker compose up --no-build --wait --wait-timeout 180
       - name: Verify the running PostgreSQL application through Nginx
         run: docker compose exec -T backend python - < docker/verify.py
+      - name: Install checksum-verified image scanner
+        run: bash scripts/install-trivy.sh "$RUNNER_TEMP/cityreport-tools"
+      - name: Assess the exact tested images before release export
+        run: |
+          python3 scripts/scan_images.py \
+            --trivy "$RUNNER_TEMP/cityreport-tools/trivy" \
+            --cache-dir "$RUNNER_TEMP/cityreport-trivy-cache" \
+            --output-dir "$RUNNER_TEMP/cityreport-image-security" \
+            --source-revision "${{ github.sha }}" \
+            --image backend=cityreport-ci-backend:latest \
+            --image frontend=cityreport-ci-frontend:latest \
+            --image database=cityreport-ci-database:latest
+      - name: Retain image security evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-security-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cityreport-image-security
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save tested release images
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

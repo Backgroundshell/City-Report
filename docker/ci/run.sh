@@ -40,6 +40,11 @@ stage production-compose env IMAGE_TAG="sha-${VALIDATION_SHA}" POSTGRES_PASSWORD
 stage images docker compose build --no-cache --pull
 stage startup docker compose up --wait --wait-timeout 180
 stage integration bash -c 'docker compose exec -T backend python - < docker/verify.py'
+stage scanner-install bash scripts/install-trivy.sh /tmp/cityreport-tools
+stage image-security python scripts/scan_images.py --trivy /tmp/cityreport-tools/trivy \
+  --cache-dir /tmp/cityreport-trivy-cache --output-dir /artifacts/image-security \
+  --image backend=cityreport-ci-backend:latest --image frontend=cityreport-ci-frontend:latest \
+  --image database=cityreport-ci-database:latest
 stage image-export docker image save --output /artifacts/docker-images.tar \
   cityreport-ci-frontend:latest cityreport-ci-backend:latest cityreport-ci-database:latest
 stage release-policy python docker/ci/verify_release.py /artifacts/docker-images.tar "$VALIDATION_SHA"
