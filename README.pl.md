@@ -252,7 +252,7 @@ Oba pola hasła podczas rejestracji mają niezależne przyciski **Pokaż** / **U
 
 Publiczny endpoint `POST /api/register` przyjmuje `name`, `email` i `password`. Białe znaki na końcach imienia i nazwiska są usuwane, a wielokrotne odstępy łączone. Adres e-mail jest przycinany i zamieniany na małe litery. Powtórzone adresy są odrzucane niezależnie od wielkości liter, także przy jednoczesnych próbach rejestracji. Pole roli przesłane przez klienta nie może nadać uprawnień administratora. Endpoint zwraca HTTP 201 i ciasteczko sesji przy sukcesie, HTTP 400 dla niepoprawnych pól i HTTP 409 dla istniejącego adresu.
 
-Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
+Sprawdź rejestrację na komputerze i przy szerokości 320–390 px. Przetestuj oba przyciski widoczności hasła dotykiem na telefonach oraz myszą i klawiszami Tab, Enter i Spacja na komputerze. Przed aktywacją klawiaturą sprawdź fokus przycisku. Sprawdź hasła bez każdego z wymaganych typów znaków, aktualizację listy wymagań, różne hasła w powtórzeniu, duplikat adresu z inną wielkością liter, automatyczne logowanie mieszkańca, pustą listę własnych zgłoszeń, wylogowanie i ponowne logowanie nowymi danymi.
 
 Lokalne środowisko deweloperskie tworzy poniższe konta demonstracyjne. Publiczne pliki HTML i JavaScript logowania nie wyświetlają ani nie uzupełniają ich adresów e-mail ani haseł. Pole adresu używa ogólnego przykładu. Usunięcie tych podpowiedzi nie usuwa ani nie wyłącza kont.
 

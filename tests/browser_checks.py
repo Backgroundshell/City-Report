@@ -387,7 +387,9 @@ class InterfaceChecks(unittest.TestCase):
                     if width < 650:
                         button.tap()
                     else:
-                        button.focus()
+                        field.focus()
+                        page.keyboard.press('Tab')
+                        expect(button).to_be_focused()
                         page.keyboard.press('Enter')
                     expect(field).to_have_attribute('type','text')
                     expect(field).to_have_value('BrowserResident123!')
@@ -395,10 +397,20 @@ class InterfaceChecks(unittest.TestCase):
                     expect(button).to_have_text('Ukryj')
                     other_id = 'register-confirm' if field_id == 'register-password' else 'register-password'
                     expect(page.locator('#' + other_id)).to_have_attribute('type','password')
-                    button.press('Space')
+                    # Keep touch interactions together; verify native keyboard activation on desktop.
+                    if width < 650:
+                        button.tap()
+                    else:
+                        expect(button).to_be_focused()
+                        page.keyboard.press('Space')
                     expect(field).to_have_attribute('type','password')
                     expect(button).to_have_attribute('aria-pressed','false')
                     expect(button).to_have_text('Pokaż')
+                    if width >= 650:
+                        button.click()
+                        expect(field).to_have_attribute('type','text')
+                        button.click()
+                        expect(field).to_have_attribute('type','password')
                 # Leaving registration must clear both fields and restore hidden input on return.
                 page.locator('#toggle-register-password').click()
                 page.locator('#toggle-register-confirm').click()

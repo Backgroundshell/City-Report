@@ -252,7 +252,7 @@ Both registration password fields have independent **Pokaż** / **Ukryj** (Show 
 
 The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed. Emails are trimmed and converted to lowercase. Duplicate emails are rejected regardless of capitalization, including simultaneous registration attempts. Submitted role fields cannot grant administrator access. The endpoint returns HTTP 201 and a session cookie on success, HTTP 400 for invalid fields, and HTTP 409 for an existing email.
 
-Verify registration on desktop and at 320–390 px. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
+Verify registration on desktop and at 320–390 px. Check both password visibility controls using touch on phones and mouse plus Tab, Enter and Space on desktop. Verify keyboard focus before activation. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
 
 Local development seeds these demo accounts. Public login HTML and JavaScript do not display or prefill their email addresses or passwords. The email field uses a generic example. Removing these hints does not remove or disable the accounts.
 
