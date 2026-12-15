@@ -89,6 +89,8 @@ class DeploymentScriptTests(unittest.TestCase):
         self.script.write_bytes((Path(__file__).resolve().parents[1]/'deploy/deploy.sh').read_bytes())
         (self.root/'.env.production').write_text('Synthetic environment fixture\n')
         (self.root/'.deployed-image-tag').write_text('sha-'+'a'*40+'\n')
+        (self.root/'compose.production.yaml').write_text('services: {}\n')
+        (self.root/'.deployed-compose.yaml').write_text('services: {}\n')
         self.log = self.root/'calls.jsonl'
         mock = self.root/'docker'
         mock.write_text(textwrap.dedent('''\
@@ -98,6 +100,13 @@ class DeploymentScriptTests(unittest.TestCase):
             with open(os.environ['MOCK_LOG'], 'a') as log:
                 log.write(json.dumps(args)+'\\n')
             mode = os.environ.get('MOCK_MODE','success')
+            if '--images' in args:
+                for service in ('frontend','backend','database'):
+                    print('registry/cityreport-'+service+':'+os.environ['IMAGE_TAG'])
+            if args[:2]==['image','inspect'] and mode=='missing-image':sys.exit(1)
+            if 'db-status' in args and mode=='incompatible-rollback':sys.exit(1)
+            if 'up' in args and mode in ('compatible-rollback','incompatible-rollback') and os.environ['IMAGE_TAG'].endswith('b'*40):sys.exit(1)
+            if 'public-health' in args and mode=='public-failed':sys.exit(1)
             if args[0] == 'inspect':
                 print('false' if mode == 'stopped' else 'true')
             if 'ps' in args and '--quiet' in args and mode != 'missing':
@@ -129,6 +138,25 @@ class DeploymentScriptTests(unittest.TestCase):
 
     def test_stopped_database_blocks_replacement(self):
         self.assert_stopped_before_up('stopped')
+    def test_missing_image_blocks_replacement(self):
+        self.assert_stopped_before_up('missing-image')
+    def test_compatible_failure_restores_old_application_without_advancing_marker(self):
+        result,calls=self.run_script('compatible-rollback')
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Previous compatible application release restored',result.stderr)
+        self.assertEqual(sum('up' in call for call in calls),2)
+        self.assertEqual((self.root/'.deployed-image-tag').read_text(),'sha-'+'a'*40+'\n')
+        self.assertFalse(any('down' in call for call in calls))
+    def test_incompatible_reader_stops_without_restoring_data_or_starting_old_images(self):
+        result,calls=self.run_script('incompatible-rollback')
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Writers remain stopped',result.stderr)
+        self.assertEqual(sum('up' in call for call in calls),1)
+        self.assertFalse(any('down' in call for call in calls))
+    def test_public_failure_cannot_advance_successful_marker(self):
+        result,calls=self.run_script('public-failed')
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual((self.root/'.deployed-image-tag').read_text(),'sha-'+'a'*40+'\n')
 
     def test_missing_existing_database_blocks_replacement(self):
         self.assert_stopped_before_up('missing')
@@ -185,6 +213,7 @@ class DeploymentScriptTests(unittest.TestCase):
         (bundle/'deploy').mkdir(parents=True)
         source = bundle/'deploy/deploy.sh'
         source.write_bytes(self.script.read_bytes())
+        (bundle/'compose.production.yaml').write_text('services: {}\n')
         self.script = source
         with patch.dict(os.environ, {'CITYREPORT_DEPLOY_ROOT':str(self.root)}):
             result, calls = self.run_script('success')
@@ -388,3 +417,24 @@ class AutomaticDeploymentTests(unittest.TestCase):
             result = subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(output.read_text().strip(),expected)
+
+
+class PublicReadinessTests(unittest.TestCase):
+    def test_trusted_origin_and_bounded_readiness(self):
+        import release_ops
+        from unittest.mock import Mock
+        from io import BytesIO
+        for value in ('http://example.invalid','https://user:secret@example.invalid','https://example.invalid/path','https://example.invalid/?x=1','https://example.invalid/#x'):
+            with self.assertRaises(ValueError):release_ops.origin(value)
+        class Response(BytesIO):
+            def __init__(self,body,code=200):super().__init__(body);self.code=code
+        def response(request,timeout):
+            self.assertEqual(timeout,5)
+            if request.full_url.endswith('/login'):return Response(b'<form id="login-form">')
+            if request.full_url.endswith('/api/ready'):return Response(b'{"status":"ready"}')
+            return Response(b'{"user":null}',401)
+        client=Mock();client.open.side_effect=response
+        self.assertTrue(release_ops.check_public('https://example.invalid',opener=client,pause=lambda _:None))
+        client.open.side_effect=lambda *a,**k:Response(b'ok')
+        self.assertFalse(release_ops.check_public('https://example.invalid',opener=client,attempts=2,pause=lambda _:None))
+        self.assertEqual(client.open.call_count,5)

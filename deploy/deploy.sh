@@ -29,6 +29,23 @@ compose=(docker compose --project-name cityreport-production
   --env-file "$env_file" --file "$source_root/compose.production.yaml")
 "${compose[@]}" config --quiet
 "${compose[@]}" pull
+images="$("${compose[@]}" config --images)"
+mapfile -t release_images <<< "$images"
+if [[ "${#release_images[@]}" != 3 ]]; then
+  echo 'Expected exactly three release images.' >&2; exit 1
+fi
+for image in "${release_images[@]}"; do
+  if [[ "$image" != *":$tag" ]]; then echo 'Release image tag mismatch.' >&2; exit 1; fi
+  docker image inspect "$image" >/dev/null
+done
+"${compose[@]}" run --rm --no-deps -T --entrypoint python backend -B release_ops.py validate-url
+previous=''
+if [[ -f "$root/.deployed-image-tag" ]]; then
+  read -r previous < "$root/.deployed-image-tag"
+  if [[ ! "$previous" =~ ^sha-[0-9a-f]{40}$ ]]; then echo 'Invalid previous release marker.' >&2; exit 1; fi
+fi
+audit="$root/.deploy-audit.log"
+printf '%s start %s\n' "$(date -u +%FT%TZ)" "$tag" >> "$audit"
 
 # Stop writers before taking a coordinated database/files backup.
 restart_backend=''
@@ -80,9 +97,48 @@ elif [[ -f "$root/.deployed-image-tag" || "${CITYREPORT_REQUIRE_EXISTING:-0}" ==
 fi
 
 replacement_started=1
-"${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180
+if ! "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180 ||
+   ! "${compose[@]}" run --rm --no-deps -T --entrypoint python backend -B release_ops.py public-health; then
+  echo 'Release readiness failed. Checking whether application rollback is safe.' >&2
+  printf '%s failed %s\n' "$(date -u +%FT%TZ)" "$tag" >> "$audit"
+  # Freeze every writer before checking the previous reader against the live ledger.
+  "${compose[@]}" stop --timeout 30 backend || true
+  rollback=(docker compose --project-name cityreport-production --env-file "$env_file"
+    --file "$root/.deployed-compose.yaml")
+  previous_images=''
+  if [[ -n "$previous" && -f "$root/.deployed-compose.yaml" ]]; then
+    previous_images="$(IMAGE_TAG="$previous" "${rollback[@]}" config --images)" || previous_images=''
+  fi
+  previous_available=1
+  mapfile -t old_images <<< "$previous_images"
+  if [[ "${#old_images[@]}" != 3 ]]; then previous_available=0; fi
+  for image in "${old_images[@]}"; do
+    if [[ "$image" != *":$previous" ]] || ! docker image inspect "$image" >/dev/null; then previous_available=0; fi
+  done
+  if [[ -z "$previous" || ! -f "$root/.deployed-compose.yaml" ]] ||
+     [[ "$previous_available" != 1 ]] ||
+     ! IMAGE_TAG="$previous" "${rollback[@]}" run --rm --no-deps -T --entrypoint python backend -B dev.py db-status >/dev/null; then
+    echo 'Automatic rollback is unsafe or unavailable. Writers remain stopped. Preserve all volumes and backups; follow RECOVERY.md using a compatible release.' >&2
+    printf '%s rollback-blocked %s\n' "$(date -u +%FT%TZ)" "$tag" >> "$audit"
+    exit 1
+  fi
+  if IMAGE_TAG="$previous" "${rollback[@]}" up --detach --no-deps --no-build --pull never --wait --wait-timeout 180 frontend backend &&
+     "${compose[@]}" run --rm --no-deps -T --entrypoint python backend -B release_ops.py public-health; then
+    echo "Previous compatible application release restored: $previous. The attempted deployment failed." >&2
+    printf '%s rollback-healthy %s\n' "$(date -u +%FT%TZ)" "$previous" >> "$audit"
+  else
+    echo 'Rollback readiness failed. Operator recovery is required; preserve every volume and backup.' >&2
+    printf '%s rollback-failed %s\n' "$(date -u +%FT%TZ)" "$previous" >> "$audit"
+  fi
+  exit 1
+fi
 trap - EXIT
 umask 077
-printf '%s\n' "$tag" > "$root/.deployed-image-tag"
+cp "$source_root/compose.production.yaml" "$root/.deployed-compose.yaml.new"
+mv "$root/.deployed-compose.yaml.new" "$root/.deployed-compose.yaml"
+printf '%s\n' "$images" > "$root/.deployed-images"
+printf '%s\n' "$tag" > "$root/.deployed-image-tag.new"
+mv "$root/.deployed-image-tag.new" "$root/.deployed-image-tag"
+printf '%s healthy %s\n' "$(date -u +%FT%TZ)" "$tag" >> "$audit"
 echo "Deployment is healthy."
 "${compose[@]}" ps

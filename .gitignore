@@ -56,5 +56,7 @@ private-reviews/
 [Cc][Oo][Dd][Ee][Xx].[Mm][Dd]
 backups/
 .deployed-image-tag
+.deployed-*
+.deploy-audit.log
 .deploy.lock
 .releases/

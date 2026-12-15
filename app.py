@@ -706,6 +706,15 @@ class Handler(BaseHTTPRequestHandler):
                               cookie=self.session_cookie(token, SESSION_SECONDS))
     def do_GET(self):
         path=urlparse(self.path).path
+        if path=='/api/ready':
+            try:
+                with closing(db()) as connection:
+                    state=connection.execute('SELECT COUNT(*) AS count,MAX(version) AS version FROM schema_migrations').fetchone()
+                    if state['count']!=len(migration_registry()) or state['version']!=len(migration_registry()):
+                        raise RuntimeError('Schema is not ready.')
+                return self.send_json({'status':'ready'})
+            except Exception:
+                return self.send_json({'status':'unavailable'},503)
         attachment_match=re.fullmatch(r'/api/attachments/([0-9a-f]{32})',path)
         if attachment_match:return attachment_api.download(self,attachment_match[1])
         if path.startswith('/api/'):
