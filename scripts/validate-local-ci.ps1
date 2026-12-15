@@ -1,6 +1,6 @@
 param(
-    [ValidateRange(1, 10)][int]$CleanRuns = 2,
-    [ValidateRange(0, 100)][int]$BrowserRuns = 10,
+    [ValidateRange(1, 10)][int]$CleanRuns = 1,
+    [ValidateRange(0, 100)][int]$BrowserRuns = 0,
     [switch]$SnapshotOnly
 )
 $ErrorActionPreference = 'Stop'

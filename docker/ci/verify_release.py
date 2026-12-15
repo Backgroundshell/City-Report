@@ -62,7 +62,7 @@ def main():
                             raise ValueError('Unsupported release policy expression.')
                         assert bool(eval(compile(tree,'release-policy','eval'),{'__builtins__':{}})) == expected
     ci=Path('.github/workflows/ci.yml').read_text()
-    assert ci.count("if: github.event_name == 'push' && github.ref == 'refs/heads/main'") == 2
+    assert ci.count("if: github.event_name == 'push' && github.ref == 'refs/heads/main'") == 1
     assert 'docker-images-${{ github.sha }}' in ci
     assert 'docker-images-${{ github.event.workflow_run.head_sha }}' in workflow
     assert 'run-id: ${{ github.event.workflow_run.id }}' in workflow
