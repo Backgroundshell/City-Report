@@ -750,5 +750,7 @@
   "recovery.request": "Надіслати токен відновлення",
   "recovery.token": "Токен з електронного листа",
   "recovery.reset": "Установити новий пароль",
-  "recovery.back": "Повернутися до входу"
+  "recovery.back": "Повернутися до входу",
+  "google.origin": "Перед входом через Google відкрийте налаштовану адресу сайту. localhost і 127.0.0.1 — різні хости.",
+  "google.complete": "Перейти до CityReport"
 }

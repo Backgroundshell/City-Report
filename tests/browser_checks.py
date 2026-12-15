@@ -37,6 +37,44 @@ def image_fixture():
 
 
 class InterfaceChecks(unittest.TestCase):
+    def test_google_signin_and_signup_handoff_to_configured_origin(self):
+        from cryptography.fernet import Fernet
+        from urllib.parse import parse_qs
+        canonical='http://localhost:'+str(self.server.server_port)
+        config={'CITYREPORT_GOOGLE_CLIENT_ID':'fixture.apps.googleusercontent.com','CITYREPORT_GOOGLE_CLIENT_SECRET':'synthetic-only','CITYREPORT_GOOGLE_REDIRECT_URI':canonical+'/api/auth/google/callback','CITYREPORT_OAUTH_KEY':Fernet.generate_key().decode()}
+        claims={'sub':'canonical-google-subject','email':'canonical-google@example.invalid','email_verified':True,'name':'Canonical Google Resident'}
+        with patch.dict(os.environ,config),patch.object(app.google_auth,'exchange',return_value=claims):
+            for registering in (False,True):
+                page=self.open_page(width=390)
+                if registering:page.locator('#auth-switch').click()
+                def consent(route):
+                    state=parse_qs(urlsplit(route.request.url).query)['state'][0]
+                    destination=canonical+'/api/auth/google/callback?state='+state+'&code=synthetic-code'
+                    route.fulfill(status=200,content_type='text/html',body='<a id="provider-continue" href="'+destination+'">Continue</a>')
+                page.route('https://accounts.google.com/o/oauth2/v2/auth?*',consent)
+                expect(page.locator('#google-signin')).to_be_enabled()
+                page.locator('#google-signin').click()
+                expect(page.locator('#provider-continue')).to_be_visible()
+                page.locator('#provider-continue').click()
+                expect(page.locator('body')).to_have_attribute('data-view','home')
+                self.assertEqual(urlsplit(page.url).hostname,'localhost')
+                account=page.request.get(canonical+'/api/account').json()
+                self.assertFalse(account['password_available']);self.assertTrue(account['email_verified'])
+            self.assertEqual(len(app.rows("SELECT id FROM users WHERE email='canonical-google@example.invalid'")),1)
+
+    def test_city_composer_open_survives_same_route_refresh(self):
+        page=self.login(route='#/reports/2',width=390)
+        expect(page.locator('#detail-body')).to_be_visible()
+        data=page.request.get(self.base+'/api/city/cases').json()
+        pending=[]
+        page.route('**/api/city/cases',lambda route:pending.append(route))
+        with page.expect_request('**/api/city/cases'):
+            page.locator('#detail-city-link').click()
+        page.evaluate('renderRoute()')
+        pending[0].fulfill(status=200,json=data)
+        expect(page.locator('#city-compose-dialog')).to_be_visible()
+        page.unroute('**/api/city/cases')
+
     def test_password_recovery_form_and_single_use_reset(self):
         import credentials, mail_delivery
         from cryptography.fernet import Fernet
@@ -226,7 +264,7 @@ class InterfaceChecks(unittest.TestCase):
 
     def route_request(self,route):
         url = urlsplit(route.request.url)
-        if url.hostname == '127.0.0.1' and url.port == self.server.server_port:
+        if url.hostname in ('127.0.0.1','localhost') and url.port == self.server.server_port:
             route.continue_()
         elif url.hostname == 'tile.openstreetmap.org' or (url.hostname or '').endswith('.tile.openstreetmap.org'):
             route.fulfill(body=image_fixture(),content_type='image/png')
@@ -1582,12 +1620,49 @@ class InterfaceChecks(unittest.TestCase):
             page=self.open_page(width=390)
             def consent(route):
                 state=parse_qs(urlsplit(route.request.url).query)['state'][0]
-                route.fulfill(status=302,headers={'Location':self.base+'/api/auth/google/callback?state='+state+'&code=synthetic-code'})
+                # Commit a provider-origin document before the cross-site return;
+                # a chain of redirects alone misses Strict-cookie behavior.
+                destination=self.base+'/api/auth/google/callback?state='+state+'&code=synthetic-code'
+                route.fulfill(status=200,content_type='text/html',body='<a id="provider-continue" href="'+destination+'">Continue</a>')
             page.route('https://accounts.google.com/o/oauth2/v2/auth?*',consent)
             expect(page.locator('#google-signin')).to_be_enabled();page.locator('#google-signin').click()
+            expect(page.locator('#provider-continue')).to_be_visible()
+            page.locator('#provider-continue').click()
             expect(page.locator('body')).to_have_attribute('data-view','home')
             expect(page.locator('#profile-name')).to_have_text('Browser Google Resident')
             self.assertTrue(page.request.get(self.base+'/api/session').json()['user']['email_verified'])
+            self.assertNotIn('code=',page.url)
+            page.evaluate("location.hash='/settings'")
+            page.locator('#settings-logout').click()
+            expect(page.locator('#google-signin')).to_be_enabled();page.locator('#google-signin').click()
+            page.locator('#provider-continue').click()
+            expect(page.locator('body')).to_have_attribute('data-view','home')
+            expect(page.locator('#profile-name')).to_have_text('Browser Google Resident')
+            self.assertEqual(len(app.rows("SELECT id FROM users WHERE email='browser-google@example.invalid'")),1)
+
+    def test_google_cross_site_account_link_and_subsequent_sign_in(self):
+        from cryptography.fernet import Fernet
+        from urllib.parse import parse_qs
+        config={'CITYREPORT_GOOGLE_CLIENT_ID':'fixture.apps.googleusercontent.com','CITYREPORT_GOOGLE_CLIENT_SECRET':'synthetic-only','CITYREPORT_GOOGLE_REDIRECT_URI':self.base+'/api/auth/google/callback','CITYREPORT_OAUTH_KEY':Fernet.generate_key().decode()}
+        claims={'sub':'browser-linked-subject','email':'jan@cityreport.local','email_verified':True,'name':'Linked Fixture'}
+        with patch.dict(os.environ,config),patch.object(app.google_auth,'exchange',return_value=claims):
+            page=self.login(role='resident',route='#/settings')
+            def consent(route):
+                state=parse_qs(urlsplit(route.request.url).query)['state'][0]
+                destination=self.base+'/api/auth/google/callback?state='+state+'&code=synthetic-code'
+                route.fulfill(status=200,content_type='text/html',body='<a id="provider-continue" href="'+destination+'">Continue</a>')
+            page.route('https://accounts.google.com/o/oauth2/v2/auth?*',consent)
+            panel=page.locator('#settings-google')
+            panel.locator('input').fill('CityReport123!')
+            expect(panel.locator('button')).to_be_enabled();panel.locator('button').click()
+            page.locator('#provider-continue').click()
+            expect(page.locator('body')).to_have_attribute('data-view','settings')
+            expect(page.locator('#settings-google')).to_contain_text(page.evaluate("CityReportI18n.t('google.linked')"))
+            page.locator('#logout').click()
+            expect(page.locator('#google-signin')).to_be_enabled();page.locator('#google-signin').click()
+            page.locator('#provider-continue').click()
+            expect(page.locator('body')).to_have_attribute('data-view','home')
+            expect(page.locator('#profile-name')).to_have_text('Jan Nowak')
 
 
 if __name__ == "__main__":

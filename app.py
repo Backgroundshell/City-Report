@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import hmac
 import json
 import mimetypes
@@ -757,7 +758,10 @@ class Handler(BaseHTTPRequestHandler):
             user = self.current_user()
             if path=='/api/auth/google/status':
                 linked=bool(user and rows("SELECT 1 FROM external_identities WHERE provider='google' AND user_id=?",(user['id'],)))
-                return self.send_json({'available':google_auth.available(),'linked':linked})
+                available=google_auth.available()
+                return self.send_json({'available':available,'linked':linked,
+                    'origin_matches':available and google_auth.origin_matches(self.headers.get('Host','')),
+                    'signin_entry':google_auth.signin_entry() if available else None})
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
@@ -897,24 +901,55 @@ class Handler(BaseHTTPRequestHandler):
         return f'cityreport_oauth={token}; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age={max_age}{secure}'
     def google_callback(self):
         target='/login?google=failed';cookies=[self.oauth_cookie('',0)]
+        stage='admission'
         try:
             self.consume_limit('OAUTH','client:'+security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For')))
+            stage='origin'
+            if not google_auth.origin_matches(self.headers.get('Host','')):raise google_auth.OAuthError(stage='origin',reason='origin_mismatch')
+            stage='request'
             if len(self.path)>8192:raise google_auth.OAuthError()
             query=parse_qs(urlparse(self.path).query,keep_blank_values=True)
             if any(len(values)!=1 for values in query.values()):raise google_auth.OAuthError()
             browser=SimpleCookie();browser.load(self.headers.get('Cookie',''))
             binding=browser['cityreport_oauth'].value if 'cityreport_oauth' in browser else ''
+            stage='state'
             with closing(db()) as connection,connection:
                 pending=google_auth.consume(connection,query.get('state',[''])[0],binding)
-            if 'error' in query:raise google_auth.OAuthError()
+            if 'error' in query:raise google_auth.OAuthError(stage='request',reason='provider_denied')
+            stage='token_exchange'
             with security.expensive_operation(db,'google',maximum=2):claims=google_auth.exchange(query.get('code',[''])[0],pending)
+            stage='identity'
             with closing(db()) as connection,connection:token=google_auth.finish(connection,claims,pending,session_seconds=SESSION_SECONDS)
+            stage='session'
             cookies.append(self.session_cookie(token,SESSION_SECONDS));target='/#/settings' if pending.get('user_id') else '/'
+            google_auth.diagnostic('complete','success')
         except google_auth.OAuthError as error:
+            google_auth.diagnostic(error.stage or stage,error.reason)
             code=str(error).removeprefix('google.')
             if code in ('failed','unavailable','proof','link_required'):target='/login?google='+code
+        except security.RateLimited:
+            google_auth.diagnostic(stage,'rate_limited')
+        except sqlite3.DatabaseError:
+            google_auth.diagnostic(stage,'database_error')
         except Exception:
-            pass  # Never include authorization codes, tokens or provider exceptions in logs/UI.
+            google_auth.diagnostic(stage,'internal_error')
+        if stage=='session' and len(cookies)==2:
+            language=localization.locale(pending.get('locale'))
+            label=html.escape(localization.translate('google.complete',language))
+            body=(f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<meta name="referrer" content="no-referrer"><title>CityReport</title>'
+                '<link rel="stylesheet" href="/styles.css">'
+                '<script defer src="/oauth-complete.js?v=1"></script></head>'
+                '<body class="login-page"><main class="signin-card"><h1>CityReport</h1>'
+                f'<a id="oauth-continue" href="{target}">{label}</a></main></body></html>').encode()
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Cache-Control','no-store')
+            for cookie in cookies:self.send_header('Set-Cookie',cookie)
+            self.end_headers();self.wfile.write(body)
+            return
         self.send_response(303);self.send_header('Location',target);self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0')
         for cookie in cookies:self.send_header('Set-Cookie',cookie)
         self.end_headers()
@@ -966,6 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({'message':localization.translate('recovery.success',language)} if valid else
                     {'error':localization.translate('recovery.invalid',language)},200 if valid else 400)
             if path=='/api/auth/google/start':
+                if not google_auth.origin_matches(self.headers.get('Host','')):
+                    google_auth.diagnostic('origin','origin_mismatch')
+                    return self.send_json({'error':localization.translate('google.origin',self.request_locale())},400)
                 user=self.current_user()
                 if user:self.consume_limit(policy,'user:'+str(user['id']))
                 with closing(db()) as connection,connection:

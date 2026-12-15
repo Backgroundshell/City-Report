@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -11,7 +12,7 @@ import ssl
 import threading
 import time
 import urllib.request
-from urllib.parse import urlencode,urlsplit
+from urllib.parse import urlencode,urlsplit,urlunsplit
 from cryptography.fernet import Fernet,InvalidToken
 import jwt
 import database
@@ -27,7 +28,31 @@ _cache_lock=threading.Lock()
 
 
 class OAuthError(ValueError):
-    def __init__(self,key='google.failed',status=400):super().__init__(key);self.status=status
+    def __init__(self,key='google.failed',status=400,*,stage=None,reason='rejected'):
+        super().__init__(key);self.status=status;self.stage=stage;self.reason=reason
+
+
+def diagnostic(stage,reason):
+    # Never accept provider text, request URLs, headers, identity or exception text.
+    stages={'request','state','token_exchange','key_fetch','token_validation','identity','session','complete','origin','admission'}
+    reasons={'rejected','missing_binding','invalid_state','state_expired','state_reused','binding_mismatch',
+        'encrypted_state_invalid','provider_denied','provider_http_error','provider_unavailable','provider_invalid_response',
+        'invalid_signature','expired_token','invalid_audience','invalid_issuer','invalid_nonce','unverified_email',
+        'invalid_claims','key_not_found','account_link_required','identity_conflict','session_revoked','account_unverified',
+        'origin_mismatch','internal_error','database_error','rate_limited','success',
+        'audience_policy','timestamp_format','timestamp_window','invalid_address','future_token',
+        'invalid_issued_at','invalid_jti','missing_claim','invalid_claim_type','invalid_claim_value'}
+    logging.getLogger('cityreport.oauth').warning('oauth_callback stage=%s result=%s',
+        stage if stage in stages else 'request',reason if reason in reasons else 'internal_error')
+
+
+def origin_matches(host):
+    return host.lower()==urlsplit(config()[2]).netloc.lower()
+
+
+def signin_entry():
+    redirect=urlsplit(config()[2])
+    return urlunsplit((redirect.scheme,redirect.netloc,'/google-signin.html','',''))
 
 
 def config():
@@ -90,60 +115,82 @@ def start(connection,user,data,token,*,verify,language='pl',now=None):
 
 def consume(connection,state,browser,*,now=None):
     now=int(time.time() if now is None else now)
-    if not all(isinstance(value,str) and re.fullmatch('[A-Za-z0-9_-]{43}',value) for value in (state,browser)):raise OAuthError()
+    if not browser:raise OAuthError(stage='state',reason='missing_binding')
+    if not all(isinstance(value,str) and re.fullmatch('[A-Za-z0-9_-]{43}',value) for value in (state,browser)):raise OAuthError(stage='state',reason='invalid_state')
     lock(connection)
     row=connection.execute('SELECT * FROM oauth_states WHERE state_hash=?',(hashlib.sha256(state.encode()).hexdigest(),)).fetchone()
-    if not row or row['used_at'] is not None or row['expires_at']<=now or not hmac.compare_digest(row['browser_hash'],hashlib.sha256(browser.encode()).hexdigest()):raise OAuthError()
+    if not row:raise OAuthError(stage='state',reason='invalid_state')
+    if row['used_at'] is not None:raise OAuthError(stage='state',reason='state_reused')
+    if row['expires_at']<=now:raise OAuthError(stage='state',reason='state_expired')
+    if not hmac.compare_digest(row['browser_hash'],hashlib.sha256(browser.encode()).hexdigest()):raise OAuthError(stage='state',reason='binding_mismatch')
     connection.execute('UPDATE oauth_states SET used_at=?,payload=NULL WHERE state_hash=?',(now,row['state_hash']))
     try:return json.loads(config()[3].decrypt(row['payload'].encode()))
-    except (InvalidToken,ValueError,TypeError):raise OAuthError() from None
+    except (InvalidToken,ValueError,TypeError):raise OAuthError(stage='state',reason='encrypted_state_invalid') from None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
 
-def request_json(url,data=None):
+def request_json(url,data=None,*,stage='token_exchange'):
     try:
         client=urllib.request.build_opener(NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         request=urllib.request.Request(url,data=data,headers={'Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'})
         with client.open(request,timeout=8) as response:
             raw=response.read(131073)
-            if len(raw)>131072:raise OAuthError()
+            if len(raw)>131072:raise OAuthError(stage=stage,reason='provider_invalid_response')
         return json.loads(raw)
-    except (OSError,ValueError):raise OAuthError('google.unavailable',503) from None
+    except urllib.error.HTTPError:raise OAuthError('google.unavailable',503,stage=stage,reason='provider_http_error') from None
+    except OSError:raise OAuthError('google.unavailable',503,stage=stage,reason='provider_unavailable') from None
+    except ValueError:raise OAuthError('google.unavailable',503,stage=stage,reason='provider_invalid_response') from None
 
 
 def keys():
     global _cache
     with _cache_lock:
         if time.monotonic()-_cache[0]>300 or not _cache[1]:
-            result=request_json(CERTS)
+            result=request_json(CERTS,stage='key_fetch')
             found=result.get('keys') if isinstance(result,dict) else None
-            if not isinstance(found,list) or not 1<=len(found)<=20:raise OAuthError()
+            if not isinstance(found,list) or not 1<=len(found)<=20:raise OAuthError(stage='key_fetch',reason='provider_invalid_response')
             _cache=(time.monotonic(),found)
         return _cache[1]
 
 
 def validate_token(encoded,nonce,*,jwks=None):
-    if not isinstance(encoded,str) or len(encoded)>32768:raise OAuthError()
+    if not isinstance(encoded,str) or len(encoded)>32768:raise OAuthError(stage='token_validation',reason='invalid_claims')
     try:
         header=jwt.get_unverified_header(encoded)
-        if header.get('alg')!='RS256' or not isinstance(header.get('kid'),str) or len(header['kid'])>128 or header.get('crit'):raise OAuthError()
+        if header.get('alg')!='RS256' or not isinstance(header.get('kid'),str) or len(header['kid'])>128 or header.get('crit'):raise OAuthError(stage='token_validation',reason='invalid_claims')
         found=[key for key in (keys() if jwks is None else jwks) if key.get('kid')==header['kid'] and key.get('kty')=='RSA' and key.get('use','sig')=='sig' and key.get('alg','RS256')=='RS256']
-        if len(found)!=1:raise OAuthError()
+        if len(found)!=1:raise OAuthError(stage='token_validation',reason='key_not_found')
         key=jwt.PyJWK.from_dict(found[0],algorithm='RS256').key
-        if not 2048<=key.key_size<=4096:raise OAuthError()
-        claims=jwt.decode(encoded,key,algorithms=['RS256'],audience=config()[0],issuer=['accounts.google.com','https://accounts.google.com'],
+        if not 2048<=key.key_size<=4096:raise OAuthError(stage='token_validation',reason='invalid_claims')
+        # Google and the host can straddle an integer second (measured 0.51s
+        # offset locally). Keep a fixed small bound; never disable time checks.
+        claims=jwt.decode(encoded,key,algorithms=['RS256'],audience=config()[0],issuer=['accounts.google.com','https://accounts.google.com'],leeway=2,
             options={'require':['exp','iat','sub','aud','iss','nonce','email','email_verified']})
         now=int(time.time())
-        if claims['aud']!=config()[0] or claims.get('azp',config()[0])!=config()[0] or type(claims['exp']) is not int or type(claims['iat']) is not int or claims['exp']>now+7200 or claims['iat']<now-86400:
-            raise OAuthError()
-        if not isinstance(claims['nonce'],str) or not hmac.compare_digest(claims['nonce'],nonce) or claims['email_verified'] is not True:raise OAuthError()
+        if claims['aud']!=config()[0] or claims.get('azp',config()[0])!=config()[0]:raise OAuthError(stage='token_validation',reason='audience_policy')
+        if type(claims['exp']) is not int or type(claims['iat']) is not int:raise OAuthError(stage='token_validation',reason='timestamp_format')
+        # Preserve strict expiration; the small skew allowance is for iat/nbf.
+        if claims['exp']<=now:raise OAuthError(stage='token_validation',reason='expired_token')
+        if claims['exp']>now+7200 or claims['iat']<now-86400:raise OAuthError(stage='token_validation',reason='timestamp_window')
+        if not isinstance(claims['nonce'],str) or not hmac.compare_digest(claims['nonce'],nonce):raise OAuthError(stage='token_validation',reason='invalid_nonce')
+        if claims['email_verified'] is not True:raise OAuthError(stage='token_validation',reason='unverified_email')
         if not isinstance(claims['sub'],str) or not 1<=len(claims['sub'])<=255:raise OAuthError()
         claims['email']=mail_delivery.address(claims['email']).lower()
         return claims
-    except (jwt.PyJWTError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):raise OAuthError() from None
+    except OAuthError:raise
+    except jwt.ExpiredSignatureError:raise OAuthError(stage='token_validation',reason='expired_token') from None
+    except jwt.InvalidAudienceError:raise OAuthError(stage='token_validation',reason='invalid_audience') from None
+    except jwt.InvalidIssuerError:raise OAuthError(stage='token_validation',reason='invalid_issuer') from None
+    except jwt.InvalidSignatureError:raise OAuthError(stage='token_validation',reason='invalid_signature') from None
+    except mail_delivery.MailError:raise OAuthError(stage='token_validation',reason='invalid_address') from None
+    except (jwt.PyJWTError,ValueError,TypeError,KeyError,AttributeError,RuntimeError) as error:
+        reason={'ImmatureSignatureError':'future_token','InvalidIssuedAtError':'invalid_issued_at',
+            'InvalidJTIError':'invalid_jti','MissingRequiredClaimError':'missing_claim',
+            'TypeError':'invalid_claim_type','KeyError':'missing_claim','ValueError':'invalid_claim_value'}.get(type(error).__name__,'invalid_claims')
+        raise OAuthError(stage='token_validation',reason=reason) from None
 
 
 def exchange(code,pending):
@@ -151,6 +198,7 @@ def exchange(code,pending):
     client,secret,redirect,_=config()
     response=request_json(TOKEN,urlencode({'code':code,'client_id':client,'client_secret':secret,'redirect_uri':redirect,
         'grant_type':'authorization_code','code_verifier':pending['verifier']}).encode())
+    if not isinstance(response,dict) or not isinstance(response.get('id_token'),str):raise OAuthError(stage='token_exchange',reason='provider_invalid_response')
     return validate_token(response.get('id_token'),pending['nonce'])
 
 
@@ -161,22 +209,22 @@ def finish(connection,claims,pending,*,session_seconds):
     if owner:
         connection.execute('UPDATE users SET id=id WHERE id=?',(owner,))
         session=connection.execute('SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?',(pending['session_hash'],now)).fetchone()
-        if not session or session['user_id']!=owner:raise OAuthError('google.proof',401)
-        if identity and identity['user_id']!=owner:raise OAuthError('google.failed',409)
+        if not session or session['user_id']!=owner:raise OAuthError('google.proof',401,stage='identity',reason='session_revoked')
+        if identity and identity['user_id']!=owner:raise OAuthError('google.failed',409,stage='identity',reason='identity_conflict')
     elif identity:owner=identity['user_id']
     else:
-        if connection.execute('SELECT id FROM users WHERE lower(email)=?',(claims['email'],)).fetchone():raise OAuthError('google.link_required',409)
+        if connection.execute('SELECT id FROM users WHERE lower(email)=?',(claims['email'],)).fetchone():raise OAuthError('google.link_required',409,stage='identity',reason='account_link_required')
         name=claims.get('name')
         if not isinstance(name,str) or not name.strip() or len(name)>100 or any(ord(char)<32 for char in name):name=claims['email'].split('@')[0][:80]
         owner=connection.execute('''INSERT INTO users(name,email,role,password_hash,locale,locale_explicit,email_verified)
             VALUES(?,?,'Mieszkaniec',NULL,?,1,1)''',(name.strip(),claims['email'],pending['locale'])).lastrowid
         database.write_audit(connection,'account.registered',owner,context={'account_id':owner})
     if not identity:
-        if connection.execute("SELECT subject FROM external_identities WHERE provider='google' AND user_id=?",(owner,)).fetchone():raise OAuthError('google.failed',409)
+        if connection.execute("SELECT subject FROM external_identities WHERE provider='google' AND user_id=?",(owner,)).fetchone():raise OAuthError('google.failed',409,stage='identity',reason='identity_conflict')
         connection.execute("INSERT INTO external_identities(provider,subject,user_id,created_at) VALUES('google',?,?,?)",(claims['sub'],owner,now))
         if pending.get('user_id'):database.write_audit(connection,'account.google_linked',owner,actor={'id':owner})
     verified=connection.execute('SELECT email_verified FROM users WHERE id=?',(owner,)).fetchone()
-    if not verified or not verified['email_verified']:raise OAuthError('google.proof',401)
+    if not verified or not verified['email_verified']:raise OAuthError('google.proof',401,stage='identity',reason='account_unverified')
     if pending.get('user_id'):connection.execute('DELETE FROM sessions WHERE user_id=?',(owner,))
     token=secrets.token_urlsafe(32)
     connection.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),owner,now+session_seconds))
@@ -197,5 +245,7 @@ def unlink(connection,user,data,token,*,verify,session_seconds):
     return replacement
 
 
-for _key in ('failed','unavailable','proof','link_required'):
+for _key in ('failed','unavailable','proof','link_required','origin'):
     localization.API_MESSAGE_KEYS['google.'+_key]='google.'+_key
+for _language in localization.LOCALES:
+    localization.API_MESSAGE_KEYS[localization.translate('google.origin',_language)]='google.origin'

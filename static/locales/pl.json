@@ -750,5 +750,7 @@
   "recovery.request": "Wyślij token odzyskiwania",
   "recovery.token": "Token z wiadomości e-mail",
   "recovery.reset": "Ustaw nowe hasło",
-  "recovery.back": "Wróć do logowania"
+  "recovery.back": "Wróć do logowania",
+  "google.origin": "Przed logowaniem Google otwórz skonfigurowany adres witryny. localhost i 127.0.0.1 to różne hosty.",
+  "google.complete": "Przejdź do CityReport"
 }

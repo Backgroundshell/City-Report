@@ -750,5 +750,7 @@
   "recovery.request": "Email recovery token",
   "recovery.token": "Token from your email",
   "recovery.reset": "Set new password",
-  "recovery.back": "Back to sign in"
+  "recovery.back": "Back to sign in",
+  "google.origin": "Open the configured site address before using Google sign-in. localhost and 127.0.0.1 are different hosts.",
+  "google.complete": "Continue to CityReport"
 }

@@ -32,7 +32,7 @@ function cityError(error) {
 
 function cancelCityView(closeComposer=true) {
     cityViewRequest?.abort();
-    cityComposerRequest?.abort();
+    if(closeComposer)cityComposerRequest?.abort();
     if (closeComposer && cityUI['compose-dialog'].open && cityUI['compose-form'].dataset.busy !== 'true') cityUI['compose-dialog'].close();
 }
 

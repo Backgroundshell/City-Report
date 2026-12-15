@@ -1,6 +1,15 @@
 (() => {
     const t=key=>CityReportI18n.t('google.'+key);
     async function start(action,password){
+        const statusResponse=await fetch('/api/auth/google/status',{headers:CityReportI18n.headers()});
+        const status=await statusResponse.json();
+        if(!statusResponse.ok||!status.available)throw new Error(t('unavailable'));
+        if(status.origin_matches===false){
+            if(action!=='signin')throw new Error(t('origin'));
+            const entry=new URL(status.signin_entry);
+            if(!['http:','https:'].includes(entry.protocol)||entry.username||entry.password||entry.pathname!=='/google-signin.html'||entry.search||entry.hash)throw new Error(t('failed'));
+            location.assign(entry.href);return;
+        }
         const data={action};if(action==='link')data.current_password=password;
         const response=await fetch('/api/auth/google/start',{method:'POST',headers:{'Content-Type':'application/json',...CityReportI18n.headers()},body:JSON.stringify(data)});
         const result=await response.json();if(!response.ok)throw new Error(result.error||t('failed'));
@@ -21,6 +30,7 @@
                 button.disabled=!account.password_available||(!linked&&!data.available);label.hidden=!account.password_available;password.disabled=!account.password_available;
                 if(!account.password_available){feedback.dataset.i18n='google.last_method';feedback.textContent=t('last_method');}
                 else if(!data.available&&!linked){feedback.dataset.i18n='google.unavailable';feedback.textContent=t('unavailable');}
+                else if(data.origin_matches===false&&!linked){feedback.dataset.i18n='google.origin';feedback.textContent=t('origin');}
             }catch{feedback.textContent=t('unavailable');}
         }
         element.addEventListener('submit',async event=>{
@@ -41,6 +51,7 @@
             if(button.disabled&&!reason){feedback.dataset.i18n='google.unavailable';feedback.textContent=t('unavailable');}}
         catch{feedback.textContent=t('unavailable');}
         button.onclick=async()=>{button.disabled=true;try{await start('signin');}catch(error){feedback.textContent=error.message||t('failed');button.disabled=false;}};
+        if(button.hasAttribute('data-google-auto')&&!button.disabled)button.click();
     });
     window.CityReportGoogle={form};
 })();

@@ -1,8 +1,8 @@
 # Google sign-in and account linking
 
 Google sign-in is disabled until the owner configures a Web application client,
-consent screen and exact authorized redirect URI. No client credentials have
-been supplied and no live provider smoke test has been performed. No paid
+consent screen and exact authorized redirect URI. The private local client is
+now configured. Live provider acceptance remains distinct from configuration. No paid
 service is required or enabled by the code.
 
 Set these backend-only values in the private environment:
@@ -21,6 +21,39 @@ Configure every upstream proxy to omit/redact callback query strings from logs.
 The repository Nginx callback location disables access/error request logging and
 uses `no-referrer`; backend request logging is disabled. Normal session cookies
 keep `HttpOnly`, `SameSite=Strict`, and production `Secure`.
+
+Open the exact configured callback origin before starting sign-in or linking.
+`localhost` and `127.0.0.1` have different cookie scopes. A mismatched Host is
+rejected before provider navigation and explained in the interface.
+
+Google sign-in remains enabled when a local page uses the other loopback
+hostname. It first opens `/google-signin.html` on the configured callback origin,
+then starts the same protected POST flow there. No password, session token or
+authorization state is transferred between origins. Both login and registration
+use this entry flow; an existing account still requires deliberate linking.
+
+Successful callbacks commit a token-free CityReport completion document before
+navigating into the application. This establishes a same-origin navigation so
+the Strict session cookie is sent after a real cross-site Google consent page.
+An immediate cross-site redirect previously completed account/session creation
+but returned the browser to login. The external completion script removes the
+callback query from history and follows only fixed application destinations. No
+code, token or identity appears in its HTML. The no-referrer, no-store and CSP
+protections remain active, and a normal link provides a script-free fallback.
+
+Safe backend diagnostics use `oauth_callback stage=<fixed-stage> result=<fixed-result>`.
+Stages cover origin, state, exchange, key fetch, token validation, identity and
+completion. Only allowlisted constants are logged; provider bodies, exceptions,
+query strings, identifiers and secrets are excluded. Existing email collisions
+still require password sign-in followed by explicit linking from Settings.
+
+Issued-at/not-before validation permits a fixed two-second clock skew. Google NTP was measured
+0.51 seconds ahead of the local host; zero tolerance rejected a legitimate
+next-second issued-at claim. Expiration remains strict: expired tokens are
+rejected even inside that two-second interval. Tokens beyond the small
+issued-at/not-before window remain rejected. Signature, issuer, exact audience/authorized party,
+nonce, verified email and one-use browser-bound state remain mandatory. See
+[PyJWT time-validation documentation](https://pyjwt.readthedocs.io/en/stable/usage.html).
 
 The server uses the authorization-code flow, fixed Google HTTPS endpoints,
 nonce, S256 PKCE and a five-minute single-use state. A separate random HttpOnly
