@@ -69,6 +69,24 @@ class InterfaceChecks(unittest.TestCase):
                             self.assertTrue(all(ratio>=4.5 for ratio in ratios),ratios)
                             small=page.evaluate('''() => [...document.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length && !e.closest('[hidden],.hidden') && !e.classList.contains('sr-only') && e.type!=='hidden').filter(e=>{const r=((e.type==='checkbox' || e.type==='radio') && e.labels?.[0] ? e.labels[0] : e).getBoundingClientRect();return r.width<24 || r.height<24;}).map(e=>e.id || e.tagName)''')
                             self.assertEqual(small,[])
+    def test_bounded_lists_preserve_search_and_restart_changed_pages(self):
+        with closing(app.db()) as connection,connection:
+            for index in range(65):
+                connection.execute("INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at) VALUES(2,1,?,'Body','Address','Nowe',?,?)",('Paged fixture '+str(index),app.now(),app.now()))
+        resident=self.login(role='resident',width=390,route='#/my-reports')
+        expect(resident.locator('#resident-report-results .report-card')).to_have_count(50)
+        resident.locator('#resident-report-pagination button').last.click()
+        expect(resident.locator('#resident-report-results .report-card')).to_have_count(17)
+        with closing(app.db()) as connection,connection:
+            connection.execute("UPDATE reports SET status='Rozwiązane',status_version=status_version+1 WHERE id=1")
+        resident.locator('#resident-report-pagination button').first.click()
+        expect(resident.locator('#resident-report-feedback')).to_have_text(resident.evaluate("CityReportI18n.t('performance.changed')"))
+        resident.locator('#resident-report-retry').click()
+        expect(resident.locator('#resident-report-results .report-card')).to_have_count(50)
+        administrator=self.login(width=1440)
+        administrator.locator('#workspace-search').fill('Duża dziura')
+        expect(administrator.locator('#workspace-search-results a')).to_have_count(1)
+        expect(administrator.locator('#workspace-search-results a')).to_have_attribute('href','#/reports/1')
 
     @classmethod
     def setUpClass(cls):

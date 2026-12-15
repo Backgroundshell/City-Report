@@ -85,7 +85,7 @@
     }
     const ready = Promise.all(Object.keys(locales).map(async language => {
         try {
-            const response = await fetch('/locales/' + language + '.json?v=42');
+            const response = await fetch('/locales/' + language + '.json?v=46');
             if (!response.ok) throw new Error('Catalog unavailable');
             catalogs[language] = await response.json();
         } catch { catalogs[language] = {}; }

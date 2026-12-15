@@ -617,7 +617,9 @@ class AuthenticationTests(unittest.TestCase):
             admin = self.login(admin=True)
             status, _, body = self.request("GET", "/api/overview", cookie=admin)
             self.assertEqual(status, 200, body)
-            self.assertEqual(len(json.loads(body)["reports"]), len(reports))
+            overview=json.loads(body)
+            self.assertEqual(len(overview['reports']),50)
+            self.assertEqual(overview['pagination']['total'],len(reports))
             with closing(app.db()) as connection, connection:
                 connection.execute("""UPDATE reports SET title=title || ' (sprawdzone)',
                     priority='high',priority_source='manual',status='W toku' WHERE id=?""", (fixtures[0]["id"],))
@@ -1337,7 +1339,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(result["reports"][0]["similar_to"], [101])
         self.assertEqual(result["reports"][0]["category"], "Droga i chodnik")
         self.assertEqual(result["reports"][0]["evidence"], "Uszkodzona jezdnia z dziurami.")
-        context.assert_called_once_with(question, [], similar=True, language='pl')
+        context.assert_called_once_with(question, [], similar=True, language='pl',context_limit=100)
         schema = llm.call_args.kwargs["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["properties"]["reports"]["minItems"], 0)
 
@@ -1349,7 +1351,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(json.loads(body)["mode"], "prioritize")
         self.assertEqual(json.loads(body)["reports"], [])
-        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True, language='pl')
+        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True, language='pl',context_limit=100)
 
     def test_similarity_rejects_unknown_missing_one_sided_or_unsupported_matches(self):
         reports = self.similarity_fixture()

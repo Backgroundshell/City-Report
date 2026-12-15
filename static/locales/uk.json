@@ -379,7 +379,7 @@
   "admin.last_14_days": "Останні 14 днів",
   "admin.new_reports_during_this_period": "нових звернень за цей період",
   "admin.resident_reports": "Звернення мешканців",
-  "admin.based_on_creation_dates": "За датами створення",
+  "admin.based_on_creation_dates": "За датами створення (UTC)",
   "admin.recent_reports": "Останні звернення",
   "admin.latest_resident_reports": "Найновіші звернення мешканців",
   "admin.all": "Усі",
@@ -531,7 +531,7 @@
   "admin.account_language_changed": "Мову облікового запису змінено",
   "admin.administrator_chat": "Чат адміністратора",
   "admin.gemini_ai": "Gemini AI",
-  "admin.context_from_all_reports": "Контекст усіх звернень",
+  "admin.context_from_all_reports": "Знімок звернень",
   "admin.checking_server_configuration": "Перевірка конфігурації сервера…",
   "admin.availability_not_checked": "Доступність: не перевірено.",
   "admin.check_availability": "Перевірити доступність",
@@ -551,7 +551,7 @@
   "admin.new_conversation": "Нова розмова",
   "admin.conversation_messages": "Повідомлення розмови",
   "admin.hello_i_can_see_all_reports_with_their_descriptions_addresses_categories_an": "Вітаю! Я бачу всі звернення з описами, адресами, категоріями та статусами. Можу пояснити їх, підсумувати проблеми, відкрити карту або запропонувати пріоритети. Також можна запитати про конкретне звернення, наприклад №1.",
-  "admin.each_question_uses_the_latest_data_from_all_reports": "Кожне запитання використовує актуальні дані всіх звернень.",
+  "admin.each_question_uses_the_latest_data_from_all_reports": "Кожне запитання використовує актуальний знімок до 100 звернень.",
   "admin.question_about_reports": "Запитання про звернення",
   "admin.e_g_what_are_the_new_reports_about": "наприклад, Про що нові звернення?",
   "admin.send": "Надіслати",
@@ -736,5 +736,10 @@
   "google.link": "Підключити Google",
   "google.unlink": "Відключити Google",
   "google.unlinked": "Обліковий запис Google відключено.",
-  "google.last_method": "Збережіть вхід через Google: цей обліковий запис не має локального пароля й не може видалити єдиний спосіб входу."
+  "google.last_method": "Збережіть вхід через Google: цей обліковий запис не має локального пароля й не може видалити єдиний спосіб входу.",
+  "performance.pages": "Сторінки звернень",
+  "performance.page": "Сторінка {page}, результатів: {total}",
+  "performance.changed": "Список звернень змінився. Оновіть список перед продовженням.",
+  "performance.ai_limited": "Знімок містить {count} із {total} звернень. Укажіть номери звернень, щоб звузити аналіз.",
+  "performance.invalid_query": "Неправильні параметри списку або вибору звернень."
 }

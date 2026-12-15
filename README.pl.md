@@ -589,3 +589,4 @@ Logowanie Google i jawne łączenie korzystają z serwerowego kodu autoryzacji, 
 
 [ACCESSIBILITY.md](ACCESSIBILITY.md) opisuje automatyczną macierz języków, motywów i szerokości ekranu oraz oczekujące kontrole czytników ekranu i urządzeń fizycznych. Starsze panele i kolory statusów używają aktywnej palety; przyciski mobilne mają minimalną wysokość 44 pikseli.
 Wymagania autoryzacji przed wydaniem i wymagane zestawy testów opisuje [RELEASE_SECURITY.md](RELEASE_SECURITY.md). Kontrole operacyjne pozostają oczekujące do czasu zebrania dowodów dla konkretnego wydania.
+[PERFORMANCE.md](PERFORMANCE.md) opisuje ograniczone strony zgłoszeń, kontrolę zmian podczas stronicowania, globalne zapytania pulpitu i wyszukiwania, limity kontekstu AI, pamięci Dockera oraz pomiary na syntetycznej bazie PostgreSQL. Zapisana treść zgłoszeń pozostaje bez zmian.

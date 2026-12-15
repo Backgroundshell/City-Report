@@ -588,3 +588,4 @@ Google sign-in and explicit linking use server-side authorization code, state/no
 
 [ACCESSIBILITY.md](ACCESSIBILITY.md) records the automated language/theme/viewport matrix and the remaining screen-reader and physical-device acceptance checks. Legacy surfaces and status colors follow the active palette; mobile buttons have a 44-pixel minimum height.
 Release authorization expectations and required regression suites are recorded in [RELEASE_SECURITY.md](RELEASE_SECURITY.md). Operational checks remain pending until supported by release-specific evidence.
+[PERFORMANCE.md](PERFORMANCE.md) documents bounded report pages, revision-aware pagination, global dashboard/search queries, AI context limits, Docker memory budgets and synthetic PostgreSQL measurements. Stored report content remains unchanged.

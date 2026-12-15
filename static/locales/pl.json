@@ -379,7 +379,7 @@
   "admin.last_14_days": "Ostatnie 14 dni",
   "admin.new_reports_during_this_period": "nowych zgłoszeń w tym okresie",
   "admin.resident_reports": "Zgłoszenia mieszkańców",
-  "admin.based_on_creation_dates": "Na podstawie dat utworzenia",
+  "admin.based_on_creation_dates": "Na podstawie dat utworzenia (UTC)",
   "admin.recent_reports": "Ostatnie zgłoszenia",
   "admin.latest_resident_reports": "Najnowsze sprawy mieszkańców",
   "admin.all": "Wszystkie",
@@ -531,7 +531,7 @@
   "admin.account_language_changed": "Zmieniono język konta",
   "admin.administrator_chat": "Czat administratora",
   "admin.gemini_ai": "Gemini AI",
-  "admin.context_from_all_reports": "Kontekst wszystkich zgłoszeń",
+  "admin.context_from_all_reports": "Migawka zgłoszeń",
   "admin.checking_server_configuration": "Sprawdzanie konfiguracji serwera…",
   "admin.availability_not_checked": "Dostępność: nie sprawdzono.",
   "admin.check_availability": "Sprawdź dostępność",
@@ -551,7 +551,7 @@
   "admin.new_conversation": "Nowa rozmowa",
   "admin.conversation_messages": "Wiadomości rozmowy",
   "admin.hello_i_can_see_all_reports_with_their_descriptions_addresses_categories_an": "Cześć! Widzę wszystkie zgłoszenia i ich opisy, adresy, kategorie oraz statusy. Mogę wyjaśnić, czego dotyczą, podsumować problemy, otworzyć mapę lub zaproponować priorytety. Zapytaj też o konkretne zgłoszenie, np. #1.",
-  "admin.each_question_uses_the_latest_data_from_all_reports": "Przy każdym pytaniu pobieram aktualne dane wszystkich zgłoszeń.",
+  "admin.each_question_uses_the_latest_data_from_all_reports": "Każde pytanie pobiera aktualną migawkę, maksymalnie 100 zgłoszeń.",
   "admin.question_about_reports": "Pytanie o zgłoszenia",
   "admin.e_g_what_are_the_new_reports_about": "np. Czego dotyczą nowe zgłoszenia?",
   "admin.send": "Wyślij",
@@ -736,5 +736,10 @@
   "google.link": "Połącz konto Google",
   "google.unlink": "Odłącz konto Google",
   "google.unlinked": "Odłączono konto Google.",
-  "google.last_method": "Zachowaj logowanie Google: konto nie ma lokalnego hasła i nie może usunąć jedynej metody logowania."
+  "google.last_method": "Zachowaj logowanie Google: konto nie ma lokalnego hasła i nie może usunąć jedynej metody logowania.",
+  "performance.pages": "Strony zgłoszeń",
+  "performance.page": "Strona {page}, wyników: {total}",
+  "performance.changed": "Lista zgłoszeń zmieniła się. Odśwież listę przed kontynuowaniem.",
+  "performance.ai_limited": "Migawka obejmuje {count} z {total} zgłoszeń. Podaj numery zgłoszeń, aby zawęzić analizę.",
+  "performance.invalid_query": "Nieprawidłowe parametry listy lub wyboru zgłoszeń."
 }
