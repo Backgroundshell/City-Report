@@ -121,6 +121,10 @@ class ResidentReportTests(unittest.TestCase):
         ids=[item['id'] for data in (first,second) for item in data['reports']]
         self.assertEqual(len(ids),len(set(ids)));self.assertEqual(len(ids),first['total'])
         self.assertNotIn(added,ids);self.assertNotIn(self.private_id,ids)
+        self.assertEqual(self.request('POST','/api/reports/1/priority',{'priority':'critical'},self.admin)[0],200)
+        changed=self.request('GET',f"/api/reports?page=2&until={first['until']}&revision={first['revision']}",cookie=self.resident)
+        self.assertEqual(changed[0],409)
+        first=self.listing()
         self.assertEqual(self.request('POST','/api/reports/1/status',{'status':'resolved'},self.admin)[0],200)
         changed=self.request('GET',f"/api/reports?page=2&until={first['until']}&revision={first['revision']}",cookie=self.resident)
         self.assertEqual(changed[0],409)
