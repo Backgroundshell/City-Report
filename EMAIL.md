@@ -1,0 +1,74 @@
+# Email delivery and operational setup
+
+Delivery is disabled by default. No sender, SMTP submission host or authorized
+credentials have been supplied, so live delivery is currently **not configured**.
+An existing account may provide submission without additional cost only if its
+terms, sender policy and quota permit it. No paid provider is selected, and this
+implementation makes no claim that SES or another service is free. The operator
+must provide an approved existing/free sender before enabling production mail.
+
+The application queues mail in PostgreSQL/SQLite and sends it from one leased
+background worker. HTTP requests never perform SMTP delivery. Every message body,
+subject and recipient is encrypted at rest using authenticated Fernet encryption
+from [PyCA cryptography](https://cryptography.io/en/stable/fernet/), pinned to
+[51.0.1](https://pypi.org/project/cryptography/51.0.1/). Delivered, expired and
+terminally failed payloads are discarded. Logs/status contain controlled error
+codes and counts, never recipients, codes, provider responses or credentials.
+
+## Configuration
+
+| Variable | Default / purpose |
+| --- | --- |
+| `CITYREPORT_MAIL_TRANSPORT` | `disabled`; set `smtp` after configuration |
+| `CITYREPORT_MAIL_KEY` | Required private Fernet key; keep stable across restarts |
+| `CITYREPORT_MAIL_FROM` | Approved sender address |
+| `CITYREPORT_SMTP_HOST` | Existing submission server |
+| `CITYREPORT_SMTP_PORT` | `587` |
+| `CITYREPORT_SMTP_SECURITY` | `starttls`, or `ssl` for implicit TLS |
+| `CITYREPORT_SMTP_USERNAME` / `CITYREPORT_SMTP_PASSWORD` | Private credentials, if required |
+| `CITYREPORT_MAIL_TIMEOUT` | `10` seconds per provider operation, maximum 30 |
+| `CITYREPORT_MAIL_MAX_ATTEMPTS` | `5`, maximum 10 |
+| `CITYREPORT_MAIL_HOURLY_LIMIT` | `100` attempts across workers; lower to the provider quota |
+| `CITYREPORT_MAIL_MAX_PENDING` | `2000`, maximum 10000 |
+
+Generate a key privately in the deployment terminal with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+Store it in the ignored backend environment file, never in source, screenshots or
+shared logs. Preserve it securely with deployment secrets so pending messages can
+be recovered. Changing it makes existing ciphertext unreadable; it is not a
+password. Sender authentication/DNS and outbound submission connectivity must be
+verified by the owner in the target environment. No live setup or email is sent
+by automated tests.
+
+TLS uses certificate verification and a system trust context; plaintext submission
+is rejected. Common submission ports are 587 with STARTTLS or 465 with implicit
+TLS, as required by the chosen account. Credentials are only passed after TLS.
+Do not use a provider plan whose limits or costs have not been checked.
+
+## Queue and recovery semantics
+
+Enqueue participates in the caller's transaction and deduplicates a stable event
+key. One worker holds a 120-second database lease while delivering, with batches
+of at most 20. A crash leaves recoverable queued/leased state. An accepted SMTP
+message followed by a crash before database confirmation may be delivered again;
+stable Message-ID and logical event deduplication are best effort, **not an
+exactly-once external delivery guarantee**.
+
+Retryable failures back off for 60, 120, 240, 480 seconds and then stop at the
+default fifth attempt; the delay is capped at an hour for higher configured
+attempt counts. Permanent authentication/recipient/content failures stop sooner.
+Expired payloads are cleared even when delivery is disabled. Up to 200 old
+terminal metadata rows are pruned per maintenance pass after seven days; the
+queue has a hard 10,000-row cap. Bodies are bounded to 64 KiB before encryption.
+
+```powershell
+python -B dev.py mail-status
+python -B dev.py mail-drain --limit 10
+python -B -m unittest discover -s tests -p test_mail_delivery.py -v
+```
+
+`mail-drain` uses the explicitly configured provider; leave transport disabled
+for offline work. Tests inject in-memory transports and mock SMTP/TLS failures,
+covering encryption, rollback, concurrent workers, deduplication, expiry,
+retry limits, restart leases and header validation. Migration 8 requires reader 8
+and preserves existing accounts, sessions, reports and conversations.

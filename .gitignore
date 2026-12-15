@@ -14,6 +14,7 @@
 !/tests/test_report_status.py
 !/tests/test_conversation_controls.py
 !/tests/test_attachment_storage.py
+!/tests/test_mail_delivery.py
 !/tests/test_attachment_api.py
 !/tests/test_read_receipts.py
 .private/

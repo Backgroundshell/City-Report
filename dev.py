@@ -24,6 +24,9 @@ def main(argv=None):
     commands.add_parser("seed-chat-reports", help="Dodaj 150 fikcyjnych zgłoszeń do testowania asystenta AI")
     commands.add_parser('db-status', help='Sprawdź wersje i zgodność migracji bez zmieniania danych')
     commands.add_parser('db-migrate', help='Zastosuj migracje transakcyjnie, bez usuwania istniejących danych')
+    commands.add_parser('mail-status',help='Show delivery configuration and outbox counts without message contents')
+    drain=commands.add_parser('mail-drain',help='Run a bounded delivery batch using the configured transport')
+    drain.add_argument('--limit',type=int,default=10)
     cleanup=commands.add_parser('attachments-cleanup',help='Usuń wygasłe pliki tymczasowe i osierocone załączniki')
     cleanup.add_argument('--limit',type=int,default=100)
     single = commands.add_parser("delete-report", help="Usuń jedno zgłoszenie wraz ze zdjęciem")
@@ -58,6 +61,10 @@ def main(argv=None):
         return 1
 
     try:
+        if args.command=='mail-status':
+            print(json.dumps(app.mail_delivery.status(app.db)));return 0
+        if args.command=='mail-drain':
+            print(json.dumps(app.mail_delivery.run_batch(app.db,limit=args.limit)));return 0
         if args.command=='attachments-cleanup':
             print(json.dumps({'removed':app.attachment_storage().cleanup(app.db,limit=args.limit)}))
             return 0

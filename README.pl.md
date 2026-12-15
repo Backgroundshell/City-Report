@@ -560,3 +560,7 @@ Diagnostyka zawiera zrzuty, ślady Playwright, JSON konsoli i błędów oraz log
 `-CleanRuns` i `-BrowserRuns` zmieniają liczbę powtarzanych środowisk i zestawów; domyślne wartości to 2 i 10. `-SnapshotOnly` tworzy tylko oczyszczoną kopię źródeł. Opcje nie pomijają przypadków wewnątrz zwykłego pełnego zestawu przeglądarkowego. Aktualny raport napraw CI jest w [CI_VALIDATION.md](CI_VALIDATION.md).
 
 Weryfikacja z 14 grudnia 2026: oba czyste przebiegi zakończyły się powodzeniem (w każdym 109 testów Python i 12 przeglądarkowych), podobnie jak dziesięć kolejnych dodatkowych zestawów po 12 testów przeglądarkowych. Dokładne wyniki, kontrola zachowania danych i pozostałe ograniczenia weryfikacji są w [CI_VALIDATION.md](CI_VALIDATION.md).
+
+## Dostarczanie poczty
+
+Szyfrowana, trwała kolejka obsługuje ograniczone asynchroniczne SMTP, TLS, ponowienia, deduplikację zdarzeń i odtwarzanie po restarcie. Dostarczanie pozostaje wyłączone do skonfigurowania zatwierdzonego istniejącego/bezpłatnego nadawcy i prywatnych danych; nie zakłada się usługi płatnej. Operator musi podać host SMTP, uprawnionego nadawcę i klucz szyfrowania. [Konfiguracja poczty i zasady kolejki](EMAIL.md) opisują szczegóły. `python dev.py mail-status` pokazuje bezpieczne informacje i liczniki; `python dev.py mail-drain --limit 10` wykonuje ograniczoną partię według konfiguracji. Migracja 8 zachowuje dane. Testy używają wyłącznie syntetycznych odbiorców i atrap transportu.

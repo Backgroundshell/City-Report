@@ -31,6 +31,7 @@ import localization
 import reports as resident_reports
 import attachment_store
 import attachment_api
+import mail_delivery
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -418,7 +419,8 @@ def migration_registry():
                            dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)),
         database.Migration(5, "report-status-policy", database.migrate_status_policy, 5),
         database.Migration(6, "private-attachments", attachment_store.migrate, 6),
-        database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6))
+        database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6),
+        database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8))
 
 
 def init_db():
@@ -1092,6 +1094,9 @@ if __name__=="__main__":
     host = os.getenv("CITYREPORT_HOST", "127.0.0.1")
     init_db()
     server = ThreadingHTTPServer((host, 8000), Handler)
+    mail_stop=mail_delivery.start_worker(db)
     print(f"CityReport działa na http://{host}:8000 | czat i zdjęcia: Gemini API ({GEMINI_MODEL})")
     try: server.serve_forever()
-    except KeyboardInterrupt: server.server_close()
+    except KeyboardInterrupt: pass
+    finally:
+        mail_stop.set();server.server_close()

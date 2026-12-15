@@ -559,3 +559,7 @@ Browser diagnostics contain screenshots, Playwright traces, console/error JSON a
 `-CleanRuns` and `-BrowserRuns` can change the number of repeated environments/suites; their defaults are 2 and 10. `-SnapshotOnly` creates just the sanitized source snapshot. These options do not skip any cases inside the normal full browser suite. The current CI repair report is [CI_VALIDATION.md](CI_VALIDATION.md).
 
 Verified on 14 December 2026: both clean pipelines passed (109 Python tests and 12 browser tests each), plus ten consecutive additional 12-test browser suites. The exact results, preservation checks and remaining verification limits are in [CI_VALIDATION.md](CI_VALIDATION.md).
+
+## Email delivery
+
+An encrypted, persistent outbox supports bounded asynchronous SMTP delivery, TLS, retries, event deduplication and restart recovery. Delivery stays disabled until an approved existing/free sender and private credentials are configured; no paid service is assumed. The operator must supply the SMTP host, authorized sender and encryption key. See [email configuration and queue semantics](EMAIL.md). `python dev.py mail-status` reports safe configuration/counts; `python dev.py mail-drain --limit 10` processes a bounded configured batch. Migration 8 preserves existing data. Automated tests use synthetic recipients and mocked transports only.
