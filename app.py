@@ -714,6 +714,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({"error":str(error)},error.status)
                     return self.send_json({"error":"Nie znaleziono zasobu"},404)
                 if path=="/api/overview": return self.send_json(overview(user,self.request_locale(user)))
+                if path=='/api/resident/dashboard':
+                    try:
+                        with closing(db()) as connection:
+                            result=resident_reports.dashboard(connection,user,self.request_locale(user))
+                        return self.send_json(result)
+                    except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
                 if path=='/api/reports':
                     try:
                         query=parse_qs(urlparse(self.path).query,keep_blank_values=True)

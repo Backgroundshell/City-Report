@@ -1,5 +1,15 @@
 # CityReport
 
+The resident **Pulpit** is an independent dashboard at `#/home`. Five linked
+statistics open the corresponding **Moje zgłoszenia** filter: all, new, in
+progress, resolved and rejected. The dashboard shows at most six recent reports,
+eight recent conversation/status activities and six unread-response summaries,
+with links into the authorized report history. `GET /api/resident/dashboard`
+returns only the authenticated resident's counts and bounded summaries, without
+message bodies, photographs, administrator priorities or global audit data.
+Refresh, direct links and browser history keep the dashboard and report list
+separate. Loading/error feedback and manual refresh are provided in pl/en/uk.
+
 Resident report cards show persisted unread administrator-message counts and an
 attachment indicator. Their history links open the conversation directly.
 Only administrator messages actually intersecting the visible viewport after

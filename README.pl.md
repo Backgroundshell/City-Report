@@ -1,5 +1,15 @@
 # CityReport
 
+**Pulpit** mieszkańca to niezależny widok `#/home`. Pięć klikalnych statystyk
+otwiera odpowiedni filtr **Moich zgłoszeń**: wszystkie, nowe, w toku, rozwiązane
+i odrzucone. Pulpit pokazuje do sześciu ostatnich zgłoszeń, ośmiu aktywności
+rozmowy/statusu i sześciu podsumowań nieprzeczytanych odpowiedzi, z linkami do
+autoryzowanej historii. `GET /api/resident/dashboard` zwraca wyłącznie statystyki
+zalogowanego mieszkańca i ograniczone podsumowania, bez treści wiadomości, zdjęć,
+priorytetów administratora i globalnego dziennika. Odświeżanie, linki bezpośrednie
+i historia przeglądarki zachowują niezależność pulpitu i listy. Obsługa odczytu,
+błędów i ręczne odświeżenie są dostępne w pl/en/uk.
+
 Karty zgłoszeń mieszkańca pokazują trwałą liczbę nieprzeczytanych wiadomości
 administratora i wskaźnik załączników. Link historii otwiera od razu rozmowę.
 Potwierdzane są tylko wiadomości administratora faktycznie widoczne w obszarze

@@ -76,5 +76,15 @@
     "few": "{count} nowe wiadomości",
     "many": "{count} nowych wiadomości",
     "other": "{count} nowych wiadomości"
-  }
+  },
+  "dashboard.loading": "Wczytywanie pulpitu…",
+  "dashboard.total": "Wszystkie zgłoszenia",
+  "dashboard.empty": "Brak zgłoszeń.",
+  "dashboard.created": "Nowe zgłoszenie",
+  "dashboard.message": "Wiadomość",
+  "dashboard.status_changed": "Zmiana statusu",
+  "dashboard.failed": "Nie udało się wczytać pulpitu. Spróbuj ponownie.",
+  "dashboard.refresh": "Odśwież pulpit",
+  "dashboard.activity": "Ostatnia aktywność",
+  "dashboard.unread": "Nowe odpowiedzi administratora"
 }

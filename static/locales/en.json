@@ -76,5 +76,15 @@
     "few": "{count} unread messages",
     "many": "{count} unread messages",
     "other": "{count} unread messages"
-  }
+  },
+  "dashboard.loading": "Loading dashboard…",
+  "dashboard.total": "All reports",
+  "dashboard.empty": "No reports.",
+  "dashboard.created": "Report created",
+  "dashboard.message": "Message",
+  "dashboard.status_changed": "Status change",
+  "dashboard.failed": "Unable to load dashboard. Try again.",
+  "dashboard.refresh": "Refresh dashboard",
+  "dashboard.activity": "Recent activity",
+  "dashboard.unread": "Unread administrator replies"
 }

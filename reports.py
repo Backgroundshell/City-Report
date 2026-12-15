@@ -52,6 +52,31 @@ def list_reports(connection, user, query, language='pl'):
     return {'reports':items,'total':total,'page':page,'page_size':size,'has_more':page*size<total}
 
 
+def dashboard(connection,user,language='pl'):
+    if user['role']!='Mieszkaniec':raise database.HistoryError('Resident dashboard only.',403)
+    counts={'total':0,**{code:0 for code in localization.STATUS_LABELS}}
+    for row in connection.execute('SELECT status_code,COUNT(*) amount FROM reports WHERE user_id=? GROUP BY status_code',(user['id'],)):
+        counts['total']+=row['amount']
+        if row['status_code'] in counts:counts[row['status_code']]=row['amount']
+    recent=[dict(row) for row in connection.execute('''SELECT r.id,r.user_id,r.title,r.description,r.address,
+        r.status,r.status_code,r.created_at,c.name category_name,c.color category_color,c.translation_key category_key
+        FROM reports r LEFT JOIN categories c ON c.id=r.category_id WHERE r.user_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 6''',(user['id'],))]
+    for item in recent:
+        item['status_label']=localization.status_label(item['status'],language)
+        item['category_label']=localization.category_label({'name':item['category_name'],'translation_key':item['category_key']},language)
+    activity=[dict(row) for row in connection.execute('''SELECT e.id,e.report_id,e.event_type,e.new_status,e.created_at,r.title
+        FROM report_events e JOIN reports r ON r.id=e.report_id WHERE r.user_id=?
+        AND e.event_type IN ('created','message','status_changed') ORDER BY e.created_at DESC,e.id DESC LIMIT 8''',(user['id'],))]
+    unread=[dict(row) for row in connection.execute('''SELECT r.id,r.title,COUNT(*) unread_count,SUM(COUNT(*)) OVER() total_unread
+        FROM report_events e JOIN reports r ON r.id=e.report_id
+        LEFT JOIN report_read_receipts seen ON seen.event_id=e.id AND seen.user_id=?
+        WHERE r.user_id=? AND e.actor_role='administrator' AND e.event_type='message' AND seen.event_id IS NULL
+        GROUP BY r.id,r.title ORDER BY MAX(e.created_at) DESC,r.id DESC LIMIT 6''',(user['id'],user['id']))]
+    return {'metrics':counts,'recent_reports':recent,'activity':activity,
+            'unread_reports':[{key:value for key,value in row.items() if key!='total_unread'} for row in unread],
+            'unread_count':int(unread[0]['total_unread']) if unread else 0}
+
+
 def photo_for_report(connection, report_id, user):
     database.authorized_report(connection,report_id,user)
     row = connection.execute('SELECT photo_data FROM reports WHERE id=?',(report_id,)).fetchone()

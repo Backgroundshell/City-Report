@@ -11,7 +11,10 @@
         async function flush(){
             timer=null;
             if(signal.aborted||document.visibilityState!=='visible')return;
-            const ids=[...visible].filter(([element,shown])=>shown&&element.isConnected&&!acknowledged.has(Number(element.dataset.eventId)))
+            const ids=[...visible].filter(([element,shown])=>{
+                const rect=element.getBoundingClientRect();
+                return shown&&element.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.top<innerHeight&&!acknowledged.has(Number(element.dataset.eventId));
+            })
                 .map(([element])=>Number(element.dataset.eventId)).slice(0,100);
             if(!ids.length)return;
             running=true;

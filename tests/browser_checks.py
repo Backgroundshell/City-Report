@@ -536,6 +536,53 @@ class InterfaceChecks(unittest.TestCase):
             expect(page.locator('#report-message-body')).to_have_value('')
             self.assertEqual(len(attempts),2)
 
+    def test_hidden_history_keeps_messages_unread_until_visible(self):
+        with closing(app.db()) as connection,connection:
+            administrator=dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
+            database.add_report_message(connection,1,administrator,{'body':'Hidden receipt fixture','request_id':str(uuid.uuid4())})
+        page=self.login(role='resident',width=390)
+        page.evaluate("""() => {
+            window.fixtureVisibility='hidden';
+            Object.defineProperty(document,'visibilityState',{get:()=>window.fixtureVisibility,configurable:true});
+        }""")
+        page.goto(self.base+'/#/reports/1/history')
+        expect(page.locator('.report-history-body')).to_have_text('Hidden receipt fixture')
+        # A browser frame/IO delivery has completed, but visibility still denies acknowledgement.
+        page.evaluate('() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+        reports=page.request.get(self.base+'/api/reports').json()['reports']
+        self.assertEqual(next(report['unread_count'] for report in reports if report['id']==1),1)
+        with page.expect_response(lambda response:'/api/reports/1/read' in response.url):
+            page.evaluate("() => {window.fixtureVisibility='visible';document.dispatchEvent(new Event('visibilitychange'));}")
+        reports=page.request.get(self.base+'/api/reports').json()['reports']
+        self.assertEqual(next(report['unread_count'] for report in reports if report['id']==1),0)
+
+    def test_resident_dashboard_links_and_visible_read_receipts(self):
+        with closing(app.db()) as connection,connection:
+            administrator=dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
+            for index in range(2):
+                database.add_report_message(connection,1,administrator,{'body':'Unread fixture '+str(index),'request_id':str(uuid.uuid4())})
+        for width in (320,390,768,1440):
+            with self.subTest(width=width):
+                page=self.login(role='resident',width=width)
+                expect(page.locator('#stats a')).to_have_count(5)
+                for code in ('total','new','in_progress','resolved','rejected'):
+                    href='#/my-reports'+('' if code=='total' else '?status='+code)
+                    page.locator('#stats a[href="'+href+'"]').click()
+                    expect(page.locator('body')).to_have_attribute('data-view','resident-reports')
+                    page.go_back()
+                    expect(page.locator('body')).to_have_attribute('data-view','home')
+                    expect(page.locator('#stats a')).to_have_count(5)
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+        page=self.login(role='resident',width=390,route='#/my-reports')
+        expect(page.locator('.report-unread:not([hidden])')).to_have_count(1)
+        reports=page.request.get(self.base+'/api/reports').json()['reports']
+        self.assertEqual(next(report['unread_count'] for report in reports if report['id']==1),2)
+        with page.expect_response(lambda response:'/api/reports/1/read' in response.url):
+            page.locator('.report-history-link[href="#/reports/1/history"]').click()
+        expect(page.locator('#report-history-list')).to_be_visible()
+        unread=page.request.get(self.base+'/api/reports').json()['reports']
+        self.assertEqual(next(report['unread_count'] for report in unread if report['id']==1),0)
+
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")

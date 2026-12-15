@@ -76,5 +76,15 @@
     "few": "{count} нові повідомлення",
     "many": "{count} нових повідомлень",
     "other": "{count} нових повідомлень"
-  }
+  },
+  "dashboard.loading": "Завантаження панелі…",
+  "dashboard.total": "Усі звернення",
+  "dashboard.empty": "Немає звернень.",
+  "dashboard.created": "Нове звернення",
+  "dashboard.message": "Повідомлення",
+  "dashboard.status_changed": "Зміна статусу",
+  "dashboard.failed": "Не вдалося завантажити панель. Спробуйте ще раз.",
+  "dashboard.refresh": "Оновити панель",
+  "dashboard.activity": "Остання активність",
+  "dashboard.unread": "Нові відповіді адміністратора"
 }

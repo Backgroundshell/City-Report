@@ -598,3 +598,28 @@ if __name__ == "__main__":
                 connection.execute("DELETE FROM audit_log WHERE entity='report' AND entity_id=?",(report,))
                 connection.execute('DELETE FROM reports WHERE id=?',(report,))
             app.attachment_storage().cleanup(app.db)
+    def receipt_json(path,data=None):
+        return json.loads(attachment_request(path,json.dumps(data).encode() if data is not None else None,
+            {'Content-Type':'application/json'})[2])
+    def receipt_login(admin):
+        receipt_json('/api/login',{'email':'anna@cityreport.local' if admin else 'jan@cityreport.local',
+            'password':os.getenv('CITYREPORT_ADMIN_PASSWORD','CityReportAdmin123!') if admin else os.getenv('CITYREPORT_RESIDENT_PASSWORD','CityReport123!')})
+    receipt_report=None
+    try:
+        receipt_login(False)
+        categories=receipt_json('/api/overview')['categories']
+        receipt_report=receipt_json('/api/reports',{'title':'Unread dashboard fixture','description':'Synthetic',
+            'address':'Fixture','category_id':categories[0]['id']})['id']
+        receipt_login(True)
+        message=receipt_json(f'/api/reports/{receipt_report}/messages',{'body':'Synthetic admin reply','request_id':str(uuid.uuid4())})
+        receipt_login(False)
+        summary=receipt_json('/api/resident/dashboard')
+        assert next(row['unread_count'] for row in summary['unread_reports'] if row['id']==receipt_report)==1
+        receipt_json(f'/api/reports/{receipt_report}/read',{'event_ids':[message['id']]})
+        assert all(row['id']!=receipt_report for row in receipt_json('/api/resident/dashboard')['unread_reports'])
+        print('PASS PostgreSQL persisted exact-ID receipts and bounded private resident dashboard')
+    finally:
+        if receipt_report is not None:
+            with app.db() as connection:
+                connection.execute("DELETE FROM audit_log WHERE entity='report' AND entity_id=?",(receipt_report,))
+                connection.execute('DELETE FROM reports WHERE id=?',(receipt_report,))

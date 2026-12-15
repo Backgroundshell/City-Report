@@ -63,3 +63,24 @@ class ReadReceiptTests(unittest.TestCase):
         self.assertFalse(self.counts()['unread_attachments'])
         with closing(app.db()) as connection,connection:connection.execute('DELETE FROM report_events WHERE id=?',(self.ids[0],))
         self.assertEqual(app.rows('SELECT * FROM report_read_receipts'),[])
+
+    def test_dashboard_counts_activity_unread_and_ownership(self):
+        with closing(app.db()) as connection,connection:
+            for label in ('Rozwiązane','Odrzucone'):
+                connection.execute("""INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at)
+                    VALUES(2,1,'Summary fixture','Synthetic','Fixture',?,?,?)""",(label,app.now(),app.now()))
+        status,_,data=self.request('GET','/api/resident/dashboard',cookie=self.resident)
+        self.assertEqual(status,200)
+        self.assertEqual(data['metrics'],{'total':4,'new':1,'in_progress':1,'resolved':1,'rejected':1})
+        self.assertEqual(data['unread_count'],2)
+        self.assertTrue(all(event['report_id'] in (1,2) for event in data['activity']))
+        self.assertLessEqual(len(data['recent_reports']),6);self.assertLessEqual(len(data['activity']),8)
+        self.assertNotIn('priority',json.dumps(data))
+        self.assertEqual(self.request('GET','/api/resident/dashboard')[0],401)
+        self.assertEqual(self.request('GET','/api/resident/dashboard',cookie=self.admin)[0],403)
+        with closing(app.db()) as connection,connection:
+            connection.execute("INSERT INTO users(name,email,role,password_hash) SELECT 'Other','other@example.invalid','Mieszkaniec',password_hash FROM users WHERE id=2")
+        other=self.login('other@example.invalid','CityReport123!')
+        data=self.request('GET','/api/resident/dashboard',cookie=other)[2]
+        self.assertEqual(data['metrics']['total'],0);self.assertEqual(data['unread_count'],0)
+        self.assertEqual(data['activity'],[])

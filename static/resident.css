@@ -78,3 +78,8 @@
  .attachment-controls img,.attachment-controls video,.attachment-download img,.attachment-download video{display:block;max-width:100%;max-height:300px;object-fit:contain;flex-basis:100%}
  .report-card.has-unread{border-left:4px solid var(--blue,#2f80ed)}
  .report-unread{font-weight:600;color:var(--blue,#2f80ed)}
+ .resident-stat-link{padding:18px;border:1px solid var(--line,#e5eaf0);border-radius:8px;color:inherit;text-decoration:none;background:var(--white,#fff)}
+ .resident-stat-link small,.resident-stat-link strong{display:block}
+ .resident-stat-link strong{font-size:30px;margin-top:8px}
+ .resident-activity-panel{margin:18px 0}
+ .resident-activity-panel li{padding:8px 0;overflow-wrap:anywhere}
