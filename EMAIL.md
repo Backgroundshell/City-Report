@@ -89,3 +89,20 @@ Keep `CITYREPORT_MAIL_KEY` stable: rotating it invalidates pending codes and mai
 Configure the SMTP sender before enabling public registration; without it new
 accounts remain unverified and the interface explains that delivery is unavailable.
 Security messages are independent of report notification preferences.
+
+## Report notifications and operator recovery
+
+Configure `CITYREPORT_PUBLIC_URL` as the trusted HTTPS application origin.
+Administrator responses, status changes, resolutions, rejections and information
+requests enqueue one owner email in the business transaction. Combined changes
+use the message event key; retried HTTP requests cannot enqueue a second message.
+The owner language and report-email preference apply at enqueue time. Unverified
+accounts are skipped. Mail contains escaped title/status and a history link that
+requires normal sign-in/ownership checks, without private body text or tokens.
+
+After fixing a terminal delivery failure, explicitly rebuild a notification from
+its committed event: `python dev.py mail-requeue-event --event 123 --key recovery-1`.
+Reusing the same key is idempotent; use a different key only for an intentional
+new attempt. Combined status events resolve to their message event. Current
+verification/preferences still apply. Delivery must be configured first. No
+operator command grants report access or restores database contents.

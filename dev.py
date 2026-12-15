@@ -27,6 +27,9 @@ def main(argv=None):
     commands.add_parser('mail-status',help='Show delivery configuration and outbox counts without message contents')
     drain=commands.add_parser('mail-drain',help='Run a bounded delivery batch using the configured transport')
     drain.add_argument('--limit',type=int,default=10)
+    requeue=commands.add_parser('mail-requeue-event',help='Rebuild a committed report notification with an explicit recovery key')
+    requeue.add_argument('--event',type=int,required=True)
+    requeue.add_argument('--key',required=True)
     cleanup=commands.add_parser('attachments-cleanup',help='Usuń wygasłe pliki tymczasowe i osierocone załączniki')
     cleanup.add_argument('--limit',type=int,default=100)
     single = commands.add_parser("delete-report", help="Usuń jedno zgłoszenie wraz ze zdjęciem")
@@ -61,6 +64,16 @@ def main(argv=None):
         return 1
 
     try:
+        if args.command=='mail-requeue-event':
+            import report_notifications,re
+            if not 1<=args.event<=2**63-1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',args.key):
+                parser.error('Supply a positive event ID and a 1..64 character recovery key.')
+            with closing(app.db()) as connection,connection:
+                event=connection.execute('SELECT report_id,related_event_id FROM report_events WHERE id=?',(args.event,)).fetchone()
+                if event is None:raise ValueError('Committed report event not found.')
+                queued=report_notifications.enqueue_event(connection,event['report_id'],event['related_event_id'] or args.event,recovery_key=args.key)
+                if queued is None:raise ValueError('Notification is not eligible or mail transport is disabled.')
+            print(json.dumps({'queued':True}));return 0
         if args.command=='mail-status':
             print(json.dumps(app.mail_delivery.status(app.db)));return 0
         if args.command=='mail-drain':

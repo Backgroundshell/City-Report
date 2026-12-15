@@ -119,6 +119,21 @@ def verify_registration():
         assert 'Set-Cookie' not in duplicate_headers and 'Location' not in duplicate_headers
         for header in ('Content-Type','Content-Length','Cache-Control'):
             assert duplicate_headers[header] == headers[header]
+        try:
+            request("/api/login", {"email": email, "password": payload["password"]})
+        except urllib.error.HTTPError as error:
+            assert error.code==401 and json.loads(error.read())['verification_required']
+        else:raise AssertionError('Unverified registration logged in')
+        import verification
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        with patch.dict(os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+            with app.db() as connection:
+                verification.issue(connection,email,generator=lambda:'000042')
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                def consume(_):
+                    with app.db() as connection:return verification.consume(connection,email,'000042')
+                assert sum(executor.map(consume,range(4)))==1
         request("/api/login", {"email": email, "password": payload["password"]})
         user = request("/api/session")[1]["user"]
         assert user['email'] == email and user['role'] == 'Mieszkaniec'
@@ -225,7 +240,7 @@ def verify_migrations():
             with closing(connect()) as connection:
                 after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
-                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts'}, 'Unexpected table inventory after feature migration'
+                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts','mail_state','mail_outbox','email_verifications'}, 'Unexpected table inventory after feature migration'
                 assert connection.execute('SELECT COUNT(*) FROM attachments').fetchone()[0]==0
                 assert connection.execute('SELECT COUNT(*) FROM attachment_capacity').fetchone()[0]==1
                 assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'
@@ -566,12 +581,41 @@ def verify_audit_identity():
             connection.execute('DROP SCHEMA '+schema+' CASCADE')
 
 
+def verify_mail_outbox():
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+    from cryptography.fernet import Fernet
+    import mail_delivery as mail
+    marker='integration-mail:'+uuid.uuid4().hex
+    class Collector:
+        messages=[]
+        def deliver(self,payload,message_id):self.messages.append((payload,message_id))
+    collector=Collector()
+    with patch.dict(os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+        try:
+            def enqueue(_):
+                with app.db() as connection:
+                    return mail.enqueue(connection,marker,'synthetic@example.invalid','Fixture','Synthetic only')
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                assert len(set(executor.map(enqueue,range(4))))==1
+            # Only this test process has the key; no SMTP transport is constructed.
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                list(executor.map(lambda _:mail.run_batch(app.db,transport=collector,limit=20),range(3)))
+            assert len([item for item in collector.messages if item[0]['subject']=='Fixture'])==1
+            row=app.rows('SELECT status,payload FROM mail_outbox WHERE dedupe_key=?',(marker,))[0]
+            assert row['status']=='delivered' and row['payload'] is None
+            print('PASS PostgreSQL concurrent encrypted outbox deduplication, worker lease and payload erasure')
+        finally:
+            with app.db() as connection:connection.execute('DELETE FROM mail_outbox WHERE dedupe_key=?',(marker,))
+
+
 if __name__ == "__main__":
     main()
     verify_registration()
     verify_proxy_origin_and_headers()
     verify_migrations()
     verify_audit_identity()
+    verify_mail_outbox()
     # Exercise the actual narrowly scoped Nginx upload path and PG link transaction.
     client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def attachment_request(path,data=None,headers=None):

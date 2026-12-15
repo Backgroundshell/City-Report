@@ -192,7 +192,10 @@ def write_audit(connection, code, entity_id=None, *, actor=None, context=None, t
          'user' if actor is not None else 'system', code,
          json.dumps(safe, ensure_ascii=False, sort_keys=True, separators=(',', ':'))))
     if code in ('report.created', 'report.status_changed'):
-        append_report_audit_event(connection, code, entity_id, actor, safe, created_at, cursor.lastrowid, report_reason)
+        event_id=append_report_audit_event(connection, code, entity_id, actor, safe, created_at, cursor.lastrowid, report_reason)
+        if code=='report.status_changed' and event_id and not safe.get('event_id'):
+            import report_notifications
+            report_notifications.enqueue_event(connection,entity_id,event_id)
     return cursor.lastrowid
 
 
@@ -267,10 +270,11 @@ def append_report_audit_event(connection, code, report_id, actor, context, times
     # Existing trusted audit callers may supply only a server-resolved actor ID.
     role_actor = (connection.execute('SELECT role FROM users WHERE id=?',(actor['id'],)).fetchone()
                   if actor is not None and 'role' not in actor else actor)
-    connection.execute('''INSERT INTO report_events(report_id,actor_id,actor_ref,actor_role,event_type,
+    cursor=connection.execute('''INSERT INTO report_events(report_id,actor_id,actor_ref,actor_role,event_type,
         old_status,new_status,created_at,audit_ref,related_event_id,body) VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
         (report_id,actor['id'] if actor else None,actor['id'] if actor else None,_actor_role(role_actor),
          'created' if code=='report.created' else 'status_changed',previous,current,timestamp,audit_ref,context.get('event_id'),reason))
+    return cursor.lastrowid
 
 
 def authorized_report(connection, report_id, user, *, lock=False):

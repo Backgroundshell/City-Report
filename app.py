@@ -945,6 +945,9 @@ class Handler(BaseHTTPRequestHandler):
             if message_match:
                 with closing(db()) as connection, connection:
                     result = database.add_report_message(connection,int(message_match[1]),user,data)
+                    if not result['replayed']:
+                        import report_notifications
+                        report_notifications.enqueue_event(connection,int(message_match[1]),result['id'])
                 return self.send_json(result,200 if result['replayed'] else 201)
             if path=='/api/reports' and data.get('photo_data'):
                 self.consume_limit('UPLOAD','user:'+str(user['id']))
