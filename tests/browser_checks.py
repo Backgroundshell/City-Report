@@ -37,6 +37,39 @@ def image_fixture():
 
 
 class InterfaceChecks(unittest.TestCase):
+    def test_release_viewport_language_theme_accessibility_matrix(self):
+        for role in ('resident','admin'):
+            page=self.login(role=role,width=390)
+            for language in ('pl','en','uk'):
+                page.locator('[data-language-select]').select_option(language)
+                expect(page.locator('body')).to_have_attribute('data-locale',language)
+                for theme in ('light','dark','system'):
+                    page.locator('[data-theme-select]').first.select_option(theme)
+                    expect(page.locator('html')).to_have_attribute('data-theme-mode',theme)
+                    if theme=='system':
+                        page.emulate_media(color_scheme='dark')
+                        expect(page.locator('html')).to_have_attribute('data-theme','dark')
+                    for width in (320,390,768,1440):
+                        with self.subTest(role=role,language=language,theme=theme,width=width):
+                            page.set_viewport_size({'width':width,'height':900})
+                            self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                            self.assertEqual(page.evaluate('''() => [...document.querySelectorAll('button,input,select,textarea')]
+                                .filter(e=>e.getClientRects().length && !e.closest('[hidden],.hidden') && e.type!=='hidden')
+                                .filter(e=>!e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && !e.labels?.length && !e.textContent.trim())
+                                .map(e=>e.id || e.tagName)'''),[])
+                            page.locator('a.brand').first.focus()
+                            page.keyboard.press('Tab')
+                            self.assertTrue(page.evaluate("document.activeElement!==document.body"))
+                            self.assertTrue(page.evaluate("parseFloat(getComputedStyle(document.activeElement).outlineWidth)>=2"))
+                            ratios=page.evaluate('''() => {
+                                const s=getComputedStyle(document.documentElement);
+                                const lum=name=>{const h=s.getPropertyValue(name).trim().replace('#','');const rgb=h.length===3?[...h].map(c=>parseInt(c+c,16)):[0,2,4].map(i=>parseInt(h.slice(i,i+2),16));return rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);};
+                                return [['--text','--surface'],['--text-muted','--surface'],['--on-action','--action'],['--accent','--accent-soft'],['--danger','--danger-soft'],['--warning','--warning-soft'],['--success','--success-soft']].map(([a,b])=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05));
+                            }''')
+                            self.assertTrue(all(ratio>=4.5 for ratio in ratios),ratios)
+                            small=page.evaluate('''() => [...document.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length && !e.closest('[hidden],.hidden') && !e.classList.contains('sr-only') && e.type!=='hidden').filter(e=>{const r=((e.type==='checkbox' || e.type==='radio') && e.labels?.[0] ? e.labels[0] : e).getBoundingClientRect();return r.width<24 || r.height<24;}).map(e=>e.id || e.tagName)''')
+                            self.assertEqual(small,[])
+
     @classmethod
     def setUpClass(cls):
         cls.environment = patch.dict(os.environ, {

@@ -1,0 +1,25 @@
+/* Shared surfaces must follow the selected palette, including legacy screens. */
+:root :is(.panel,.signin-card,.workspace-sidebar,.app-topbar,.navigation-content,.report-card,.overview-stat,.resident-stat-link,.search-results,.settings-panel,.city-layout,.city-sidebar,.city-detail,.city-case-card,.city-empty,.city-message,.gemini-panel,.message.bot){background-color:var(--surface);color:var(--text);border-color:var(--border)}
+:root :is(.panel,.signin-card,.workspace-heading,.workspace-sidebar,.detail-body,.city-layout,.settings-panel) :is(p,small,.overline,.crumb,.nav-label,.period-label,.record-count,.detail-meta,.city-card-meta,.city-card-preview){color:var(--text-muted)}
+:root :is(.panel,.signin-card,.detail-body,.settings-panel) :is(h1,h2,h3,h4,label,dt,strong){color:var(--text)}
+:root .workspace-sidebar nav button{color:var(--text-muted)}
+:root .workspace-sidebar nav button.active{color:var(--accent);background:var(--accent-soft)}
+:root :is(.nav-count,#profile-initials){color:var(--accent);background:var(--accent-soft)}
+:root .badge{color:var(--accent);background:var(--accent-soft)}
+:root .badge.progress{color:var(--warning);background:var(--warning-soft)}
+:root .badge.done{color:var(--success);background:var(--success-soft)}
+:root .badge.rejected{color:var(--danger);background:var(--danger-soft)}
+:root :is(input,select,textarea){border-color:var(--text-muted)}
+:root :is(.password-rules,.auth-hint,.signin-note,.signin-footer){color:var(--text-muted)}
+:root .password-rules li.met{color:var(--success)}
+:root a:not(.primary){color:var(--accent)}
+:root .message.user{background:var(--action);color:var(--on-action)}
+:root .message.user :is(p,b,a){color:var(--on-action)}
+:root .app-topbar small,:root .navigation-toggle{color:var(--text-muted)}
+:root #resident-unread-badge{background:var(--action);color:var(--on-action)}
+:root .priority-badge{background:var(--accent-soft);color:var(--accent)}
+:root .priority-badge.priority-critical{background:var(--danger-soft);color:var(--danger)}
+:root .priority-badge.priority-high{background:var(--warning-soft);color:var(--warning)}
+:root .priority-badge.priority-low{background:var(--success-soft);color:var(--success)}
+:root button{min-height:32px;min-width:24px}
+@media(max-width:650px){:root button{min-height:44px}}
