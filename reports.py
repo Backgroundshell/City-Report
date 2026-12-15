@@ -176,7 +176,7 @@ def pagination_revision(connection,user,upper,expected=None):
     args=(upper,) if user['role']=='Administrator' else (upper,user['id'])
     rows=[]
     for query in (
-        'SELECT COUNT(*),COALESCE(SUM(r.id),0),COALESCE(SUM(r.status_version),0),MAX(r.updated_at) FROM reports r WHERE ',
+        'SELECT COUNT(*) amount,COALESCE(SUM(r.id),0) ids,COALESCE(SUM(r.status_version),0) statuses,COALESCE(SUM(r.priority_version),0) priorities,MAX(r.updated_at) latest FROM reports r WHERE ',
         'SELECT COUNT(*),COALESCE(MAX(e.id),0) FROM report_events e JOIN reports r ON r.id=e.report_id WHERE ',
         'SELECT COUNT(*) FROM report_read_receipts seen JOIN report_events e ON e.id=seen.event_id JOIN reports r ON r.id=e.report_id WHERE '):
         row=connection.execute(query+scope,args).fetchone()
