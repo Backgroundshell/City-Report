@@ -58,6 +58,7 @@ class Connection:
         query = query.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
         query = query.replace("strftime('%s','now')", "EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)")
         query = re.sub(r"\bREAL\b", "DOUBLE PRECISION", query)
+        query = query.replace("instr(", "strpos(")
         query = query.replace("%", "%%").replace("?", "%s")
         if returning:
             query = query.rstrip().rstrip(";") + " RETURNING id"
@@ -493,6 +494,25 @@ class MigrationSession:
             raise MigrationError('Use one statement per migration execute call.')
         if statements and re.match(r'(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|VACUUM|ATTACH|DETACH)\b', statements[0], re.I):
             raise MigrationError('Migration callbacks cannot control transactions.')
+        # Older releases added these preference columns without an existence
+        # guard. Preserve their immutable callbacks when adopting a lost ledger.
+        preference=re.fullmatch(r"ALTER TABLE users ADD COLUMN (theme|notify_(?:response|status|resolved|rejected|information)) (?:TEXT|INTEGER) NOT NULL DEFAULT .*",query)
+        if preference:
+            name=preference[1]
+            existing={row['name']:row for row in self._connection.execute('PRAGMA table_info(users)')}
+            if name in existing:
+                allowed="('light','dark','system')" if name=='theme' else '(0,1)'
+                invalid=self._connection.execute('SELECT COUNT(*) FROM users WHERE '+name+' IS NULL OR '+name+' NOT IN '+allowed).fetchone()[0]
+                if invalid:raise MigrationError('Existing account preferences are incompatible with this migration.')
+                return self._connection.execute('SELECT 1')
+        if re.match(r'CREATE TABLE (external_identities|oauth_states)\(',query):
+            table=re.match(r'CREATE TABLE (\w+)',query)[1]
+            expected={'external_identities':{'provider','subject','user_id','created_at'},'oauth_states':{'state_hash','browser_hash','payload','expires_at','used_at'}}[table]
+            columns={row['name'] for row in self._connection.execute('PRAGMA table_info('+table+')')}
+            if columns and not expected<=columns:raise MigrationError('Existing identity schema is incompatible with this migration.')
+            query=query.replace('CREATE TABLE ','CREATE TABLE IF NOT EXISTS ',1)
+        if query=='CREATE INDEX oauth_expiry ON oauth_states(expires_at)':
+            query=query.replace('CREATE INDEX ','CREATE INDEX IF NOT EXISTS ',1)
         return self._connection.execute(query, args)
 
     def executemany(self, query, parameters):
@@ -586,3 +606,11 @@ def migrate(connection, migrations, *, initialize=None):
         if isinstance(error, MigrationError):
             raise
         raise MigrationError('Database upgrade failed and was rolled back. Preserve the database and retry with a corrected release; see MIGRATIONS.md.') from None
+
+
+def migrate_query_indexes(connection):
+    connection.execute('CREATE INDEX IF NOT EXISTS reports_owner_created ON reports(user_id,created_at DESC,id DESC)')
+    connection.execute('CREATE INDEX IF NOT EXISTS reports_owner_status_created ON reports(user_id,status_code,created_at DESC,id DESC)')
+    connection.execute('CREATE INDEX IF NOT EXISTS history_report_activity ON report_events(report_id,event_type,created_at DESC,id DESC)')
+    connection.execute("CREATE INDEX IF NOT EXISTS history_unread_owner ON report_events(report_id,id DESC) WHERE actor_role='administrator' AND event_type='message'")
+    connection.execute('CREATE INDEX IF NOT EXISTS attachment_message_state ON attachments(message_id,status)')

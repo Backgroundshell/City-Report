@@ -8,6 +8,7 @@ x-logging: &logging
 
 services:
   frontend:
+    mem_limit: 96m
     image: ${IMAGE_PREFIX:-ghcr.io/backgroundshell/city-report}-frontend:${IMAGE_TAG:?Set the release image tag}
     restart: unless-stopped
     ports:
@@ -17,6 +18,7 @@ services:
         condition: service_healthy
     logging: *logging
   backend:
+    mem_limit: 1024m
     image: ${IMAGE_PREFIX:-ghcr.io/backgroundshell/city-report}-backend:${IMAGE_TAG:?Set the release image tag}
     restart: unless-stopped
     environment:
@@ -68,6 +70,7 @@ services:
         condition: service_healthy
     logging: *logging
   database:
+    mem_limit: 512m
     image: ${IMAGE_PREFIX:-ghcr.io/backgroundshell/city-report}-database:${IMAGE_TAG:?Set the release image tag}
     restart: unless-stopped
     environment:

@@ -37,3 +37,5 @@ dialog::backdrop{background:#0009}
 .settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.settings-panel{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:20px;min-width:0}.settings-panel h3{margin-top:0}.settings-panel dd{margin:6px 0 18px;overflow-wrap:anywhere}.settings-panel dt{font-weight:600}.settings-panel #settings-language,.settings-panel #settings-theme{margin:16px 0}.settings-panel button{min-height:44px}.settings-panel input,.settings-panel select{max-width:100%}@media(max-width:768px){.settings-grid{grid-template-columns:1fr}}
 
 .google-account-form{display:grid;gap:14px}.google-account-form label{display:grid;gap:6px}.google-account-form input{min-height:44px;width:100%;padding:10px;border:1px solid var(--border);border-radius:8px}#google-signin{min-height:44px;width:100%;margin-top:16px}#google-feedback{overflow-wrap:anywhere;line-height:1.5}
+
+.overview-pagination{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:20px}.overview-pagination button{min-height:44px}

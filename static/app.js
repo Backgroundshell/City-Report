@@ -2,21 +2,37 @@ const I18n=window.CityReportI18n;
 let state={};let filter='all';const $=s=>document.querySelector(s);const $$=s=>document.querySelectorAll(s);const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const safeColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#2f80ed';
 async function api(url,data,signal){const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...I18n.headers()},body:JSON.stringify(data),signal});if(response.status===401)window.location.replace('/login');return response}
-async function load(){try{
+let overviewPage=1,overviewUntil,overviewRevision,overviewRequest;
+function overviewParameters(){
+    const query=new URLSearchParams(),q=$('#report-query')?.value.trim(),status=$('#report-status-filter')?.value||'all',sort=$('#admin-sort')?.value||'date-desc';
+    if(q)query.set('q',q);if(status!=='all')query.set('status',status);if(sort!=='date-desc')query.set('sort',sort);
+    if(overviewPage>1){query.set('page',String(overviewPage));if(overviewUntil!==undefined)query.set('until',String(overviewUntil));if(overviewRevision)query.set('revision',overviewRevision);}
+    return query.size?'?'+query:'';
+}
+function renderOverviewPagination(){
+    const parent=$('#overview-pagination');parent.replaceChildren();const data=state.pagination;if(!data)return;
+    parent.hidden=state.user?.role!=='Administrator'||data.total<=data.page_size||!['admin','admin-reports','admin-map','ai'].includes(document.body.dataset.view);
+    const label=document.createElement('span');label.textContent=I18n.t('performance.page',{page:I18n.number(data.page),total:I18n.number(data.total)});parent.append(label);
+    for(const [key,next,disabled] of [['resident.previous',data.page-1,data.page===1],['resident.next',data.page+1,!data.has_more]]){
+        const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent=I18n.t(key);button.disabled=disabled;button.onclick=()=>{overviewPage=next;load();};parent.append(button);
+    }
+}
+function refreshOverview(){overviewPage=1;overviewUntil=undefined;overviewRevision=undefined;load();}
+async function load(){overviewRequest?.abort();overviewRequest=new AbortController();const signal=overviewRequest.signal;try{
     await I18n.ready;
-    let response=await fetch('/api/overview',{headers:I18n.headers()});
+    let response=await fetch('/api/overview'+overviewParameters(),{signal,headers:I18n.headers()});
     if(response.status===401){window.location.replace('/login'+location.hash);return}
-    if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
-    state=await response.json();await I18n.syncUser(state.user);
+    if(response.status===409){overviewPage=1;overviewUntil=undefined;overviewRevision=undefined;toast(I18n.t('performance.changed'));return load();}if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
+    state=await response.json();if(signal.aborted)return;overviewUntil=state.pagination?.until;overviewRevision=state.pagination?.revision;await I18n.syncUser(state.user);if(signal.aborted)return;
     if(state.locale!==I18n.locale()){
-        response=await fetch('/api/overview',{headers:I18n.headers()});
-        if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
+        response=await fetch('/api/overview'+overviewParameters(),{signal,headers:I18n.headers()});
+        if(response.status===409){overviewPage=1;overviewUntil=undefined;overviewRevision=undefined;toast(I18n.t('performance.changed'));return load();}if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
         state=await response.json();
     }
     const categorySelect=$('#modal [name=category_id]');
     if(categorySelect)for(const option of categorySelect.options){const category=state.categories.find(item=>String(item.id)===option.value);if(category)option.textContent=categoryText(category);}
     render();renderAccount();renderRoute();document.body.dataset.locale=I18n.locale();document.body.classList.remove('auth-pending');
-}catch(error){toast(error.message)}}
+}catch(error){if(error.name!=='AbortError')toast(error.message)}}
 const localizedStatus = status => {const code={'Nowe':'new','W toku':'in_progress','Rozwiązane':'resolved','Odrzucone':'rejected'}[status];return code?I18n.t('status.'+code):status || '';};
 const statusText = report => report.status_code ? I18n.t('status.'+report.status_code) : localizedStatus(report.status);
 const categoryText = report => report.category_label ?? report.label ?? report.category_name ?? report.name ?? '';
@@ -33,18 +49,18 @@ function renderOverviewStats() {
     const panel = $('#admin-stats');
     if (!panel || state.user?.role !== 'Administrator') return;
     const items = [
-        [I18n.t("dashboard.total"), state.reports.length, I18n.t("admin.all_city_reports_at_a_glance"), 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h4'],
-        [I18n.t('status.new'), state.reports.filter(report => report.status === 'Nowe').length, I18n.t("admin.awaiting_review"), 'M12 5v14 M5 12h14'],
-        [I18n.t('status.in_progress'), state.reports.filter(report => report.status === 'W toku').length, I18n.t("admin.work_in_your_city"), 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
-        [I18n.t('status.resolved'), state.reports.filter(report => report.status === 'Rozwiązane').length, I18n.t("admin.completed_cases"), 'm6 12 4 4 8-8'],
-        [I18n.t('status.rejected'),state.reports.filter(report=>report.status_code==='rejected').length,I18n.t("admin.with_an_explanation_for_the_resident"),'m6 6 12 12 M18 6 6 18'],
+        [I18n.t("dashboard.total"), state.metrics.reports, I18n.t("admin.all_city_reports_at_a_glance"), 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h4'],
+        [I18n.t('status.new'), state.metrics.new, I18n.t("admin.awaiting_review"), 'M12 5v14 M5 12h14'],
+        [I18n.t('status.in_progress'), state.metrics.progress, I18n.t("admin.work_in_your_city"), 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
+        [I18n.t('status.resolved'), state.metrics.resolved, I18n.t("admin.completed_cases"), 'm6 12 4 4 8-8'],
+        [I18n.t('status.rejected'),state.metrics.rejected,I18n.t("admin.with_an_explanation_for_the_resident"),'m6 6 12 12 M18 6 6 18'],
     ];
     panel.innerHTML = items.map(([label, count, description, path]) =>
         `<article class="overview-stat"><div><small>${esc(label)}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${I18n.number(Number(count)||0)}</strong><p>${esc(description)}</p></article>`
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error(I18n.t("resident.could_not_sign_out_try_again"));window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">'+esc(I18n.t('resident.you_have_no_reports_yet'))+'</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${esc(I18n.t('reports.count',{},state.reports.filter(r=>r.category_id===c.id).length))}</small></div>`).join('');renderAudit();I18n.render()}
+function render(){$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">'+esc(I18n.t('resident.you_have_no_reports_yet'))+'</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${esc(I18n.t('reports.count',{},(state.admin_summary?.categories[String(c.id)]??state.reports.filter(r=>r.category_id===c.id).length)))}</small></div>`).join('');renderAudit();I18n.render()}
 const auditLabels = {
     'system.initialized':'admin.demo_data_created', 'system.fixtures_created':'admin.ai_test_reports_added',
     'system.reports_deleted':'admin.reports_deleted', 'account.registered':'admin.resident_account_created',
@@ -141,11 +157,11 @@ function renderAdminTable() {
     const query = ($('#report-query')?.value || '').trim().toLocaleLowerCase(I18n.locale());
     const statusFilter = $('#report-status-filter')?.value || 'all';
     const matching = state.reports.filter(report =>
-        (statusFilter === 'all' || report.status === statusFilter)
+        (statusFilter === 'all' || report.status_code === statusFilter)
         && [report.id, report.title, report.address, report.category_name,categoryText(report)].join(' ').toLocaleLowerCase(I18n.locale()).includes(query)
     );
     const reports = sortedAdminReports(matching, $('#admin-sort').value);
-    if ($('#report-result-count')) $('#report-result-count').textContent = I18n.t('admin.result_count',{count:I18n.number(matching.length),total:I18n.number(state.reports.length)});
+    if ($('#report-result-count')) $('#report-result-count').textContent = I18n.t('admin.result_count',{count:I18n.number(matching.length),total:I18n.number(state.pagination?.total??state.reports.length)});
     panel.innerHTML = '<table><thead><tr><th><span data-i18n="admin.id_problem">ID / Problem</span></th><th><span data-i18n="resident.category">Kategoria</span></th><th><span data-i18n="resident.status">Status</span></th><th><span data-i18n="admin.priority">Priorytet</span></th></tr></thead><tbody>'
         + reports.map(r => `<tr><td><b><a class="report-link" href="#/reports/${r.id}">#${r.id} ${esc(r.title)}</a></b><small>${esc(r.address)}</small></td><td>${esc(categoryText(r))}</td><td></td><td></td></tr>`).join('')
         + '</tbody></table>';
@@ -159,7 +175,7 @@ function renderAdminTable() {
     });
     I18n.render(panel);
 }
-$('#admin-sort').addEventListener('change', renderAdminTable);
+$('#admin-sort').addEventListener('change', refreshOverview);
 function createStatusEditor(report) {
     const select = document.createElement('select');
     select.className = 'status';
@@ -278,7 +294,7 @@ function view(name) {
         if (selected) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
     });
-    document.dispatchEvent(new CustomEvent('cityreport:viewchange', {detail:name}));
+    document.dispatchEvent(new CustomEvent('cityreport:viewchange', {detail:name}));renderOverviewPagination();
     if (['admin','ai'].includes(name)) refreshGeminiStatus();
     if (changed) {
         window.scrollTo(0, 0);
@@ -953,9 +969,10 @@ async function sendChat(message,mode='chat',reportIds){
         chatHistory.push({role:'user',content:question},{role:'assistant',content:answer.slice(0,6000)});
         chatHistory=chatHistory.slice(-12);
         chatRetry=null;
+        $('#chat-status').dataset.limited=result.context_limited?'1':'0';$('#chat-status').dataset.available=result.available_report_count;
         delete $('#chat-status').dataset.i18n;
         $('#chat-status').dataset.time=result.context_updated_at;$('#chat-status').dataset.count=result.report_count;
-        $('#chat-status').textContent=I18n.t('admin.analysis_status',{count:I18n.number(result.report_count),date:I18n.date(result.context_updated_at,{dateStyle:'short',timeStyle:'short'})});
+        $('#chat-status').textContent=(result.context_limited?I18n.t('performance.ai_limited',{count:I18n.number(result.report_count),total:I18n.number(result.available_report_count)})+' ':'')+I18n.t('admin.analysis_status',{count:I18n.number(result.report_count),date:I18n.date(result.context_updated_at,{dateStyle:'short',timeStyle:'short'})});
     }catch(error){
         pending.remove();
         const message=error instanceof TypeError?I18n.t("admin.cannot_connect_to_the_application_check_your_connection_and_try_again"):error.message;
@@ -973,7 +990,7 @@ async function sendChat(message,mode='chat',reportIds){
 $('#chat-form').onsubmit=event=>{event.preventDefault();const question=$('#chat-input').value;const retry=chatRetry?.question===question.trim()?chatRetry:null;sendChat(question,retry?.mode||'chat',retry?.reportIds)};
 $$('[data-chat-prompt]').forEach(button=>button.onclick=()=>sendChat(button.dataset.chatPrompt,button.dataset.chatMode||'chat'));
 $('#chat-reset').onclick=resetChat;
-document.addEventListener('cityreport:languagechange',()=>{const status=$('#chat-status');if(status.dataset.time)status.textContent=I18n.t('admin.analysis_status',{count:I18n.number(Number(status.dataset.count)),date:I18n.date(status.dataset.time,{dateStyle:'short',timeStyle:'short'})});});
+document.addEventListener('cityreport:languagechange',()=>{const status=$('#chat-status');if(status.dataset.time)status.textContent=(status.dataset.limited==='1'?I18n.t('performance.ai_limited',{count:I18n.number(Number(status.dataset.count)),total:I18n.number(Number(status.dataset.available))})+' ':'')+I18n.t('admin.analysis_status',{count:I18n.number(Number(status.dataset.count)),date:I18n.date(status.dataset.time,{dateStyle:'short',timeStyle:'short'})});});
 document.addEventListener('cityreport:languagechange',()=>{adminReportCollator=new Intl.Collator(I18n.locale(),{numeric:true,sensitivity:'base'});load();});
 load();
 

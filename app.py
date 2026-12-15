@@ -102,7 +102,7 @@ def report_request_mode(message, history):
     return "chat"
 
 
-def report_chat_messages(message, history, *, prioritize=False, similar=False, report_ids=None, language='pl'):
+def report_chat_messages(message, history, *, prioritize=False, similar=False, report_ids=None, language='pl', context_limit=None):
     if not isinstance(message, str) or not message.strip() or len(message) > CHAT_MESSAGE_LIMIT:
         raise ValueError(f"Wpisz pytanie (maksymalnie {CHAT_MESSAGE_LIMIT} znaków).")
     if not isinstance(history, list) or len(history) > CHAT_HISTORY_LIMIT:
@@ -114,9 +114,27 @@ def report_chat_messages(message, history, *, prioritize=False, similar=False, r
                 or len(entry["content"]) > 6000):
             raise ValueError("Nieprawidłowa historia rozmowy.")
         conversation.append({"role": entry["role"], "content": entry["content"]})
-    reports = rows("""SELECT r.id,r.title,r.description,r.address,r.latitude,r.longitude,
+    report_query = """SELECT r.id,r.title,r.description,r.address,r.latitude,r.longitude,
         r.status,r.priority,r.priority_version,r.created_at,r.updated_at,c.name AS category
-        FROM reports r LEFT JOIN categories c ON c.id=r.category_id ORDER BY r.id DESC""")
+        FROM reports r LEFT JOIN categories c ON c.id=r.category_id"""
+    available=None
+    if context_limit is not None:
+        if type(context_limit) is not int or not 1<=context_limit<=100:raise ValueError('Invalid context limit.')
+        if report_ids is not None and (not isinstance(report_ids,list) or not report_ids or len(report_ids)>100 or any(type(value)is not int or not 1<=value<=2**63-1 for value in report_ids)):
+            raise ValueError('Invalid report selection.')
+        condition=' WHERE r.id IN ('+','.join('?' for _ in report_ids)+')' if report_ids else " WHERE r.status<>'Rozwiązane'" if similar or prioritize else ''
+        parameters=tuple(report_ids or ())
+        totals=rows('SELECT COUNT(*) amount FROM reports r'+condition,parameters)
+        order='r.id DESC';focus_args=()
+        known_total=int(totals[0].get('amount',0)) if totals else 0
+        if not report_ids and not prioritize and not similar and known_total>context_limit:
+            focus=list(dict.fromkeys(int(value) for value in re.findall(r'[#№]\s*([0-9]{1,19})\b',message) if 1<=int(value)<=2**63-1))[:100]
+            if focus:
+                order='CASE WHEN r.id IN ('+','.join('?' for _ in focus)+') THEN 0 ELSE 1 END,r.id DESC'
+                focus_args=tuple(focus)
+        reports=rows(report_query+condition+' ORDER BY '+order+' LIMIT ?',parameters+focus_args+(context_limit,))[:context_limit]
+        available=int(totals[0].get('amount',len(reports))) if totals else len(reports)
+    else:reports=rows(report_query+' ORDER BY r.id DESC')
     if report_ids is not None:
         if (not isinstance(report_ids, list) or not report_ids or len(report_ids) > 100
                 or any(type(value) is not int or not 1 <= value <= 2**63 - 1 for value in report_ids)
@@ -138,6 +156,8 @@ def report_chat_messages(message, history, *, prioritize=False, similar=False, r
                           for status in sorted({r["status"] for r in reports})},
         "reports": reports,
     }
+    if context_limit is not None:
+        snapshot.update(available_report_count=available,context_limited=available>len(reports))
     messages = [{"role": "system", "content": (
         "Jesteś asystentem administratora CityReport. Odpowiadaj po polsku, jasno i konkretnie. "
         + ("Zwróć wyłącznie JSON zgodny ze schematem, bez Markdown. "
@@ -179,6 +199,8 @@ def report_chat_messages(message, history, *, prioritize=False, similar=False, r
         # Only the trusted output-language policy changes; source evidence stays literal.
         messages[0]['content'] = messages[0]['content'].replace('po polsku','w wybranym języku').replace('polskie reason','reason')
         messages[0]['content'] += '\n'+localization.translate('admin.ai_language_instruction',language)
+    if snapshot.get('context_limited'):
+        messages[0]['content']+='\nMigawka obejmuje tylko ograniczony wybór zgłoszeń. Wyraźnie zaznacz to ograniczenie; nie twierdź, że przeanalizowano wszystkie zgłoszenia.'
     return messages, snapshot
 
 
@@ -316,7 +338,10 @@ def db():
     if os.getenv("DATABASE_URL"):
         from database import Connection
         return Connection(os.environ["DATABASE_URL"])
-    c = sqlite3.connect(DB_PATH, timeout=30); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON"); return c
+    c = sqlite3.connect(DB_PATH, timeout=30); c.row_factory = sqlite3.Row; c.execute("PRAGMA foreign_keys=ON")
+    c.create_function('GREATEST',-1,lambda *values:max(value for value in values if value is not None),deterministic=True)
+    c.create_function('lower',1,lambda value:str(value).lower() if value is not None else None,deterministic=True)
+    return c
 
 def log_event(c, kind, entity, entity_id, details):
     """Legacy import compatibility only; authenticated actions use write_audit."""
@@ -428,7 +453,8 @@ def migration_registry():
         database.Migration(9, "verified-email-accounts", verification.migrate, 9),
         database.Migration(10, "account-appearance", preferences.migrate_theme, 9),
         database.Migration(11, "report-email-preferences", preferences.migrate_report_emails, 11),
-        database.Migration(12, "google-identity-linking", google_auth.migrate, 12))
+        database.Migration(12, "google-identity-linking", google_auth.migrate, 12),
+        database.Migration(13, "bounded-query-indexes", database.migrate_query_indexes, 12))
 
 
 def init_db():
@@ -454,25 +480,20 @@ def attachment_storage():
 def rows(query, args=()):
     with closing(db()) as c, c: return [dict(r) for r in c.execute(query,args).fetchall()]
 
-def overview(user, language=None):
-    language = localization.locale(language or user.get('locale'))
-    admin = user["role"] == "Administrator"
-    author_column = ",u.name author_name,r.priority,r.priority_source,r.priority_reason,r.priority_version" if admin else ""
-    reports=rows(f"""SELECT r.id,r.user_id,r.category_id,r.title,r.description,r.address,r.latitude,r.longitude,
-        r.status,r.status_code,r.status_version,r.photo_name,r.created_at,r.updated_at,c.name category_name,c.color category_color,
-        c.translation_key category_key{author_column}
-        FROM reports r LEFT JOIN categories c ON c.id=r.category_id JOIN users u ON u.id=r.user_id"""
-        + ("" if admin else " WHERE r.user_id=?") + " ORDER BY r.id DESC", () if admin else (user["id"],))
-    model_settings = {"base_url": GEMINI_BASE_URL, "model": GEMINI_MODEL}
+def overview(user, language=None, query=None):
+    language=localization.locale(language or user.get('locale'))
     with closing(db()) as connection:
-        events = database.audit_events(connection) if admin else []
-    categories = rows("SELECT * FROM categories ORDER BY name")
+        reports,metrics,pagination=resident_reports.overview_page(connection,user,query or {},language)
+        events=database.audit_events(connection) if user['role']=='Administrator' else []
+        summary=resident_reports.administrator_summary(connection) if user['role']=='Administrator' else None
+        categories=[dict(row) for row in connection.execute('SELECT * FROM categories ORDER BY name')]
     for report in reports:
-        report['status_label'] = localization.status_label(report['status'], language)
-        report['category_label'] = localization.category_label({'name':report['category_name'], 'translation_key':report['category_key']}, language)
-    for category in categories:
-        category['label'] = localization.category_label(category, language)
-    return {"user":user,"locale":language,"reports":reports,"categories":categories,"events":events,"llm":{**model_settings,"chat":model_settings},"metrics":{"reports":len(reports),"new":sum(x["status_code"]=="new" for x in reports),"progress":sum(x["status_code"]=="in_progress" for x in reports),"resolved":sum(x["status_code"]=="resolved" for x in reports),"rejected":sum(x["status_code"]=="rejected" for x in reports)}}
+        report['status_label']=localization.status_label(report['status'],language)
+        report['category_label']=localization.category_label({'name':report['category_name'],'translation_key':report['category_key']},language)
+    for category in categories:category['label']=localization.category_label(category,language)
+    model_settings={'base_url':GEMINI_BASE_URL,'model':GEMINI_MODEL}
+    return {'user':user,'locale':language,'reports':reports,'categories':categories,'events':events,'llm':{**model_settings,'chat':model_settings},'metrics':metrics,'pagination':pagination,'admin_summary':summary}
+
 
 def gemini_bad_request(error):
     """Translate recognized provider errors without returning their raw messages."""
@@ -762,7 +783,19 @@ class Handler(BaseHTTPRequestHandler):
                     except city.CityError as error:
                         return self.send_json({"error":str(error)},error.status)
                     return self.send_json({"error":"Nie znaleziono zasobu"},404)
-                if path=="/api/overview": return self.send_json(overview(user,self.request_locale(user)))
+                if path=='/api/reports/search':
+                    query=parse_qs(urlparse(self.path).query,keep_blank_values=True)
+                    if set(query)-{'q'}:return self.send_json({'error':'Invalid search query.'},400)
+                    try:
+                        with closing(db()) as connection:
+                            items,_,_=resident_reports.overview_page(connection,user,query,self.request_locale(user))
+                        return self.send_json({'reports':[{key:item[key] for key in ('id','title','address')} for item in items[:8]]})
+                    except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
+                    except ValueError as error:return self.send_json({'error':str(error)},400)
+                if path=="/api/overview":
+                    try:return self.send_json(overview(user,self.request_locale(user),parse_qs(urlparse(self.path).query,keep_blank_values=True)))
+                    except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
+                    except ValueError as error:return self.send_json({'error':str(error)},400)
                 if path=='/api/resident/dashboard':
                     try:
                         with closing(db()) as connection:
@@ -780,6 +813,7 @@ class Handler(BaseHTTPRequestHandler):
                         with closing(db()) as connection:
                             result=resident_reports.list_reports(connection,user,query,self.request_locale(user))
                         return self.send_json(result)
+                    except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
                     except ValueError as error:
                         return self.send_json({'error':str(error)},400)
                 thumbnail_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/thumbnail',path)
@@ -1079,6 +1113,7 @@ class Handler(BaseHTTPRequestHandler):
                     mode = report_request_mode(data.get("message"), data.get("history", []))
                 options = {"similar": True} if mode == "similar" else {"prioritize": mode=="prioritize"}
                 options['language'] = self.request_locale(user)
+                options['context_limit'] = 100
                 if mode in ("prioritize", "map"):
                     selected = data.get("report_ids")
                     if selected is None and isinstance(data.get("message"), str) and not re.search(r"\b(?:all|wszystk\w*|усі\w*|всі\w*)\b", data["message"], re.I):
@@ -1108,7 +1143,9 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("ui") == "a2ui":
                     result = {"a2ui": reply_surface(result, snapshot["reports"])}
                 return self.send_json({**result,"mode":mode,"model":None if mode == "map" else GEMINI_MODEL,
-                    "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"]})
+                    "report_count":snapshot["report_count"],"context_updated_at":snapshot["updated_at"],
+                    "context_limited":snapshot.get('context_limited',False),
+                    "available_report_count":snapshot.get('available_report_count',snapshot['report_count'])})
             if path=="/api/ai/describe":
                 answer = describe_photo(data.get("image_data"),self.request_locale(user))
                 with closing(db()) as c, c:

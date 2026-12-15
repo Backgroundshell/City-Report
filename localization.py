@@ -284,6 +284,9 @@ API_MESSAGE_KEYS.update({'Analiza wygasła lub jest niedostępna. Wygeneruj now�
  'Wybrane zgłoszenia zmieniły się od analizy. Wygeneruj nowe propozycje; nic nie zapisano.': 'admin_error.the_selected_reports_changed_since_the_analysis_generate_new_suggestions_nothing',
  'Wygeneruj analizę AI przed zapisaniem priorytetów.': 'admin_error.generate_an_ai_analysis_before_saving_priorities'})
 
+API_MESSAGE_KEYS.update({message:'performance.invalid_query' for message in ('Invalid overview query.','Invalid overview filter.','Invalid overview sort.','Invalid pagination bound.','Invalid search query.','Invalid context limit.','Invalid report selection.')})
+API_MESSAGE_KEYS['The report list changed. Refresh the list before continuing.']='performance.changed'
+
 def api_message(message, language='pl', *, error=True, private=False):
     """Return a stable key, localized text and interpolation parameters."""
     key = API_MESSAGE_KEYS.get(message)

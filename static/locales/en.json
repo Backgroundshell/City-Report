@@ -379,7 +379,7 @@
   "admin.last_14_days": "Last 14 days",
   "admin.new_reports_during_this_period": "new reports during this period",
   "admin.resident_reports": "Resident reports",
-  "admin.based_on_creation_dates": "Based on creation dates",
+  "admin.based_on_creation_dates": "Based on creation dates (UTC)",
   "admin.recent_reports": "Recent reports",
   "admin.latest_resident_reports": "Latest resident reports",
   "admin.all": "All",
@@ -531,7 +531,7 @@
   "admin.account_language_changed": "Account language changed",
   "admin.administrator_chat": "Administrator chat",
   "admin.gemini_ai": "Gemini AI",
-  "admin.context_from_all_reports": "Context from all reports",
+  "admin.context_from_all_reports": "Report snapshot",
   "admin.checking_server_configuration": "Checking server configuration…",
   "admin.availability_not_checked": "Availability: not checked.",
   "admin.check_availability": "Check availability",
@@ -551,7 +551,7 @@
   "admin.new_conversation": "New conversation",
   "admin.conversation_messages": "Conversation messages",
   "admin.hello_i_can_see_all_reports_with_their_descriptions_addresses_categories_an": "Hello! I can see all reports with their descriptions, addresses, categories and statuses. I can explain them, summarise problems, open a map or suggest priorities. You can also ask about a specific report, e.g. #1.",
-  "admin.each_question_uses_the_latest_data_from_all_reports": "Each question uses the latest data from all reports.",
+  "admin.each_question_uses_the_latest_data_from_all_reports": "Each question uses a current snapshot of up to 100 reports.",
   "admin.question_about_reports": "Question about reports",
   "admin.e_g_what_are_the_new_reports_about": "e.g. What are the new reports about?",
   "admin.send": "Send",
@@ -736,5 +736,10 @@
   "google.link": "Link Google account",
   "google.unlink": "Unlink Google account",
   "google.unlinked": "Google account unlinked.",
-  "google.last_method": "Keep Google sign-in: this account has no local password and cannot remove its only sign-in method."
+  "google.last_method": "Keep Google sign-in: this account has no local password and cannot remove its only sign-in method.",
+  "performance.pages": "Report pages",
+  "performance.page": "Page {page}, results: {total}",
+  "performance.changed": "The report list changed. Refresh the list before continuing.",
+  "performance.ai_limited": "The snapshot includes {count} of {total} reports. Specify report numbers to narrow the analysis.",
+  "performance.invalid_query": "Invalid report listing or selection parameters."
 }

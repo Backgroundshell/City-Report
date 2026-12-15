@@ -1,15 +1,15 @@
 /* Dedicated resident list; the URL owns filter/search/sort/page state. */
 (() => {
-    let request;
+    let request,currentUntil,currentRevision;
     const form=document.querySelector('#resident-report-filters');
     const results=document.querySelector('#resident-report-results');
     const feedback=document.querySelector('#resident-report-feedback');
     const retry=document.querySelector('#resident-report-retry');
     const pagination=document.querySelector('#resident-report-pagination');
     function parameters() { return new URLSearchParams(location.hash.split('?')[1] || ''); }
-    function navigate(page=1) {
+    function navigate(page=1,preserve=false) {
         const query=new URLSearchParams();
-        const values={q:form.elements.q.value.trim(),status:form.elements.status.value,sort:form.elements.sort.value,page:String(page),unread:form.elements.unread.checked?'1':''};
+        const values={q:form.elements.q.value.trim(),status:form.elements.status.value,sort:form.elements.sort.value,page:String(page),until:preserve?String(currentUntil):'',revision:preserve?currentRevision:'',unread:form.elements.unread.checked?'1':''};
         for(const [key,value] of Object.entries(values)) if(value && value!==({status:'all',sort:'created',page:'1'}[key]))query.set(key,value);
         location.hash='/my-reports'+(query.size?'?'+query:'');
     }
@@ -27,8 +27,8 @@
         try {
             const response=await fetch('/api/reports?'+query,{signal,headers:CityReportI18n.headers()});
             if(response.status===401){location.replace('/login'+location.hash);return;}
-            if(!response.ok)throw new Error();
-            const data=await response.json();if(signal.aborted)return;
+            if(response.status===409){feedback.textContent=CityReportI18n.t('performance.changed');retry.hidden=false;return;}if(!response.ok)throw new Error();
+            const data=await response.json();if(signal.aborted)return;currentUntil=data.until;currentRevision=data.revision;
             feedback.textContent=data.total ? CityReportI18n.t('reports.count',{},data.total) : CityReportI18n.t("resident.no_reports_match_your_filters");
             for(const report of data.reports) {
                 const template=document.createElement('template');template.innerHTML=card(report);
@@ -51,12 +51,12 @@
             }
             for(const [label,page,disabled] of [[CityReportI18n.t("resident.previous"),data.page-1,data.page===1],[CityReportI18n.t("resident.next"),data.page+1,!data.has_more]]) {
                 const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent=label;button.disabled=disabled;
-                button.addEventListener('click',()=>navigate(page));pagination.append(button);
+                button.addEventListener('click',()=>navigate(page,true));pagination.append(button);
             }
         } catch(error) {
             if(!signal.aborted){feedback.textContent=CityReportI18n.t("resident.could_not_load_reports_try_again");retry.hidden=false;}
         } finally { if(!signal.aborted)results.setAttribute('aria-busy','false'); }
     }
-    retry.addEventListener('click',render);
+    retry.addEventListener('click',()=>{if(parameters().has('revision'))navigate();else render();});
     window.ResidentReports={render,cancel:()=>request?.abort()};
 })();

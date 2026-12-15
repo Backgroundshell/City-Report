@@ -110,5 +110,44 @@ class ResidentReportTests(unittest.TestCase):
         self.assertEqual(self.request('GET','/api/reports/1/thumbnail',cookie=self.resident)[0],404)
         self.assertEqual(app.rows('SELECT photo_data FROM reports WHERE id=1')[0]['photo_data'],'data:image/svg+xml;base64,cHJpdmF0ZQ==')
 
+    def test_pagination_bound_keeps_new_insertions_out_of_existing_pages(self):
+        with closing(app.db()) as connection,connection:
+            for index in range(60):
+                connection.execute("INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at) VALUES(2,1,?,'Body','Address','Nowe',?,?)",(f'Bounded {index}',app.now(),app.now()))
+        first=self.listing()
+        with closing(app.db()) as connection,connection:
+            added=connection.execute("INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at) VALUES(2,1,'New arrival','Body','Address','Nowe',?,?)",(app.now(),app.now())).lastrowid
+        second=self.listing(page=2,until=first['until'])
+        ids=[item['id'] for data in (first,second) for item in data['reports']]
+        self.assertEqual(len(ids),len(set(ids)));self.assertEqual(len(ids),first['total'])
+        self.assertNotIn(added,ids);self.assertNotIn(self.private_id,ids)
+        self.assertEqual(self.request('POST','/api/reports/1/status',{'status':'resolved'},self.admin)[0],200)
+        changed=self.request('GET',f"/api/reports?page=2&until={first['until']}&revision={first['revision']}",cookie=self.resident)
+        self.assertEqual(changed[0],409)
+
+    def test_admin_overview_and_search_are_bounded_and_summary_remains_global(self):
+        with closing(app.db()) as connection,connection:
+            for index in range(161):
+                connection.execute("INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at) VALUES(2,1,?,?,'Address','Nowe',?,?)",(f'Budget {index}','x'*6000,app.now(),app.now()))
+        data=self.request('GET','/api/overview',cookie=self.admin)[2]
+        self.assertEqual(len(data['reports']),50)
+        self.assertGreater(data['metrics']['reports'],50)
+        self.assertEqual(len(data['admin_summary']['latest']),5)
+        self.assertTrue(all(len(item['description'])<=320 for item in data['reports']))
+        self.assertNotIn('photo_data',json.dumps(data))
+        search=self.request('GET','/api/reports/search?q=Budget',cookie=self.admin)[2]
+        self.assertEqual(len(search['reports']),8)
+        private=self.request('GET','/api/reports/search?q=Private',cookie=self.resident)[2]
+        self.assertEqual(private['reports'],[])
+        with patch.object(app,'gemini_chat',return_value='Synthetic bounded answer') as provider:
+            response=self.request('POST','/api/ai/chat',{'message':'Summarise reports'},self.admin)
+        self.assertEqual(response[0],200)
+        self.assertEqual(response[2]['report_count'],100)
+        self.assertTrue(response[2]['context_limited'])
+        with patch.object(app,'gemini_chat',return_value='Synthetic focused answer') as provider:
+            response=self.request('POST','/api/ai/chat',{'message':'Explain report #1'},self.admin)
+        snapshot=json.loads(provider.call_args.args[0][1]['content'].split('\n',1)[1])
+        self.assertIn(1,[item['id'] for item in snapshot['reports']])
+
 
 if __name__=='__main__':unittest.main()
