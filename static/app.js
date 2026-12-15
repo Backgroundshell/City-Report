@@ -624,6 +624,12 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     const description = $('#description');
     const describe = $('#describe');
     const photoFeedback = $('#photo-ai-feedback');
+    function photoError(message) {
+        photoFeedback.textContent = message;
+        photoFeedback.classList.add('form-error');
+        photoFeedback.setAttribute('role', 'alert');
+        photoFeedback.scrollIntoView({block:'nearest'});
+    }
     const submit = form.querySelector('button.submit');
     const photoData = form.elements.photo_data;
     const photoName = form.elements.photo_name;
@@ -652,6 +658,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     };
     photo.onchange = () => {
         photoFeedback.textContent = '';
+        photoFeedback.classList.remove('form-error');
+        photoFeedback.setAttribute('role', 'status');
         const file = photo.files[0];
         photoData.value = '';
         photoName.value = '';
@@ -663,7 +671,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         if (!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024) {
             reading = false;
             photo.value = '';
-            photoFeedback.textContent = I18n.t("resident.choose_jpeg_png_webp_or_gif_up_to_8_mb");
+            photoError(I18n.t("resident.choose_jpeg_png_webp_or_gif_up_to_8_mb"));
             updateButtons();
             return;
         }
@@ -676,7 +684,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
                 photoName.value = file.name;
                 photoPreviewImage.src = reader.result;
                 photoPreview.hidden = false;
-            } else toast(I18n.t("resident.could_not_load_the_photo"));
+            } else photoError(I18n.t("resident.could_not_load_the_photo"));
             updateButtons();
         };
         reader.readAsDataURL(file);
@@ -685,6 +693,8 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         const image = photoData.value;
         if (!image) { photoFeedback.textContent = I18n.t("resident.choose_a_photo_first"); return; }
         generating = true;
+        photoFeedback.classList.remove('form-error');
+        photoFeedback.setAttribute('role', 'status');
         updateButtons();
         describe.textContent = I18n.t("resident.ai_is_analysing_the_photo");
         photoFeedback.textContent = I18n.t("resident.analysing_the_photo_keep_this_form_open");
@@ -694,7 +704,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
             const result = await response.json();
             if (!modal.open || !description.isConnected || photoData.value !== image) return;
             if (!response.ok) {
-                photoFeedback.textContent = result.error || I18n.t("resident.could_not_analyse_the_photo");
+                photoError(result.error || I18n.t("resident.could_not_analyse_the_photo"));
                 return;
             }
             if (description.value !== originalText) {
@@ -707,7 +717,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
             photoFeedback.textContent = I18n.t("resident.description_ready_review_and_edit_it_before_submitting");
             toast(I18n.t("resident.suggestion_ready_you_can_edit_it_now"));
         } catch {
-            photoFeedback.textContent = I18n.t("resident.could_not_get_an_ai_suggestion_try_again");
+            photoError(I18n.t("resident.could_not_get_an_ai_suggestion_try_again"));
         } finally {
             generating = false;
             describe.textContent = I18n.t("resident.suggest_a_photo_description");
@@ -727,7 +737,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
                 ? (data.description.trim() === suggestion ? 'ai' : 'ai_edited') : 'manual';
             const response = await api('/api/reports', data);
             const result = await response.json();
-            if (!response.ok) return toast(result.error);
+            if (!response.ok) return photoError(result.error || I18n.t('resident.could_not_submit_the_report_try_again'));
             if (description.isConnected && modal.open) modal.close();
             toast(I18n.t("resident.report_saved"));
             await load();

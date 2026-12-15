@@ -1129,6 +1129,21 @@ class InterfaceChecks(unittest.TestCase):
                 self.assertGreater(page.locator("#detail-image").evaluate("(image) => image.naturalWidth"), 0)
                 self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
 
+    def test_report_submission_error_remains_visible(self):
+        page = self.login(role="resident", width=390)
+        page.locator("#my-report-button").click()
+        page.locator('input[name="title"]').fill("Submission error fixture")
+        page.locator("#description").fill("Preserve this report draft")
+        page.locator("#location-map").click(position={"x":100,"y":100})
+        expect(page.locator('#location-address')).to_have_value(re.compile('.+'))
+        page.route("**/api/reports", lambda route: route.fulfill(
+            status=400, content_type="application/json", body='{"error":"Submission rejected fixture"}'))
+        page.locator("#modal .submit").click()
+        expect(page.locator("#photo-ai-feedback")).to_have_text("Submission rejected fixture")
+        expect(page.locator("#photo-ai-feedback")).to_have_attribute("role", "alert")
+        expect(page.locator("#modal")).to_be_visible()
+        expect(page.locator("#description")).to_have_value("Preserve this report draft")
+
     def test_failed_photo_analysis_keeps_draft_and_displays_error(self):
         page = self.login(role="resident", width=390)
         page.locator("#my-report-button").click()

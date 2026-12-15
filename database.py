@@ -50,7 +50,11 @@ class Connection:
                 (pragma[1],),
             )
         if query.strip() == "BEGIN IMMEDIATE":
-            query = "BEGIN"
+            # psycopg starts a transaction before executing the first statement.
+            # Sending BEGIN here starts it twice and PostgreSQL emits a warning
+            # on every mail-worker poll. The caller's following UPDATE obtains
+            # the row lock; this read only establishes the transaction boundary.
+            query = "SELECT 1 WHERE FALSE"
         returning = bool(re.match(
             r"\s*INSERT INTO (users|categories|reports|audit_log|city_cases|city_messages|report_events)\b",
             query, re.IGNORECASE,
