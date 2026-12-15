@@ -19,9 +19,10 @@
     function create(parent,report,draft,signal) {
         parent.hidden=false;parent.className='attachment-controls';draft.files ||= [];
         const urls=new Set();let busy=false;
-        const input=node('input');input.type='file';input.multiple=true;input.accept=Object.keys(formats).map(x=>'.'+x).join(',');input.setAttribute('aria-label',t('choose'));
+        const input=node('input');input.type='file';input.multiple=true;input.className='sr-only';input.tabIndex=-1;input.accept=Object.keys(formats).map(x=>'.'+x).join(',');input.setAttribute('aria-label',t('choose'));
+        const choose=node('button',t('choose'));choose.type='button';choose.className='ghost';choose.onclick=()=>input.click();
         const help=node('p',t('limits'));const feedback=node('p');feedback.setAttribute('role','status');
-        const list=node('ul');parent.append(input,help,list,feedback);
+        const list=node('ul');parent.append(input,choose,help,list,feedback);
         PhotoCapture.button(parent,input,signal);
         function urlFor(entry){const url=URL.createObjectURL(entry.file);urls.add(url);return url;}
         function cancel(entry){entry.xhr?.abort();}

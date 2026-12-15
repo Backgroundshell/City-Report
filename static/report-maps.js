@@ -35,7 +35,7 @@ function createReportIcon(status, count = 1) {
 function createReportMap(container, tileError, options = {}) {
     container.classList.add('report-map');
     const map = L.map(container, {...options, zoomControl: false});
-    L.control.zoom({position: 'bottomright', zoomInTitle: 'Przybliż', zoomOutTitle: 'Oddal'}).addTo(map);
+    L.control.zoom({position: 'bottomright', zoomInTitle: CityReportI18n.t('resident.zoom_in'), zoomOutTitle: CityReportI18n.t('resident.zoom_out')}).addTo(map);
     L.control.scale({position: 'bottomleft', imperial: false, maxWidth: 100}).addTo(map);
     function resizePopup(popup) {
         const size = map.getSize();
@@ -83,25 +83,25 @@ window.addEventListener('hashchange', () => {
 
 function openReportLocation(report) {
     if (!hasReportPoint(report) || reportLocationDialog.open) return;
-    document.querySelector('#report-location-title').textContent = 'Mapa zgłoszenia #' + report.id;
-    document.querySelector('#report-location-address').textContent = report.address || 'Brak adresu.';
+    document.querySelector('#report-location-title').textContent = CityReportI18n.t('resident.map_number',{id:report.id});
+    document.querySelector('#report-location-address').textContent = report.address || CityReportI18n.t('resident.no_address_provided');
     const error = document.querySelector('#report-location-error');
     error.hidden = true;
     reportLocationDialog.showModal();
     // A dialog can close mid-zoom, so avoid transitions that outlive its map.
     const map = createReportMap(document.querySelector('#report-location-map'), error, {zoomAnimation: false})
         .setView([report.latitude, report.longitude], 17);
-    const title = report.title || 'Zgłoszenie #' + report.id;
+    const title = report.title || CityReportI18n.t('resident.report_number',{id:report.id});
     const marker = L.marker([report.latitude, report.longitude], {
         icon: createReportIcon(report.status), title, alt: title,
     });
-    marker.on('add', () => marker.getElement().setAttribute('aria-label', title + ' · ' + report.status));
+    marker.on('add', () => marker.getElement().setAttribute('aria-label', title + ' · ' + statusText(report)));
     marker.addTo(map);
     const popup = document.createElement('div');
     const heading = document.createElement('strong');
     heading.textContent = title;
     const address = document.createElement('p');
-    address.textContent = report.address || 'Brak adresu.';
+    address.textContent = report.address || CityReportI18n.t('resident.no_address_provided');
     popup.append(heading, address);
     marker.bindPopup(popup);
     reportLocationDialog.addEventListener('close', () => map.remove(), {once: true});

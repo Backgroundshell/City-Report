@@ -1,6 +1,6 @@
 function createLocationPicker(modal, setAddressBusy) {
     const address = modal.querySelector('#location-address');
-    const searchHint = address.placeholder;
+    const searchHint = () => CityReportI18n.t('resident.e_g_d_uga_7_krak_w');
     const search = modal.querySelector('#location-search');
     const gps = modal.querySelector('#location-gps');
     const results = modal.querySelector('#location-results');
@@ -15,7 +15,7 @@ function createLocationPicker(modal, setAddressBusy) {
 
     function resetSelection() {
         pending?.abort();
-        address.placeholder = searchHint;
+        address.placeholder = searchHint();
         setAddressBusy(false);
         pending = new AbortController();
         results.replaceChildren();
@@ -24,13 +24,13 @@ function createLocationPicker(modal, setAddressBusy) {
         selected = null;
         search.disabled = !address.value.trim();
         gps.disabled = false;
-        status.textContent = '';
+        status.textContent = '';delete status.dataset.i18n;delete status.dataset.i18nParams;
         return pending.signal;
     }
 
     function placeMarker(latlng, label, center) {
         selected = {latitude: latlng.lat, longitude: latlng.lng, address: label};
-        marker = L.marker(latlng, {icon: createReportIcon(), alt: 'Miejsce zgłoszenia', keyboard: false}).addTo(map);
+        marker = L.marker(latlng, {icon: createReportIcon(), alt: CityReportI18n.t("resident.report_location"), keyboard: false}).addTo(map);
         if (center) map.setView(latlng, Math.max(map.getZoom(), 17), {animate: false});
     }
 
@@ -44,30 +44,30 @@ function createLocationPicker(modal, setAddressBusy) {
         address.value = '';
         const signal = resetSelection();
         placeMarker(latlng, label, center);
-        address.placeholder = 'Ustalanie adresu…';
-        status.textContent = 'Ustalanie adresu zaznaczonego punktu…';
+        address.placeholder = CityReportI18n.t("resident.finding_address");
+        CityReportI18n.text(status,"resident.finding_the_selected_point_s_address");
         setAddressBusy(true);
         try {
             const places = await lookup('reverse', selected, signal);
             if (signal.aborted) return;
             if (!places.length) {
-                address.placeholder = 'Brak adresu w pobliżu punktu';
-                status.textContent = 'Brak adresu w pobliżu. Możesz wysłać zgłoszenie z zaznaczonym punktem.';
+                address.placeholder = CityReportI18n.t("resident.no_address_near_this_point");
+                CityReportI18n.text(status,"resident.no_nearby_address_you_can_submit_the_selected_point");
                 return;
             }
             const nearest = places[0].address;
             address.value = nearest;
-            address.placeholder = searchHint;
+            address.placeholder = searchHint();
             selected.address = nearest;
             search.disabled = false;
             const popup = document.createElement('span');
             popup.textContent = nearest;
             marker.bindPopup(popup).openPopup();
-            status.textContent = 'Najbliższy adres – ' + nearest;
+            CityReportI18n.text(status,'resident.nearest_address_value',{address:nearest});
         } catch {
             if (!signal.aborted) {
-                address.placeholder = 'Nie udało się pobrać adresu';
-                status.textContent = 'Nie udało się pobrać adresu. Możesz wysłać zgłoszenie z zaznaczonym punktem.';
+                address.placeholder = CityReportI18n.t("resident.could_not_find_the_address");
+                CityReportI18n.text(status,"resident.could_not_find_the_address_you_can_submit_the_selected_point");
             }
         } finally {
             if (!signal.aborted) setAddressBusy(false);
@@ -78,7 +78,7 @@ function createLocationPicker(modal, setAddressBusy) {
         address.value = place.address;
         resetSelection();
         placeMarker(L.latLng(place.latitude, place.longitude), place.address, true);
-        status.textContent = 'Zaznaczono na mapie – ' + place.address;
+        CityReportI18n.text(status,'resident.selected_address_value',{address:place.address});
     }
 
     async function searchAddress() {
@@ -86,7 +86,7 @@ function createLocationPicker(modal, setAddressBusy) {
         if (!query || search.disabled) return;
         const signal = resetSelection();
         search.disabled = true;
-        status.textContent = 'Wyszukiwanie adresu…';
+        CityReportI18n.text(status,"resident.searching_for_an_address");
         const center = map.getCenter().wrap();
         try {
             const places = await lookup('search', {query, latitude: center.lat, longitude: center.lng}, signal);
@@ -95,7 +95,7 @@ function createLocationPicker(modal, setAddressBusy) {
                 selectAddress(places[0]);
                 return;
             }
-            status.textContent = places.length ? 'Wybierz adres z listy.' : 'Nie znaleziono adresu. Dopisz miejscowość lub wskaż punkt na mapie.';
+            status.textContent = places.length ? CityReportI18n.t("resident.choose_an_address_from_the_list") : CityReportI18n.t("resident.address_not_found_add_the_town_or_select_a_point_on_the_map");
             for (const place of places) {
                 const button = document.createElement('button');
                 button.type = 'button';
@@ -105,7 +105,7 @@ function createLocationPicker(modal, setAddressBusy) {
             }
             results.firstElementChild?.focus();
         } catch {
-            if (!signal.aborted) status.textContent = 'Nie udało się wyszukać adresu. Spróbuj ponownie, wskaż punkt na mapie lub użyj GPS.';
+            if (!signal.aborted) CityReportI18n.text(status,"resident.could_not_search_for_an_address_try_again_select_a_map_point_or_use_gps");
         } finally {
             if (!signal.aborted) search.disabled = false;
         }
@@ -120,30 +120,30 @@ function createLocationPicker(modal, setAddressBusy) {
             searchAddress();
         }
     };
-    map.on('click', event => selectPoint(event.latlng.wrap(), 'Punkt wskazany na mapie', false));
+    map.on('click', event => selectPoint(event.latlng.wrap(), CityReportI18n.t("resident.selected_map_point"), false));
     container.addEventListener('keydown', event => {
         if (event.target === container && event.key === 'Enter') {
             event.preventDefault();
-            selectPoint(map.getCenter().wrap(), 'Punkt wskazany na mapie', false);
+            selectPoint(map.getCenter().wrap(), CityReportI18n.t("resident.selected_map_point"), false);
         }
     });
     gps.onclick = () => {
         const signal = resetSelection();
         if (!window.isSecureContext || !navigator.geolocation) {
-            status.textContent = 'GPS jest niedostępny. Wyszukaj adres lub wskaż punkt na mapie.';
+            CityReportI18n.text(status,"resident.gps_unavailable_search_for_an_address_or_select_a_map_point");
             return;
         }
         gps.disabled = true;
-        status.textContent = 'Ustalanie lokalizacji urządzenia…';
+        CityReportI18n.text(status,"resident.finding_device_location");
         navigator.geolocation.getCurrentPosition(position => {
             if (signal.aborted) return;
             const coords = position.coords;
-            selectPoint(L.latLng(coords.latitude, coords.longitude), 'Lokalizacja GPS', true);
+            selectPoint(L.latLng(coords.latitude, coords.longitude), CityReportI18n.t("resident.gps_location"), true);
         }, error => {
             if (signal.aborted) return;
             gps.disabled = false;
-            const reason = error.code === 1 ? 'Brak zgody na lokalizację.' : 'Nie udało się ustalić lokalizacji.';
-            status.textContent = reason + ' Wyszukaj adres lub wskaż punkt na mapie.';
+            const reason = error.code === 1 ? CityReportI18n.t("resident.location_permission_denied") : CityReportI18n.t("resident.could_not_find_your_location");
+            status.textContent = reason + CityReportI18n.t("resident.search_for_an_address_or_select_a_map_point");
         }, {enableHighAccuracy: true, timeout: 12000, maximumAge: 0});
     };
     modal.addEventListener('close', () => {
@@ -154,7 +154,7 @@ function createLocationPicker(modal, setAddressBusy) {
     return {
         selectedLocation() {
             if (!selected) {
-                status.textContent = 'Wybierz adres z wyszukiwarki, wskaż punkt na mapie lub użyj GPS.';
+                CityReportI18n.text(status,"resident.choose_a_search_result_select_a_map_point_or_use_gps");
                 (results.firstElementChild || address).focus();
             }
             return selected;

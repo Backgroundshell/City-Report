@@ -14,8 +14,8 @@ function postLoginRoute() {
 function setPasswordVisibility(button, visible) {
   const field = document.getElementById(button.getAttribute('aria-controls'));
   field.type = visible ? 'text' : 'password';
-  button.textContent = visible ? 'Ukryj' : 'Pokaż';
-  button.setAttribute('aria-label', (visible ? 'Ukryj ' : 'Pokaż ') + (button.dataset.passwordLabel || 'hasło'));
+  button.textContent = visible ? I18n.t("resident.hide") : I18n.t("resident.show");
+  button.setAttribute('aria-label', (visible ? I18n.t("resident.hide_prefix") : I18n.t("resident.show_prefix")) + I18n.t(button.dataset.passwordLabel ? 'resident.repeated_password' : 'resident.password_noun'));
   button.setAttribute('aria-pressed', String(visible));
 }
 passwordToggles.forEach(button => {
@@ -30,7 +30,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   error.hidden = true;
   submit.disabled = true;
-  submit.textContent = 'Logowanie…';
+  submit.textContent = I18n.t("resident.signing_in");
   form.setAttribute('aria-busy', 'true');
   setAuthBusy(true);
   try {
@@ -40,16 +40,17 @@ form.addEventListener('submit', async event => {
       body: JSON.stringify({ email: form.elements.email.value.trim(), password: password.value })
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Nie udało się zalogować. Spróbuj ponownie.');
+    if (!response.ok) throw Object.assign(new Error(result.error || I18n.t("resident.could_not_sign_in_try_again")), {translationKey:result.error_code});
     await I18n.syncUser(result.user);
     const report = postLoginRoute();
     window.location.replace('/' + report);
   } catch (failure) {
-    error.textContent = failure instanceof TypeError ? 'Nie można połączyć się z serwerem. Spróbuj ponownie.' : failure.message;
+    error.textContent = failure instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_server_try_again") : failure.message;
+    error.dataset.i18n = failure instanceof TypeError ? 'resident.cannot_connect_to_the_server_try_again' : failure.translationKey || 'resident.could_not_sign_in_try_again';
     error.hidden = false;
   } finally {
     submit.disabled = false;
-    submit.innerHTML = 'Zaloguj się <span aria-hidden="true">→</span>';
+    restoreSubmit(submit, 'resident.sign_in');
     form.removeAttribute('aria-busy');
     setAuthBusy(false);
   }
@@ -71,13 +72,7 @@ function setAuthMode(registering) {
   creatingAccount = registering;
   form.hidden = creatingAccount;
   registration.hidden = !creatingAccount;
-  document.querySelector('#login-title').textContent = creatingAccount ? 'Utwórz konto mieszkańca' : 'Zaloguj się do CityReport';
-  document.querySelector('.signin-heading p').textContent = creatingAccount
-    ? 'Zgłaszaj problemy w swojej okolicy i śledź postępy spraw.'
-    : 'Twoje zgłoszenia i sprawy miasta w jednym miejscu.';
-  document.title = (creatingAccount ? 'Utwórz konto' : 'Zaloguj się') + ' — CityReport';
-  document.querySelector('#auth-switch-description').textContent = creatingAccount ? 'Masz już konto?' : 'Nie masz jeszcze konta?';
-  switchButton.textContent = creatingAccount ? 'Zaloguj się' : 'Utwórz konto';
+  refreshAuthLabels();
   error.hidden = registerError.hidden = true;
   registrationFeedback.hidden = true;
   password.value = registration.elements.password.value = registration.elements.confirm.value = '';
@@ -86,12 +81,30 @@ function setAuthMode(registering) {
   checkPasswordRequirements();
   (creatingAccount ? registration.elements.name : form.elements.email).focus();
 }
+function restoreSubmit(button, key) {
+  button.textContent = I18n.t(key) + ' ';
+  const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');arrow.textContent='→';button.append(arrow);
+}
+function refreshAuthLabels() {
+  document.querySelector('#login-title').textContent = creatingAccount ? I18n.t("resident.create_a_resident_account") : I18n.t("resident.sign_in_to_cityreport");
+  document.querySelector('.signin-heading p').textContent = creatingAccount
+    ? I18n.t("resident.report_problems_nearby_and_follow_their_progress")
+    : I18n.t("resident.your_reports_and_city_matters_in_one_place");
+  document.title = (creatingAccount ? I18n.t("resident.create_account") : I18n.t("resident.sign_in")) + ' — CityReport';
+  document.querySelector('#auth-switch-description').textContent = creatingAccount ? I18n.t("resident.already_have_an_account") : I18n.t("resident.new_to_cityreport");
+  switchButton.textContent = creatingAccount ? I18n.t("resident.sign_in") : I18n.t("resident.create_account");
+  passwordToggles.forEach(button => setPasswordVisibility(button, document.getElementById(button.getAttribute('aria-controls')).type === 'text'));
+  if (!submit.disabled) restoreSubmit(submit,'resident.sign_in');
+  if (!registerSubmit.disabled) restoreSubmit(registerSubmit,'resident.create_account');
+  checkPasswordRequirements();
+  checkConfirmation();
+}
 switchButton.addEventListener('click', () => setAuthMode(!creatingAccount));
 
 function checkConfirmation() {
   registration.elements.confirm.setCustomValidity(
     registration.elements.confirm.value && registration.elements.confirm.value !== registration.elements.password.value
-      ? 'Hasła muszą być takie same.' : ''
+      ? I18n.t("resident.passwords_must_match") : ''
   );
 }
 function checkPasswordRequirements() {
@@ -107,11 +120,11 @@ function checkPasswordRequirements() {
   document.querySelectorAll('[data-password-rule]').forEach(item => {
     const met = rules[item.dataset.passwordRule];
     item.classList.toggle('met', met);
-    item.setAttribute('aria-label', (met ? 'Spełnione: ' : 'Wymagane: ') + item.textContent);
+    item.setAttribute('aria-label', (met ? I18n.t("resident.met") : I18n.t("resident.required")) + item.textContent);
   });
   registration.elements.password.setCustomValidity(
     value && !Object.values(rules).every(Boolean)
-      ? 'Hasło musi mieć 8–128 znaków, małą i wielką literę, cyfrę oraz znak specjalny (np. %, @ lub !).' : ''
+      ? I18n.t("resident.use_8_128_characters_an_uppercase_and_lowercase_letter_a_number_and_a_special_charact") : ''
   );
 }
 registration.addEventListener('input', () => {
@@ -126,7 +139,7 @@ registration.addEventListener('submit', async event => {
   if (!registration.reportValidity()) return;
   registerError.hidden = true;
   registerSubmit.disabled = true;
-  registerSubmit.textContent = 'Tworzenie konta…';
+  registerSubmit.textContent = I18n.t("resident.creating_account");
   registration.setAttribute('aria-busy', 'true');
   setAuthBusy(true);
   try {
@@ -141,19 +154,23 @@ registration.addEventListener('submit', async event => {
       }),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Nie udało się utworzyć konta. Spróbuj ponownie.');
+    if (!response.ok) throw Object.assign(new Error(result.error || I18n.t("resident.could_not_create_an_account_try_again")), {translationKey:result.error_code});
     const email = registration.elements.email.value.trim();
     setAuthMode(false);
     form.elements.email.value = email;
-    registrationFeedback.textContent = result.message || 'Możesz teraz spróbować się zalogować.';
+    registrationFeedback.textContent = result.message || I18n.t("resident.you_can_now_try_signing_in");
+    registrationFeedback.dataset.i18n = 'resident.registration_confirmation';
     registrationFeedback.hidden = false;
   } catch (failure) {
-    registerError.textContent = failure instanceof TypeError ? 'Nie można połączyć się z serwerem. Spróbuj ponownie.' : failure.message;
+    registerError.textContent = failure instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_server_try_again") : failure.message;
+    registerError.dataset.i18n = failure instanceof TypeError ? 'resident.cannot_connect_to_the_server_try_again' : failure.translationKey || 'resident.could_not_create_an_account_try_again';
     registerError.hidden = false;
   } finally {
     registerSubmit.disabled = false;
-    registerSubmit.innerHTML = 'Utwórz konto <span aria-hidden="true">→</span>';
+    restoreSubmit(registerSubmit,'resident.create_account');
     registration.removeAttribute('aria-busy');
     setAuthBusy(false);
   }
 });
+I18n.ready.then(refreshAuthLabels);
+document.addEventListener('cityreport:languagechange', refreshAuthLabels);

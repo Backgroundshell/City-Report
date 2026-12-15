@@ -62,4 +62,14 @@ Use an isolated synthetic Docker stack for integration checks. Tests cover catal
 parity, plurals, safe interpolation, migration preservation, compatible writers,
 authorization, rollback, two sessions/devices, login/logout/refresh, browser
 language independence, visible save failures and unsent drafts. Full screen
-translations are implemented in the resident/administrator translation issues.
+resident/authentication translations are covered by the three-language browser
+matrix; full administrator translations remain separate work.
+
+Controlled API errors include a stable `error_code` and optional `error_params`;
+the existing `error` field contains localized plain text. Registration retains
+its neutral `{message}` response in the selected language. Legacy exceptions are
+mapped at the response boundary, so stored report bodies and messages are never
+searched or translated. Resident photo-provider failures omit configuration
+details. Browser bindings use `textContent` and plain attributes, including
+labels, placeholders and image alternatives; dynamically inserted forms call
+`CityReportI18n.render(root)`. Translation text is never trusted HTML.

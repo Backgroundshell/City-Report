@@ -3,6 +3,7 @@ from copy import deepcopy
 from contextlib import closing
 import http.client
 import json
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -18,6 +19,17 @@ import app
 
 
 class CatalogTests(unittest.TestCase):
+    def test_literal_frontend_bindings_and_api_error_keys_exist(self):
+        root=Path(__file__).resolve().parents[1]
+        keys=set(language.catalog('pl'))
+        references=set(language.API_MESSAGE_KEYS.values())
+        for path in (root/'static').iterdir():
+            if path.suffix not in ('.js','.html'): continue
+            source=path.read_text(encoding='utf-8')
+            references.update(re.findall(r'''data-i18n(?:-(?:placeholder|label|title|alt))?=["']([^"']+)["']''',source))
+            references.update(re.findall(r'''(?:I18n|CityReportI18n)\.t\(["']([^"']+)["']\s*[,)]''',source))
+        self.assertEqual(sorted(references-keys),[])
+
     def test_all_catalogs_have_matching_keys_placeholders_and_plural_forms(self):
         self.assertTrue(language.validate_catalogs())
         self.assertEqual(language.locale(None), 'pl')
@@ -158,6 +170,25 @@ class LocaleAPITests(unittest.TestCase):
         self.assertNotIn('not stored',json.dumps(event))
         self.assertEqual(self.request('POST','/api/preferences/language',{'locale':'en'},self.resident)[0],200)
         self.assertEqual(len(app.rows("SELECT id FROM audit_log WHERE event_code='account.language_changed'")),1)
+
+    def test_auth_validation_and_private_provider_errors_use_stable_localized_keys(self):
+        for code in ('pl','en','uk'):
+            with self.subTest(locale=code):
+                failed=self.request('POST','/api/login',{'email':'invalid@example.invalid','password':'wrong'},language_code=code)
+                self.assertEqual(failed[0],401)
+                data=failed[2];self.assertEqual(data['error'],language.translate(data['error_code'],code))
+                self.assertEqual(data['error_code'],'resident.invalid_email_address_or_password')
+                invalid=self.request('POST','/api/reports',{'title':'','address':'Test','category_id':1},self.resident,code)
+                self.assertEqual(invalid[0],400)
+                self.assertEqual(invalid[2]['error_code'],'validation.text_length')
+                self.assertEqual(invalid[2]['error_params'],{'field':language.translate('validation.title',code),'min':1,'max':160})
+                with patch.object(app,'describe_photo',side_effect=RuntimeError('Private GEMINI_API_KEY configuration')):
+                    result=self.request('POST','/api/ai/describe',{'image_data':auth_fixtures.PHOTO_FIXTURE},self.resident,code)
+                self.assertEqual(result[0],503)
+                self.assertEqual(result[2]['error_code'],'photo.unavailable')
+                self.assertEqual(result[2]['error'],language.translate('photo.unavailable',code))
+                self.assertNotIn('GEMINI_API_KEY',result[2]['error'])
+                self.assertEqual(self.request('GET','/api/session',cookie=self.resident)[2]['user']['role'],'Mieszkaniec')
 
     def test_second_authenticated_session_and_restart_retain_account_language(self):
         self.assertEqual(self.request('POST','/api/preferences/language',{'locale':'uk'},self.resident)[0],200)

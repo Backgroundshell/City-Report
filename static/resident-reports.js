@@ -22,14 +22,14 @@
         form.elements.status.value=query.get('status') || 'all';
         form.elements.sort.value=query.get('sort') || 'created';
         form.elements.unread.checked=query.get('unread')==='1';
-        feedback.textContent='Wczytywanie zgłoszeń…';results.replaceChildren();pagination.replaceChildren();retry.hidden=true;
+        feedback.textContent=CityReportI18n.t("resident.loading_reports");results.replaceChildren();pagination.replaceChildren();retry.hidden=true;
         results.setAttribute('aria-busy','true');
         try {
             const response=await fetch('/api/reports?'+query,{signal,headers:CityReportI18n.headers()});
             if(response.status===401){location.replace('/login'+location.hash);return;}
             if(!response.ok)throw new Error();
             const data=await response.json();if(signal.aborted)return;
-            feedback.textContent=data.total ? CityReportI18n.t('reports.count',{},data.total) : 'Brak zgłoszeń spełniających wybrane kryteria.';
+            feedback.textContent=data.total ? CityReportI18n.t('reports.count',{},data.total) : CityReportI18n.t("resident.no_reports_match_your_filters");
             for(const report of data.reports) {
                 const template=document.createElement('template');template.innerHTML=card(report);
                 const item=template.content.firstElementChild;
@@ -40,21 +40,21 @@
                     image.addEventListener('error',()=>image.remove());item.prepend(image);
                 }
                 const activity=document.createElement('time');activity.dateTime=report.latest_activity;
-                activity.textContent='Ostatnia aktywność: '+CityReportI18n.date(report.latest_activity,{dateStyle:'short',timeStyle:'short'});
+                activity.textContent=CityReportI18n.t("resident.latest_activity_509551")+CityReportI18n.date(report.latest_activity,{dateStyle:'short',timeStyle:'short'});
                 const unread=document.createElement('span');unread.className='report-unread';unread.dataset.reportId=report.id;unread.hidden=true;
                 unread.hidden=!report.unread_count;
                 unread.textContent='✉ '+CityReportI18n.t('unread.count',{},report.unread_count||0)+(report.unread_attachments?' · 📎':'');
                 item.classList.toggle('has-unread',!!report.unread_count);
                 if(report.unread_count)item.querySelector('.report-card-link').href='#/reports/'+report.id+'/history';
-                const history=document.createElement('a');history.className='report-history-link';history.href='#/reports/'+report.id+'/history';history.textContent='Historia zgłoszenia';
+                const history=document.createElement('a');history.className='report-history-link';history.href='#/reports/'+report.id+'/history';history.textContent=CityReportI18n.t("resident.report_history");
                 item.append(activity,unread,history);results.append(item);
             }
-            for(const [label,page,disabled] of [['Poprzednia',data.page-1,data.page===1],['Następna',data.page+1,!data.has_more]]) {
+            for(const [label,page,disabled] of [[CityReportI18n.t("resident.previous"),data.page-1,data.page===1],[CityReportI18n.t("resident.next"),data.page+1,!data.has_more]]) {
                 const button=document.createElement('button');button.type='button';button.className='ghost';button.textContent=label;button.disabled=disabled;
                 button.addEventListener('click',()=>navigate(page));pagination.append(button);
             }
         } catch(error) {
-            if(!signal.aborted){feedback.textContent='Nie udało się wczytać zgłoszeń. Spróbuj ponownie.';retry.hidden=false;}
+            if(!signal.aborted){feedback.textContent=CityReportI18n.t("resident.could_not_load_reports_try_again");retry.hidden=false;}
         } finally { if(!signal.aborted)results.setAttribute('aria-busy','false'); }
     }
     retry.addEventListener('click',render);

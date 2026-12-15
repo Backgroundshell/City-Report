@@ -8,16 +8,16 @@
         'admin-reports': 'Przeglądaj zgłoszenia, filtruj sprawy i aktualizuj statusy oraz priorytety.',
         'admin-map': 'Sprawdź lokalizacje zgłoszeń i rozmieszczenie problemów w mieście.',
         'admin-audit': 'Przeglądaj historię działań i zmian w systemie.',
-        home: 'Sprawdź postępy swoich spraw i pomóż zadbać o okolicę.',
-        'resident-reports': 'Przeglądaj własne zgłoszenia, filtruj sprawy i sprawdzaj historię.',
+        home: 'resident.follow_your_reports_and_help_improve_your_neighbourhood',
+        'resident-reports': 'resident.browse_your_reports_filter_results_and_view_their_history',
         city: 'Korespondencja, ustalenia i postępy prac służb miejskich.',
         ai: 'Pytaj o zgłoszenia, analizuj podobne problemy i ustalaj priorytety.',
-        detail: 'Szczegóły sprawy, lokalizacja i aktualny stan zgłoszenia.',
+        detail: 'resident.report_details_location_and_current_status',
     };
 
     function updateHeading() {
         const page = document.body.dataset.view || (snapshot?.user.role === 'Administrator' ? 'admin' : 'home');
-        document.querySelector('#page-description').textContent = descriptions[page];
+        document.querySelector('#page-description').textContent = (descriptions[page].startsWith('resident.')?CityReportI18n.t(descriptions[page]):descriptions[page]);
         document.querySelector('#workspace-date').textContent = new Intl.DateTimeFormat(
             CityReportI18n.locales[CityReportI18n.locale()], {day:'numeric', month:'long', year:'numeric'}
         ).format(new Date());

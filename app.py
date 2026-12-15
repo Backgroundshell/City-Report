@@ -640,6 +640,21 @@ class Handler(BaseHTTPRequestHandler):
         return f'cityreport_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}'
 
     def send_json(self,payload,status=200,cookie=None,headers=None):
+        if isinstance(payload,dict) and any(isinstance(payload.get(field),str) for field in ('error','message')):
+            user = self.current_user() if not self.headers.get('X-CityReport-Language') else None
+            language = self.request_locale(user)
+            payload = dict(payload)
+            for field in ('error','message'):
+                if not isinstance(payload.get(field),str): continue
+                private = status>=500 and self.path.split('?')[0] in ('/api/ai/describe','/api/reports')
+                if private:
+                    user = user or self.current_user()
+                    private = not user or user['role']!='Administrator'
+                key,text,params = localization.api_message(payload[field],language,error=field=='error',private=private)
+                payload[field] = text
+                if key and field=='error':
+                    payload['error_code'] = key
+                    if params: payload['error_params'] = params
         body=json.dumps(payload,ensure_ascii=False).encode(); self.send_response(status); self.send_header("Content-Type","application/json; charset=utf-8"); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store")
         if cookie: self.send_header("Set-Cookie",cookie)
         for key,value in (headers or {}).items(): self.send_header(key,str(value))

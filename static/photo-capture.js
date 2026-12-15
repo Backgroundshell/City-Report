@@ -3,14 +3,15 @@
     let active;
     const t=key=>CityReportI18n.t('camera.'+key);
     const node=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
+    const localized=(tag,key)=>{const e=node(tag);CityReportI18n.text(e,'camera.'+key);return e;};
     function open({signal,onConfirm}){
         active?.();
-        const dialog=node('dialog');dialog.className='photo-capture';dialog.setAttribute('aria-label',t('title'));
-        const title=node('h2',t('title')),feedback=node('p'),video=node('video'),image=node('img'),actions=node('div');
+        const dialog=node('dialog');dialog.className='photo-capture';dialog.setAttribute('aria-label',t('title'));dialog.dataset.i18nLabel='camera.title';
+        const title=localized('h2','title'),feedback=node('p'),video=node('video'),image=node('img'),actions=node('div');
         feedback.setAttribute('role','status');video.autoplay=true;video.muted=true;video.playsInline=true;
-        image.hidden=true;image.alt=t('preview');image.style.imageOrientation='from-image';
-        const shutter=node('button',t('take')),retake=node('button',t('retake')),confirm=node('button',t('confirm')),
-            gallery=node('button',t('gallery')),close=node('button',t('close')),input=node('input');
+        image.hidden=true;image.alt=t('preview');image.dataset.i18nAlt='camera.preview';image.style.imageOrientation='from-image';
+        const shutter=localized('button','take'),retake=localized('button','retake'),confirm=localized('button','confirm'),
+            gallery=localized('button','gallery'),close=localized('button','close'),input=node('input');
         for(const button of [shutter,retake,confirm,gallery,close])button.type='button';
         shutter.disabled=true;confirm.disabled=true;retake.hidden=true;
         input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;
@@ -71,12 +72,12 @@
         start();return finish;
     }
     function button(parent,input,signal){
-        const capture=node('button',t('open'));capture.type='button';capture.className='ghost';
+        const capture=localized('button','open');capture.type='button';capture.className='ghost';
         capture.onclick=()=>open({signal,onConfirm(file){const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));}});
-        const gallery=node('button',t('gallery'));gallery.type='button';gallery.className='ghost';gallery.onclick=()=>input.click();
+        const gallery=localized('button','gallery');gallery.type='button';gallery.className='ghost';gallery.onclick=()=>input.click();
         parent.append(capture,gallery);
         if(!input.multiple){
-            const remove=node('button',t('remove'));remove.type='button';remove.className='ghost';remove.disabled=!input.files.length;
+            const remove=localized('button','remove');remove.type='button';remove.className='ghost';remove.disabled=!input.files.length;
             input.addEventListener('change',()=>{remove.disabled=!input.files.length;});
             remove.onclick=()=>{input.value='';input.dispatchEvent(new Event('change',{bubbles:true}));};parent.append(remove);
         }

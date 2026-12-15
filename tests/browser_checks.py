@@ -249,6 +249,86 @@ class InterfaceChecks(unittest.TestCase):
         expect(page.locator('#workspace-date')).to_have_text(expected)
         self.assertEqual(app.rows('SELECT id,title,description,user_id FROM reports ORDER BY id'),before)
 
+    def test_resident_and_auth_locale_matrix(self):
+        for code in ('pl','en','uk'):
+            for width in (320,390,768,1440):
+                with self.subTest(locale=code,width=width):
+                    page=self.open_page(width=width)
+                    page.locator('[data-language-select]').select_option(code)
+                    expect(page.locator('html')).to_have_attribute('lang',code)
+                    page.locator('#auth-switch').click()
+                    page.locator('#register-name').fill('Synthetic draft')
+                    page.locator('#register-password').fill('KeepDraft123!')
+                    page.locator('#toggle-register-password').click()
+                    other='en' if code!='en' else 'uk'
+                    page.locator('[data-language-select]').select_option(other)
+                    expect(page.locator('html')).to_have_attribute('lang',other)
+                    expect(page.locator('#register-password')).to_have_value('KeepDraft123!')
+                    expect(page.locator('#register-password')).to_have_attribute('type','text')
+                    expect(page.locator('#register-name')).to_have_value('Synthetic draft')
+                    page.locator('[data-language-select]').select_option(code)
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    if width==390:
+                        page.locator('#register-email').fill('matrix-'+code+'@example.invalid')
+                        page.locator('#register-confirm').fill('KeepDraft123!')
+                        page.locator('#register-submit').click()
+                        expect(page.locator('#registration-feedback')).to_be_visible()
+                        expect(page.locator('#registration-feedback')).to_have_text(page.evaluate("CityReportI18n.t('resident.registration_confirmation')"))
+                    else:
+                        page.locator('#auth-switch').click()
+                    page.locator('#email').fill('jan@cityreport.local')
+                    page.locator('#password').fill('CityReport123!')
+                    page.locator('#login-submit').click()
+                    expect(page.locator('body')).to_have_attribute('data-view','home')
+                    page.locator('[data-language-select]').select_option(code)
+                    expect(page.locator('body')).to_have_attribute('data-locale',code)
+                    expect(page.locator('#resident-dashboard-feedback')).to_be_empty()
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    page.evaluate("location.hash='/my-reports'")
+                    expect(page.locator('#resident-report-results .report-card').first).to_be_visible()
+                    expected=page.evaluate("CityReportI18n.t('resident.my_reports')")
+                    expect(page.locator('#title')).to_have_text(expected)
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    page.evaluate("location.hash='/reports/1/history'")
+                    expect(page.locator('#detail-body')).to_be_visible()
+                    original=app.rows('SELECT description FROM reports WHERE id=1')[0]['description']
+                    expect(page.locator('#detail-description')).to_have_text(original)
+                    expect(page.locator('#report-history-list li').first).to_be_visible()
+                    self.assertTrue(page.evaluate('''() => {
+                        const edge=document.querySelector('.detail-copy').getBoundingClientRect().right;
+                        return [...document.querySelectorAll('#report-message-form textarea,.attachment-controls p,.attachment-controls button')]
+                            .filter(e=>e.getClientRects().length).every(e=>e.getBoundingClientRect().right<=edge+1);
+                    }'''),'Translated reply controls must fit inside the detail panel')
+                    draft='Original message <b>Текст без перекладу</b> '+code+' '+str(width)
+                    page.locator('#report-message-body').fill(draft)
+                    page.locator('#report-message-send').click()
+                    expect(page.locator('.report-history-body').last).to_have_text(draft)
+                    self.assertEqual(page.locator('.report-history-body').last.locator('b').count(),0)
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    page.evaluate("location.hash='/home'")
+                    page.locator('#my-report-button').click()
+                    expect(page.locator('#modal-title')).to_have_text(page.evaluate("CityReportI18n.t('resident.report_a_city_problem')"))
+                    page.locator('#modal [name=title]').fill('Original report '+code+' '+str(width))
+                    page.locator('#description').fill('Незмінний опис. Original description.')
+                    page.locator('#location-address').fill('Synthetic place')
+                    page.locator('#location-search').click()
+                    expect(page.locator('#location-address')).to_have_value('Test location')
+                    if width==390:
+                        page.locator('#photo').set_input_files({'name':'fixture.png','mimeType':'image/png','buffer':image_fixture()})
+                        expect(page.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
+                        self.vision_error=True
+                        page.locator('#describe').click()
+                        expect(page.locator('#photo-ai-feedback')).to_have_text(page.evaluate("CityReportI18n.t('photo.unavailable')"))
+                        expect(page.locator('#description')).to_have_value('Незмінний опис. Original description.')
+                        self.vision_error=False
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                    page.locator('#modal .submit').click()
+                    expect(page.locator('#detail-description')).to_have_text('Незмінний опис. Original description.')
+                    self.assertEqual(page.request.get(self.base+'/api/session').json()['user']['locale'],code)
+                    mismatches=page.evaluate('''() => [...document.querySelectorAll('[data-i18n]')].filter(e=>e.getClientRects().length && e.textContent!==CityReportI18n.t(e.dataset.i18n,JSON.parse(e.dataset.i18nParams||'{}'))).map(e=>e.dataset.i18n)''')
+                    self.assertEqual(mismatches,[])
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+
     def navigate(self, page, name):
         toggle = page.locator("#navigation-toggle")
         if toggle.is_visible() and toggle.get_attribute("aria-expanded") != "true":
@@ -897,7 +977,7 @@ class InterfaceChecks(unittest.TestCase):
         self.vision_error = True
         try:
             page.locator("#describe").click()
-            expect(page.locator('#photo-ai-feedback')).to_contain_text('Gemini')
+            expect(page.locator('#photo-ai-feedback')).to_have_text(page.evaluate("CityReportI18n.t('photo.unavailable')"))
             self.assertEqual(page.locator("#description").input_value(), "Preserve my description")
             self.assertTrue(page.locator("#photo-preview").is_visible())
             self.assertTrue(page.locator("#modal").is_visible())
@@ -1083,7 +1163,8 @@ class InterfaceChecks(unittest.TestCase):
             expect(resident.locator('[name=photo_data]')).to_have_value(re.compile('.+'))
             before = len(self.images)
             resident.locator('#describe').click()
-            expect(resident.locator('#photo-ai-feedback')).to_contain_text('GEMINI_API_KEY')
+            expect(resident.locator('#photo-ai-feedback')).to_have_text(resident.evaluate("CityReportI18n.t('photo.unavailable')"))
+            self.assertNotIn('GEMINI_API_KEY',resident.locator('#photo-ai-feedback').inner_text())
             expect(resident.locator('#description')).to_have_value('Draft with missing key')
             expect(resident.locator('#photo-preview')).to_be_visible()
             self.assertEqual(len(self.images),before)

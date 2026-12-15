@@ -41,17 +41,24 @@
     function persist() {
         try { localStorage.setItem(storageKey, JSON.stringify(choice)); } catch { /* Runtime choice still works. */ }
     }
-    function render() {
-        document.documentElement.lang = choice.locale;
-        for (const element of document.querySelectorAll('[data-i18n]')) {
-            element.textContent = t(element.dataset.i18n);
+    function render(root = document) {
+        if (root === document) document.documentElement.lang = choice.locale;
+        for (const element of root.querySelectorAll('[data-i18n]')) {
+            let params={};
+            try { params=JSON.parse(element.dataset.i18nParams || '{}'); } catch { /* Plain labels need no arguments. */ }
+            element.textContent = t(element.dataset.i18n,params);
         }
-        for (const [attribute, dataset] of [['placeholder','i18nPlaceholder'],['aria-label','i18nLabel'],['title','i18nTitle']]) {
-            for (const element of document.querySelectorAll('[data-' + dataset.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ']')) {
+        for (const [attribute, dataset] of [['placeholder','i18nPlaceholder'],['aria-label','i18nLabel'],['title','i18nTitle'],['alt','i18nAlt']]) {
+            for (const element of root.querySelectorAll('[data-' + dataset.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ']')) {
                 element.setAttribute(attribute, t(element.dataset[dataset]));
             }
         }
-        for (const select of document.querySelectorAll('[data-language-select]')) select.value = choice.locale;
+        for (const select of root.querySelectorAll('[data-language-select]')) select.value = choice.locale;
+    }
+    function text(element,key,params={}) {
+        element.dataset.i18n=key;
+        element.dataset.i18nParams=JSON.stringify(params);
+        element.textContent=t(key,params);
     }
     function apply(language, explicit, notify = true) {
         const changed = choice.locale !== language;
@@ -76,7 +83,7 @@
     }
     const ready = Promise.all(Object.keys(locales).map(async language => {
         try {
-            const response = await fetch('/locales/' + language + '.json?v=20-1');
+            const response = await fetch('/locales/' + language + '.json?v=32');
             if (!response.ok) throw new Error('Catalog unavailable');
             catalogs[language] = await response.json();
         } catch { catalogs[language] = {}; }
@@ -118,7 +125,7 @@
         }).finally(() => { event.target.disabled = false; });
     });
     window.CityReportI18n = {
-        ready, t, setLanguage, syncUser, supported, locales,
+        ready, t, text, render, setLanguage, syncUser, supported, locales,
         locale:() => choice.locale, explicit:() => choice.explicit,
         number:(value, options) => formatNumber(value, choice.locale, options),
         date:(value, options) => formatDate(value, choice.locale, options),

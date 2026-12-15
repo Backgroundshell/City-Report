@@ -6,13 +6,15 @@ async function load(){try{
     await I18n.ready;
     let response=await fetch('/api/overview',{headers:I18n.headers()});
     if(response.status===401){window.location.replace('/login'+location.hash);return}
-    if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');
+    if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
     state=await response.json();await I18n.syncUser(state.user);
     if(state.locale!==I18n.locale()){
         response=await fetch('/api/overview',{headers:I18n.headers()});
-        if(!response.ok)throw new Error('Nie udało się wczytać zgłoszeń');
+        if(!response.ok)throw new Error(I18n.t("resident.could_not_load_reports"));
         state=await response.json();
     }
+    const categorySelect=$('#modal [name=category_id]');
+    if(categorySelect)for(const option of categorySelect.options){const category=state.categories.find(item=>String(item.id)===option.value);if(category)option.textContent=categoryText(category);}
     render();renderAccount();renderRoute();document.body.dataset.locale=I18n.locale();document.body.classList.remove('auth-pending');
 }catch(error){toast(error.message)}}
 const statusText = report => report.status_label ?? report.status ?? '';
@@ -22,7 +24,7 @@ function renderAccount() {
     const user = state.user;
     UnreadSummary.start(user);
     $('#profile-name').textContent = user.name;
-    $('#profile-role').textContent = user.role;
+    $('#profile-role').textContent = I18n.t(user.role==='Administrator'?'role.administrator':'role.resident');
     $('#profile-initials').textContent = user.name.split(/\s+/).map(part=>part[0]).slice(0,2).join('');
     $$('[data-role]').forEach(element => { element.hidden = element.dataset.role !== user.role; });
 }
@@ -40,8 +42,8 @@ function renderOverviewStats() {
         `<article class="overview-stat"><div><small>${label}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${Number(count) || 0}</strong><p>${description}</p></article>`
     ).join('');
 }
-$('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error('Nie udało się wylogować. Spróbuj ponownie.');window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){let m=state.metrics;$('#stats').innerHTML=[['Wszystkie zgłoszenia',m.reports,'Twoje zgłoszenia'],['Nowe',m.new,'czeka na weryfikację'],['W toku',m.progress,'w trakcie obsługi'],['Rozwiązane',m.resolved,'problemów usuniętych'],[I18n.t('status.rejected'),m.rejected,'Z uzasadnieniem']].map(x=>`<div><small>${x[0]}</small><strong>${x[1]}</strong><span>${x[2]}</span></div>`).join('');$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">Nie masz jeszcze zgłoszeń.</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
+$('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error(I18n.t("resident.could_not_sign_out_try_again"));window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
+function render(){$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">'+esc(I18n.t('resident.you_have_no_reports_yet'))+'</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
 const auditLabels = {
     'system.initialized':'Utworzono dane demonstracyjne', 'system.fixtures_created':'Dodano zgłoszenia testowe AI',
     'system.reports_deleted':'Usunięto zgłoszenia', 'account.registered':'Utworzono konto mieszkańca',
@@ -244,16 +246,16 @@ function createPriorityEditor(report) {
     };
     return select;
 }
-function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(categoryText(r))}</small><span class="${statusBadgeClass(r.status)}">${esc(statusText(r))}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||`Zgłoszenie #${r.id}`)}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
+function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(categoryText(r))}</small><span class="${statusBadgeClass(r.status)}">${esc(statusText(r))}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||I18n.t('resident.report_number',{id:r.id}))}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
 const viewRoutes = {
     home:'/home', 'resident-reports':'/my-reports', admin:'/admin', 'admin-reports':'/admin/reports',
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
 };
-const viewNames = {
-    home:'Pulpit', 'resident-reports':'Moje zgłoszenia', admin:'Pulpit', 'admin-reports':'Zgłoszenia',
+const viewNames = new Proxy({}, {get:(_,name)=>({
+    home:I18n.t('resident.dashboard'), 'resident-reports':I18n.t('resident.my_reports'), admin:I18n.t('resident.dashboard'), 'admin-reports':'Zgłoszenia',
     'admin-map':'Mapa miasta', 'admin-audit':'Dziennik operacji',
     ai:'Asystent AI', city:'Kontakt z miastem', detail:'Zgłoszenie',
-};
+})[name]});
 function view(name) {
     if ((name.startsWith('admin') || ['ai','city'].includes(name))
             && state.user?.role !== 'Administrator') return;
@@ -262,7 +264,7 @@ function view(name) {
     $('#view-' + name).classList.remove('hidden');
     document.body.dataset.view = name;
     $('#crumb').textContent = viewNames[name];
-    $('#title').textContent = name === 'home' ? 'Dzień dobry, ' + state.user.name.split(' ')[0] : viewNames[name];
+    $('#title').textContent = name === 'home' ? I18n.t('resident.greeting',{name:state.user.name.split(' ')[0]}) : viewNames[name];
     const active = name === 'detail'
         ? previousSection || (state.user.role === 'Administrator' ? 'admin-reports' : 'home') : name;
     $$('nav [data-view]').forEach(button => {
@@ -391,7 +393,7 @@ function renderRoute() {
 async function showReport(id, signal, focusHistory=false) {
     view('detail');
     window.scrollTo(0, 0);
-    const label = 'Zgłoszenie #' + id;
+    const label = I18n.t('resident.report_number',{id});
     $('#crumb').textContent = label;
     $('#title').textContent = label;
     document.title = label + ' — CityReport';
@@ -405,11 +407,11 @@ async function showReport(id, signal, focusHistory=false) {
     body.hidden = true;
     image.hidden = true;
     image.removeAttribute('src');
-    feedback.textContent = 'Wczytywanie zgłoszenia…';
+    feedback.textContent = I18n.t("resident.loading_report");
     try {
         const response = await fetch('/api/reports/' + id, {signal,headers:I18n.headers()});
         if (response.status === 401) { location.replace('/login' + location.hash); return; }
-        if (!response.ok) throw new Error(response.status === 404 ? 'Nie znaleziono zgłoszenia.' : 'Nie udało się wczytać zgłoszenia.');
+        if (!response.ok) throw new Error(response.status === 404 ? I18n.t("resident.report_not_found") : I18n.t("resident.could_not_load_this_report"));
         const report = await response.json();
         if (signal.aborted) return;
         $('#title').textContent = report.title || label;
@@ -423,10 +425,10 @@ async function showReport(id, signal, focusHistory=false) {
             status.replaceChildren(createStatusEditor(report));
             status.className = '';
         } else {
-            status.textContent = statusText(report) || 'Brak danych';
+            status.textContent = statusText(report) || I18n.t("resident.no_data");
             status.className = statusBadgeClass(report.status);
         }
-        $('#detail-address').textContent = report.address || 'Brak adresu.';
+        $('#detail-address').textContent = report.address || I18n.t("resident.no_address_provided");
         $('#detail-priority').hidden = !admin;
         const priority = $('#detail-priority-value');
         priority.className = '';
@@ -447,7 +449,7 @@ async function showReport(id, signal, focusHistory=false) {
         const cityLink = $('#detail-city-link');
         cityLink.hidden = !admin;
         cityLink.onclick = admin ? () => openCityComposer(report) : null;
-        $('#detail-description').textContent = report.description || 'Brak opisu.';
+        $('#detail-description').textContent = report.description || I18n.t("resident.no_description_provided");
         const source = $('#detail-source');
         source.hidden = !admin;
         if (admin) {
@@ -458,7 +460,7 @@ async function showReport(id, signal, focusHistory=false) {
             source.textContent = '';
         }
         const photoMessage = $('#detail-no-photo');
-        photoMessage.textContent = report.photo_data ? 'Nie udało się wyświetlić zdjęcia.' : 'Brak zdjęcia.';
+        photoMessage.textContent = report.photo_data ? I18n.t("resident.could_not_display_the_photo") : I18n.t("resident.no_photo_attached");
         photoMessage.hidden = false;
         if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(report.photo_data || '')) {
             image.onerror = () => { image.hidden = true; photoMessage.hidden = false; };
@@ -471,7 +473,7 @@ async function showReport(id, signal, focusHistory=false) {
         feedback.textContent = '';
         body.hidden = false;
     } catch (error) {
-        if (!signal.aborted) feedback.textContent = error instanceof TypeError ? 'Nie można połączyć się z aplikacją.' : error.message;
+        if (!signal.aborted) feedback.textContent = error instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_application") : error.message;
     }
 }
 window.addEventListener('hashchange', renderRoute);
@@ -484,18 +486,18 @@ function openReportHistory(id, signal, focusHistory=false) {
     more.hidden = true;
     let cursor = null, loading = false;
     const statusLabels = Object.fromEntries(['new','in_progress','resolved','rejected'].map(code=>[code,I18n.t('status.'+code)]));
-    statusLabels.legacy='Status archiwalny';
+    statusLabels.legacy="Status archiwalny";
     const messageLabels = Object.fromEntries(['message','progress','work_planned','work_completed','repair_confirmed','rejection_explanation','information_request']
         .map(code=>[code,I18n.t('conversation.type.'+code)]));
     async function nextPage() {
         if (loading || signal.aborted) return;
         loading = true;
         more.disabled = true;
-        feedback.textContent = 'Wczytywanie historii…';
+        feedback.textContent = I18n.t("resident.loading_history");
         try {
-            const response = await fetch('/api/reports/'+id+'/history?limit=50'+(cursor ? '&after='+cursor : ''),{signal});
+            const response = await fetch('/api/reports/'+id+'/history?limit=50'+(cursor ? '&after='+cursor : ''),{signal,headers:I18n.headers()});
             if (response.status === 401) { location.replace('/login'+location.hash); return; }
-            if (!response.ok) throw new Error('Nie udało się wczytać historii zgłoszenia. Spróbuj ponownie.');
+            if (!response.ok) throw new Error(I18n.t("resident.could_not_load_report_history_try_again"));
             const result = await response.json();
             if (signal.aborted) return;
             for (const event of result.events) {
@@ -504,15 +506,15 @@ function openReportHistory(id, signal, focusHistory=false) {
                 item.dataset.eventId = event.id;
                 item.dataset.eventType = event.event_type;
                 const heading = document.createElement('strong');
-                heading.textContent = event.event_type === 'baseline' ? 'Stan w chwili włączenia historii'
-                    : event.event_type === 'created' ? 'Utworzono zgłoszenie'
-                    : event.event_type === 'status_changed' ? 'Zmieniono status'
-                    : messageLabels[event.message_type] || 'Wiadomość';
+                heading.textContent = event.event_type === 'baseline' ? I18n.t("resident.state_when_history_was_enabled")
+                    : event.event_type === 'created' ? I18n.t("resident.report_created")
+                    : event.event_type === 'status_changed' ? I18n.t("resident.status_changed")
+                    : messageLabels[event.message_type] || I18n.t("resident.message");
                 const actor = document.createElement('span');
                 actor.className = 'report-history-actor';
-                const role = {administrator:'Administrator',resident:'Mieszkaniec',system:'System',legacy:'Archiwum'}[event.actor_role] || '';
-                actor.textContent = event.actor_ref ? `${event.actor_name || 'Usunięte konto'} (#${event.actor_ref}) · ${role}`
-                    : event.actor_role === 'system' ? 'System' : 'Archiwum — autor nieznany';
+                const role = {administrator:I18n.t('role.administrator'),resident:I18n.t('role.resident'),system:I18n.t("resident.system"),legacy:I18n.t("resident.archive")}[event.actor_role] || '';
+                actor.textContent = event.actor_ref ? `${event.actor_name || I18n.t("resident.deleted_account")} (#${event.actor_ref}) · ${role}`
+                    : event.actor_role === 'system' ? I18n.t("resident.system") : I18n.t("resident.archive_author_unknown");
                 const time = document.createElement('time');
                 time.dateTime = event.created_at;
                 time.title = event.created_at+' (UTC)';
@@ -536,13 +538,13 @@ function openReportHistory(id, signal, focusHistory=false) {
             }
             cursor = result.next_cursor;
             more.hidden = cursor === null;
-            more.textContent = 'Wczytaj kolejne wpisy';
-            feedback.textContent = list.children.length ? '' : 'Brak wpisów w historii zgłoszenia.';
+            more.textContent = I18n.t("resident.load_more_entries");
+            feedback.textContent = list.children.length ? '' : I18n.t("resident.no_report_history_yet");
             if(focusHistory){list.parentElement.scrollIntoView({block:'start'});focusHistory=false;}
         } catch (error) {
             if (!signal.aborted) {
-                feedback.textContent = error instanceof TypeError ? 'Nie można połączyć się z aplikacją. Spróbuj ponownie.' : error.message;
-                more.textContent = 'Spróbuj ponownie';
+                feedback.textContent = error instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_application_try_again") : error.message;
+                more.textContent = I18n.t("resident.try_again");
                 more.hidden = false;
             }
         } finally {
@@ -555,38 +557,39 @@ function openReportHistory(id, signal, focusHistory=false) {
 }
 $('#modal .close').onclick=()=>$('#modal').close();
 function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
-    <small>ZGŁOSZENIE MIESZKAŃCA</small><h2 id="modal-title">Zgłoś problem w mieście</h2>
-    <p>Opisz, co wymaga uwagi, i zaznacz miejsce na mapie. Resztą zajmiemy się wspólnie.</p>
+    <small><span data-i18n="resident.resident_report">ZGŁOSZENIE MIESZKAŃCA</span></small><h2 id="modal-title"><span data-i18n="resident.report_a_city_problem">Zgłoś problem w mieście</span></h2>
+    <p><span data-i18n="resident.describe_the_problem_and_mark_its_location_we_will_handle_the_rest_together">Opisz, co wymaga uwagi, i zaznacz miejsce na mapie. Resztą zajmiemy się wspólnie.</span></p>
     <div class="report-form-grid">
-      <label>Tytuł problemu<input name="title" required placeholder="np. Uszkodzona ławka"></label>
-      <label>Kategoria<select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(categoryText(c))}</option>`).join('')}</select></label>
-      <div class="form-wide"><label>Opis <span class="optional">(opcjonalny przy zdjęciu)</span><textarea name="description" id="description" placeholder="Co się stało? Dodaj szczegóły, które pomogą rozwiązać problem."></textarea></label>
-      <button type="button" class="ai-fill" id="describe">✦ Zaproponuj opis ze zdjęcia</button>
+      <label><span data-i18n="resident.problem_title">Tytuł problemu</span><input name="title" required placeholder="np. Uszkodzona ławka" data-i18n-placeholder="resident.e_g_damaged_bench"></label>
+      <label><span data-i18n="resident.category">Kategoria</span><select name="category_id">${state.categories.map(c=>`<option value="${c.id}">${esc(categoryText(c))}</option>`).join('')}</select></label>
+      <div class="form-wide"><label><span data-i18n="resident.description">Opis</span> <span class="optional"><span data-i18n="resident.optional_with_a_photo">(opcjonalny przy zdjęciu)</span></span><textarea name="description" id="description" placeholder="Co się stało? Dodaj szczegóły, które pomogą rozwiązać problem." data-i18n-placeholder="resident.what_happened_add_details_that_will_help_resolve_the_problem"></textarea></label>
+      <button type="button" class="ai-fill" id="describe"><span data-i18n="resident.suggest_a_photo_description">✦ Zaproponuj opis ze zdjęcia</span></button>
       <p id="photo-ai-feedback" class="photo-ai-feedback" role="status" aria-live="polite"></p></div>
     </div>
     <div class="form-location-panel">    <fieldset class="location-picker">
-      <legend>Lokalizacja problemu</legend>
-      <label for="location-address">Adres</label>
+      <legend><span data-i18n="resident.problem_location">Lokalizacja problemu</span></legend>
+      <label for="location-address"><span data-i18n="resident.address">Adres</span></label>
       <div class="address-search">
-        <input id="location-address" maxlength="250" placeholder="np. Długa 7, Kraków" enterkeyhint="search" autocomplete="off">
-        <button type="button" class="ghost" id="location-search">Szukaj</button>
+        <input id="location-address" maxlength="250" placeholder="np. Długa 7, Kraków" enterkeyhint="search" autocomplete="off" data-i18n-placeholder="resident.e_g_d_uga_7_krak_w">
+        <button type="button" class="ghost" id="location-search"><span data-i18n="resident.search">Szukaj</span></button>
       </div>
       <div id="location-results"></div>
-      <button type="button" class="ghost" id="location-gps">Użyj mojej lokalizacji (GPS)</button>
-      <p id="location-help">Możesz też wskazać miejsce na mapie.</p>
-      <span class="sr-only" id="map-keys">Przesuwaj mapę strzałkami. Naciśnij Enter, aby zaznaczyć jej środek.</span>
-      <div id="location-map" role="region" aria-label="Mapa miejsca zgłoszenia" aria-describedby="location-help map-keys"></div>
-      <p id="tile-error" role="status" hidden>Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</p>
+      <button type="button" class="ghost" id="location-gps"><span data-i18n="resident.use_my_location_gps">Użyj mojej lokalizacji (GPS)</span></button>
+      <p id="location-help"><span data-i18n="resident.you_can_also_select_a_point_on_the_map">Możesz też wskazać miejsce na mapie.</span></p>
+      <span class="sr-only" id="map-keys"><span data-i18n="resident.move_the_map_with_arrow_keys_press_enter_to_select_its_centre">Przesuwaj mapę strzałkami. Naciśnij Enter, aby zaznaczyć jej środek.</span></span>
+      <div id="location-map" role="region" aria-label="Mapa miejsca zgłoszenia" aria-describedby="location-help map-keys" data-i18n-label="resident.report_location_map"></div>
+      <p id="tile-error" role="status" hidden><span data-i18n="resident.map_unavailable_search_for_an_address_or_use_gps">Nie udało się wczytać mapy. Możesz wyszukać adres lub użyć GPS.</span></p>
       <p id="location-status" role="status"></p>
     </fieldset></div>
-    <label class="photo-upload-label">Zdjęcie problemu <span class="optional">(opcjonalnie; JPEG, PNG, WebP lub GIF, do 8 MB i 25 megapikseli)</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" id="photo"></label>
-    <div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu"></div>
+    <label class="photo-upload-label"><span data-i18n="resident.problem_photo">Zdjęcie problemu</span> <span class="optional"><span data-i18n="resident.optional_jpeg_png_webp_or_gif_up_to_8_mb_and_25_megapixels">(opcjonalnie; JPEG, PNG, WebP lub GIF, do 8 MB i 25 megapikseli)</span></span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" id="photo"></label>
+    <div id="photo-preview" class="photo-preview" hidden><img id="photo-preview-image" alt="Podgląd wybranego zdjęcia problemu" data-i18n-alt="resident.selected_photo_preview"></div>
     <input type="hidden" name="photo_data"><input type="hidden" name="photo_name">
-    <div class="form-actions"><p>Sugestia AI wymaga przesłania zdjęcia do Google Gemini. Zdjęcie z pustym opisem również zostanie przesłane do Gemini.</p><button class="primary submit">Wyślij zgłoszenie →</button></div>
+    <div class="form-actions"><p><span data-i18n="resident.ai_suggestions_send_the_photo_to_google_gemini_a_photo_with_an_empty_description_is_a">Sugestia AI wymaga przesłania zdjęcia do Google Gemini. Zdjęcie z pustym opisem również zostanie przesłane do Gemini.</span></p><button class="primary submit"><span data-i18n="resident.submit_report">Wyślij zgłoszenie →</span></button></div>
     </div>`;
+    I18n.render($('#modal-body'));
     const modal = $('#modal');
     const form = $('#modal-form');
-    const photo = $('#photo');
+    const photo = $('#photo');photo.classList.add('sr-only');photo.tabIndex=-1;
     const captureLife=new AbortController();
     modal.addEventListener('close',()=>captureLife.abort(),{once:true});
     const captureActions=document.createElement('div');captureActions.className='capture-actions';
@@ -636,7 +639,7 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
         if (!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024) {
             reading = false;
             photo.value = '';
-            photoFeedback.textContent = 'Wybierz zdjęcie JPEG, PNG, WebP lub GIF, do 8 MB.';
+            photoFeedback.textContent = I18n.t("resident.choose_jpeg_png_webp_or_gif_up_to_8_mb");
             updateButtons();
             return;
         }
@@ -649,41 +652,41 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
                 photoName.value = file.name;
                 photoPreviewImage.src = reader.result;
                 photoPreview.hidden = false;
-            } else toast('Nie udało się wczytać zdjęcia.');
+            } else toast(I18n.t("resident.could_not_load_the_photo"));
             updateButtons();
         };
         reader.readAsDataURL(file);
     };
     describe.onclick = async () => {
         const image = photoData.value;
-        if (!image) { photoFeedback.textContent = 'Najpierw wybierz zdjęcie.'; return; }
+        if (!image) { photoFeedback.textContent = I18n.t("resident.choose_a_photo_first"); return; }
         generating = true;
         updateButtons();
-        describe.textContent = 'AI analizuje zdjęcie…';
-        photoFeedback.textContent = 'Trwa analiza zdjęcia. Nie zamykaj formularza.';
+        describe.textContent = I18n.t("resident.ai_is_analysing_the_photo");
+        photoFeedback.textContent = I18n.t("resident.analysing_the_photo_keep_this_form_open");
         const originalText = description.value;
         try {
             const response = await api('/api/ai/describe', {image_data:image});
             const result = await response.json();
             if (!modal.open || !description.isConnected || photoData.value !== image) return;
             if (!response.ok) {
-                photoFeedback.textContent = result.error || 'Nie udało się przeanalizować zdjęcia.';
+                photoFeedback.textContent = result.error || I18n.t("resident.could_not_analyse_the_photo");
                 return;
             }
             if (description.value !== originalText) {
-                photoFeedback.textContent = 'Opis został zmieniony podczas analizy. Zachowano wpisany tekst.';
+                photoFeedback.textContent = I18n.t("resident.the_description_changed_during_analysis_your_text_was_kept");
                 return;
             }
             description.value = result.description;
             suggestion = description.value.trim();
             usingSuggestion = true;
-            photoFeedback.textContent = 'Opis gotowy. Sprawdź go i popraw przed wysłaniem zgłoszenia.';
-            toast('Sugestia gotowa — możesz ją teraz zmienić');
+            photoFeedback.textContent = I18n.t("resident.description_ready_review_and_edit_it_before_submitting");
+            toast(I18n.t("resident.suggestion_ready_you_can_edit_it_now"));
         } catch {
-            photoFeedback.textContent = 'Nie udało się pobrać sugestii AI. Spróbuj ponownie.';
+            photoFeedback.textContent = I18n.t("resident.could_not_get_an_ai_suggestion_try_again");
         } finally {
             generating = false;
-            describe.textContent = '✦ Zaproponuj opis ze zdjęcia';
+            describe.textContent = I18n.t("resident.suggest_a_photo_description");
             updateButtons();
         }
     };
@@ -702,11 +705,11 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
             const result = await response.json();
             if (!response.ok) return toast(result.error);
             if (description.isConnected && modal.open) modal.close();
-            toast('Zgłoszenie zapisane');
+            toast(I18n.t("resident.report_saved"));
             await load();
             location.hash = '/reports/' + result.id;
         } catch {
-            toast('Nie udało się zapisać zgłoszenia.');
+            toast(I18n.t("resident.could_not_save_the_report"));
         } finally {
             saving = false;
             updateButtons();
