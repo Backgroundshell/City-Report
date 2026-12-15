@@ -32,6 +32,7 @@ import reports as resident_reports
 import attachment_store
 import attachment_api
 import mail_delivery
+import preferences
 import verification
 
 ThreadingHTTPServer = security.BoundedHTTPServer
@@ -422,7 +423,8 @@ def migration_registry():
         database.Migration(6, "private-attachments", attachment_store.migrate, 6),
         database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6),
         database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8),
-        database.Migration(9, "verified-email-accounts", verification.migrate, 9))
+        database.Migration(9, "verified-email-accounts", verification.migrate, 9),
+        database.Migration(10, "account-appearance", preferences.migrate_theme, 9))
 
 
 def init_db():
@@ -679,7 +681,7 @@ class Handler(BaseHTTPRequestHandler):
         return cookie["cityreport_session"].value if "cityreport_session" in cookie else ""
     def current_user(self):
         token_hash = hashlib.sha256(self.session_token().encode()).hexdigest()
-        users = rows("SELECT u.id,u.name,u.email,u.role,u.locale,u.locale_explicit FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>CAST(strftime('%s','now') AS INTEGER)", (token_hash,))
+        users = rows("SELECT u.id,u.name,u.email,u.role,u.locale,u.locale_explicit,u.email_verified,u.theme FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>CAST(strftime('%s','now') AS INTEGER)", (token_hash,))
         if users:
             users[0]['locale_explicit'] = bool(users[0]['locale_explicit'])
         return users[0] if users else None
@@ -728,6 +730,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
+                if path=='/api/preferences':
+                    with closing(db()) as connection:return self.send_json(preferences.read(connection,user))
                 if path == "/api/ai/status":
                     if user["role"] != "Administrator":
                         return self.send_json({"error": "Ta funkcja jest dostępna dla administratora"}, 403)
@@ -918,17 +922,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 128:
                     return self.send_json({'error':'Nieprawidłowy adres e-mail lub hasło'}, 401)
                 email = email.strip().lower()
-                matches=rows("SELECT id,name,email,role,password_hash,locale,locale_explicit,email_verified FROM users WHERE lower(email)=?",(email,))
+                matches=rows("SELECT id,name,email,role,password_hash,locale,locale_explicit,email_verified,theme FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
                 if not matches[0]['email_verified']:
                     return self.send_json({'error':localization.translate('verification.required',self.request_locale()),'verification_required':True},401)
-                user={k:matches[0][k] for k in ("id","name","email","role","locale","locale_explicit")}
+                user={k:matches[0][k] for k in ("id","name","email","role","locale","locale_explicit","email_verified","theme")}
                 user['locale_explicit'] = bool(user['locale_explicit'])
                 return self.sign_in(user)
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            if path=='/api/preferences/theme':
+                with closing(db()) as connection,connection:result=preferences.set_theme(connection,user,data)
+                return self.send_json(result)
             read_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/read',path)
             if read_match:
                 with closing(db()) as connection,connection:

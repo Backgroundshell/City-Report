@@ -2026,3 +2026,20 @@ class MigrationFoundationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppearancePreferenceTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_account_enum_persistence_and_isolation(self):
+        resident=self.login('jan@cityreport.local','CityReport123!');admin=self.login()
+        for mode in ('light','dark','system'):
+            result=self.request('POST','/api/preferences/theme',{'theme':mode},resident)
+            self.assertEqual(result[0],200,result[2])
+            self.assertEqual(self.request('GET','/api/preferences',cookie=resident)[2]['theme'],mode)
+        self.assertEqual(self.request('GET','/api/preferences',cookie=admin)[2]['theme'],'system')
+        self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'dark','user_id':1},resident)[0],400)
+        self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'invalid'},resident)[0],400)
+        self.assertEqual(self.request('GET','/api/preferences')[0],401)

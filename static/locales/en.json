@@ -681,5 +681,11 @@
   "verification.code": "Six-digit code",
   "verification.confirm": "Verify",
   "verification.resend": "Resend code",
-  "verification.unavailable": "Email delivery is not configured. Contact the administrator."
+  "verification.unavailable": "Email delivery is not configured. Contact the administrator.",
+  "theme.label": "Appearance",
+  "theme.light": "Light",
+  "theme.dark": "Dark",
+  "theme.system": "Follow system",
+  "theme.saved": "Appearance saved.",
+  "theme.error": "Could not save appearance. Try again."
 }

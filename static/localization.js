@@ -85,7 +85,7 @@
     }
     const ready = Promise.all(Object.keys(locales).map(async language => {
         try {
-            const response = await fetch('/locales/' + language + '.json?v=33');
+            const response = await fetch('/locales/' + language + '.json?v=42');
             if (!response.ok) throw new Error('Catalog unavailable');
             catalogs[language] = await response.json();
         } catch { catalogs[language] = {}; }
@@ -105,6 +105,7 @@
     async function syncUser(user) {
         await ready;
         currentUser = user;
+        window.CityReportTheme?.syncUser(user);
         if (user.locale_explicit) apply(normalize(user.locale), true, false);
         else if (choice.explicit) {
             // Optional preference persistence must never block authentication.

@@ -681,5 +681,11 @@
   "verification.code": "Шестизначний код",
   "verification.confirm": "Підтвердити",
   "verification.resend": "Надіслати код ще раз",
-  "verification.unavailable": "Пошту не налаштовано. Зверніться до адміністратора."
+  "verification.unavailable": "Пошту не налаштовано. Зверніться до адміністратора.",
+  "theme.label": "Вигляд",
+  "theme.light": "Світлий",
+  "theme.dark": "Темний",
+  "theme.system": "Як у системі",
+  "theme.saved": "Вигляд збережено.",
+  "theme.error": "Не вдалося зберегти вигляд. Спробуйте ще раз."
 }

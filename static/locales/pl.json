@@ -681,5 +681,11 @@
   "verification.code": "Sześciocyfrowy kod",
   "verification.confirm": "Potwierdź",
   "verification.resend": "Wyślij kod ponownie",
-  "verification.unavailable": "Poczta nie jest skonfigurowana. Skontaktuj się z administratorem."
+  "verification.unavailable": "Poczta nie jest skonfigurowana. Skontaktuj się z administratorem.",
+  "theme.label": "Wygląd",
+  "theme.light": "Jasny",
+  "theme.dark": "Ciemny",
+  "theme.system": "Zgodnie z systemem",
+  "theme.saved": "Zapisano wygląd.",
+  "theme.error": "Nie udało się zapisać wyglądu. Spróbuj ponownie."
 }

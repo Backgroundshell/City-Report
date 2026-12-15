@@ -1,0 +1,31 @@
+:root{color-scheme:light;--canvas:#f4f7fb;--surface:#fff;--surface-alt:#edf2f8;--text:#172b3b;--text-muted:#526372;--border:#c6d1de;--accent:#175fbd;--accent-soft:#e6effc;--action:#155fb9;--on-action:#fff;--danger:#a42232;--danger-soft:#ffe9ed;--warning:#805000;--warning-soft:#fff1d2;--success:#126446;--success-soft:#dcf4e8;--focus:#175fbd;--hero-bg:#183044;--ink:var(--text);--blue:var(--accent);--mint:var(--success-soft);--muted:var(--text-muted);--line:var(--border);--paper:var(--canvas);--white:var(--surface)}
+:root[data-theme=dark]{color-scheme:dark;--canvas:#111923;--surface:#1b2735;--surface-alt:#253446;--text:#edf3fa;--text-muted:#b8c6d6;--border:#62758b;--accent:#9bcaff;--accent-soft:#243d5b;--action:#2466ae;--danger:#ffacb7;--danger-soft:#482932;--warning:#ffd28b;--warning-soft:#443822;--success:#8de1ba;--success-soft:#203f35;--focus:#a8d1ff;--hero-bg:#172b40}
+html,body{background:var(--canvas);color:var(--text)}
+.theme-control{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text);font-size:13px}
+.theme-control select{min-height:36px;border:1px solid var(--border);border-radius:8px;padding:6px 9px;background:var(--surface);color:var(--text);font:inherit;max-width:100%}
+.theme-feedback{font-size:12px;color:var(--text-muted)}
+.page-language-control,.signin-language{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center}
+input,select,textarea,button{accent-color:var(--action)}
+input,select,textarea{background-color:var(--surface);color:var(--text);border-color:var(--border)}
+input::placeholder,textarea::placeholder{color:var(--text-muted);opacity:1}
+:focus-visible{outline:3px solid var(--focus)!important;outline-offset:3px}
+.primary,.hero-btn.primary,button[type=submit].primary{background:var(--action);color:var(--on-action)}
+.leaflet-container{background:var(--surface-alt);color:var(--text)}
+.leaflet-bar a,.leaflet-popup-content-wrapper,.leaflet-popup-tip,.leaflet-control-attribution{background:var(--surface);color:var(--text)}
+.leaflet-control-attribution a,.leaflet-popup-content a{color:var(--accent)}
+.leaflet-bar a:hover{background:var(--surface-alt)}
+/* OSM tiles and uploaded media retain their original pixels in every theme. */
+:root[data-theme=dark] .leaflet-tile-pane{opacity:.82}
+:root[data-theme=dark] .attachment-preview,:root[data-theme=dark] .camera-dialog{background:var(--surface);color:var(--text)}
+dialog{background:var(--surface);color:var(--text);border-color:var(--border)}
+dialog::backdrop{background:#0009}
+@media(max-width:390px){.theme-control{width:100%;justify-content:space-between}.theme-feedback{flex-basis:100%}}
+
+:root :is(.hero,.resident-hero,.resident-guide,.login-story){background:var(--hero-bg);color:#fff}
+:root :is(.hero,.resident-hero,.resident-guide,.login-story) :is(p,small,h2,h3,strong,li,span){color:#e0eaf4}
+:root .hero .hero-btn,:root .hero .hero-btn span{background:var(--surface);color:var(--text)}
+:root .login-submit,:root .primary:hover{background:var(--action);color:var(--on-action)}
+
+#verification-form{display:grid;gap:12px;margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}
+#verification-form label{display:grid;gap:6px;color:var(--text)}
+#verification-form button{min-height:44px}

@@ -8,7 +8,7 @@
     margin: 0;
     padding: 14px clamp(17px, 3vw, 55px);
     border-bottom: 1px solid var(--line);
-    background: var(--white);
+    background: var(--var(--surface));
 }
 .app-topbar .brand { flex-shrink: 0; padding: 0; }
 .navigation-content { display: flex; flex: 1; align-items: center; gap: 24px; min-width: 0; }
@@ -35,15 +35,15 @@
     gap: 8px;
     min-height: 44px;
     padding: 9px 12px;
-    border: 1px solid #dce5ed;
+    border: 1px solid var(--border);
     border-radius: 9px;
-    background: var(--white);
-    color: #324d63;
+    background: var(--var(--surface));
+    color: var(--text);
     font: 600 .875rem 'DM Sans', sans-serif;
     cursor: pointer;
 }
 .navigation-toggle svg { width: 20px; height: 20px; }
-.navigation-toggle:hover { background: #eef5ff; border-color: #b7d0f0; }
+.navigation-toggle:hover { background: var(--accent-soft); border-color: var(--border); }
 .navigation-toggle:focus-visible, .app-topbar nav button:focus-visible, .topbar-account .logout:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: 3px;
