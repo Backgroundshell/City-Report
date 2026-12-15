@@ -15,7 +15,7 @@
                 link.append(label,count);stats.append(link);
             }
             document.querySelector('#recent').innerHTML=data.recent_reports.map(card).join('') || '<p class="empty"></p>';
-            if(!data.recent_reports.length)document.querySelector('#recent .empty').textContent=t('empty');
+            if(!data.recent_reports.length)document.querySelector('#recent .empty').textContent=CityReportI18n.t('resident.you_have_no_reports_yet');
             const activity=document.querySelector('#resident-activity');activity.replaceChildren();
             for(const event of data.activity){
                 const item=document.createElement('li');const link=document.createElement('a');link.href='#/reports/'+event.report_id+'/history';

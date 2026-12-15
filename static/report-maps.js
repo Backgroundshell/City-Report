@@ -36,6 +36,9 @@ function createReportMap(container, tileError, options = {}) {
     container.classList.add('report-map');
     const map = L.map(container, {...options, zoomControl: false});
     L.control.zoom({position: 'bottomright', zoomInTitle: CityReportI18n.t('resident.zoom_in'), zoomOutTitle: CityReportI18n.t('resident.zoom_out')}).addTo(map);
+    for(const [selector,key] of [['.leaflet-control-zoom-in','resident.zoom_in'],['.leaflet-control-zoom-out','resident.zoom_out']]){
+        const control=container.querySelector(selector);control.dataset.i18nTitle=key;control.dataset.i18nLabel=key;control.setAttribute('aria-label',CityReportI18n.t(key));
+    }
     L.control.scale({position: 'bottomleft', imperial: false, maxWidth: 100}).addTo(map);
     function resizePopup(popup) {
         const size = map.getSize();
@@ -47,7 +50,7 @@ function createReportMap(container, tileError, options = {}) {
         popup.options.autoPanPaddingBottomRight = L.point(16, bottomPadding);
         popup.update();
     }
-    map.on('popupopen', event => resizePopup(event.popup));
+    map.on('popupopen', event => {resizePopup(event.popup);const close=event.popup.getElement().querySelector('.leaflet-popup-close-button');if(close){close.dataset.i18nLabel='resident.close';close.setAttribute('aria-label',CityReportI18n.t('resident.close'));}});
     map.on('resize', () => map.eachLayer(layer => {
         if (layer instanceof L.Popup) resizePopup(layer);
     }));
@@ -119,7 +122,7 @@ function reportMapList(reports) {
         number.textContent = '#' + report.id;
         const status = document.createElement('span');
         status.className = 'map-status map-status--' + reportMapStatus(report.status);
-        status.textContent = report.status;
+        status.textContent = statusText(report);
         meta.append(number, status);
         if (state.user.role === 'Administrator') {
             const priority = document.createElement('span');
@@ -132,7 +135,7 @@ function reportMapList(reports) {
         link.href = '#/reports/' + report.id;
         link.textContent = report.title;
         const info = document.createElement('small');
-        info.textContent = report.address || 'Brak adresu';
+        info.textContent = report.address || CityReportI18n.t("admin.no_address");
         item.append(meta, link, info);
         list.append(item);
     }
@@ -175,10 +178,10 @@ function renderAdminMap(reports) {
     dashboardMarkers.clearLayers();
     for (const group of groups.values()) {
         const first = group[0];
-        const title = group.length === 1 ? '#' + first.id + ' ' + first.title : 'Zgłoszenia w tym miejscu (' + group.length + ')';
+        const title = group.length === 1 ? '#' + first.id + ' ' + first.title : CityReportI18n.t('admin.map_group',{count:CityReportI18n.number(group.length)});
         const options = {title, alt: title, icon: createReportIcon(first.status, group.length)};
         const marker = L.marker([first.latitude, first.longitude], options);
-        marker.on('add', () => marker.getElement().setAttribute('aria-label', title + (group.length === 1 ? ' · ' + first.status : '')));
+        marker.on('add', () => marker.getElement().setAttribute('aria-label', title + (group.length === 1 ? ' · ' + statusText(first) : '')));
         marker.addTo(dashboardMarkers);
         marker.bindPopup(() => reportMapList(group), {maxHeight: 250, minWidth: 220, maxWidth: 290});
     }
@@ -188,10 +191,10 @@ function renderAdminMap(reports) {
     document.querySelector('#admin-map-fit').disabled = !bounds.isValid();
     const mapped = reports.length - unmapped.length;
     document.querySelector('#admin-map-summary').textContent = reports.length
-        ? 'Na mapie ' + mapped + ' z ' + reports.length + ' zgłoszeń.'
-        : 'Brak zgłoszeń.';
+        ? CityReportI18n.t('admin.map_summary',{mapped:CityReportI18n.number(mapped),total:CityReportI18n.number(reports.length)})
+        : CityReportI18n.t("dashboard.empty");
     const missing = document.querySelector('#admin-map-missing');
     missing.hidden = !unmapped.length;
-    missing.querySelector('summary').textContent = 'Zgłoszenia bez położenia na mapie (' + unmapped.length + ')';
+    missing.querySelector('summary').textContent = CityReportI18n.t('admin.unmapped_count',{count:CityReportI18n.number(unmapped.length)});
     missing.querySelector('div').replaceChildren(reportMapList(unmapped));
 }

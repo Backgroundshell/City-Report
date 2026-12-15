@@ -12,3 +12,8 @@
 #report-message-form input.sr-only,#modal input.sr-only{width:1px;max-width:1px;min-width:0}
 .attachment-controls p,.attachment-controls button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
 .attachment-controls>button{margin:8px 8px 8px 0}
+.workspace-sidebar nav button{white-space:normal;min-width:0}
+.workspace-sidebar nav button>span:not(.nav-count){min-width:0;overflow-wrap:anywhere}
+.workspace-sidebar nav button>svg{flex-shrink:0}
+.panel-head{flex-wrap:wrap}
+.panel-head>div{min-width:0}

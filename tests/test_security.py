@@ -206,6 +206,7 @@ class SecurityBoundaryTests(unittest.TestCase):
         fixture = self.root/'disconnect.txt'
         fixture.write_text('Synthetic static fixture')
         handler = object.__new__(app.Handler)
+        handler.command = 'GET'
         handler.send_response = Mock()
         handler.send_header = Mock()
         handler.end_headers = Mock()

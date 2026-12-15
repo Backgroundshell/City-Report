@@ -329,6 +329,115 @@ class InterfaceChecks(unittest.TestCase):
                     self.assertEqual(mismatches,[])
                     self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
 
+    def test_administrator_locale_matrix_routes_editors_city_and_ai(self):
+        original=app.rows('SELECT id,title,description,address FROM reports ORDER BY id')
+        with closing(app.db()) as connection,connection:
+            app.log_event(connection,'UPDATE','report',1,'Original audit <b>body</b>')
+        case_id=None
+        for code in ('pl','en','uk'):
+            for width in (320,390,768,1440):
+                with self.subTest(locale=code,width=width):
+                    page=self.login(width=width)
+                    page.locator('[data-language-select]').select_option(code)
+                    expect(page.locator('body')).to_have_attribute('data-locale',code)
+                    if case_id is None:
+                        response=page.request.post(self.base+'/api/city/cases',data={'report_id':1,'department':'roads',
+                            'subject':'Original city subject','body':'Original city <b>message</b>'})
+                        self.assertEqual(response.status,201);case_id=response.json()['id']
+                    for route,name in [('/admin','admin'),('/admin/reports','admin-reports'),('/admin/map','admin-map'),
+                                       ('/admin/audit','admin-audit'),('/city/'+str(case_id),'city'),('/ai','ai')]:
+                        page.evaluate('(route)=>{location.hash=route;}',route)
+                        expect(page.locator('body')).to_have_attribute('data-view',name)
+                        if name=='admin-map':expect(page.locator('#admin-map .leaflet-marker-icon').first).to_be_visible()
+                        if name=='admin-reports' and code=='en':
+                            page.locator('#admin-sort').select_option('category_name-asc')
+                            self.assertEqual(page.locator('#admin-table tbody td:nth-child(2)').all_text_contents(),['Lighting','Road'])
+                        if name=='admin-audit':
+                            expect(page.locator('#audit-list')).to_contain_text('Original audit <b>body</b>')
+                            self.assertEqual(page.locator('#audit-list b').filter(has_text='body').count(),0)
+                        if name=='city':
+                            expect(page.locator('#city-case-title')).to_have_text('Original city subject')
+                            expect(page.locator('#city-messages')).to_contain_text('Original city <b>message</b>')
+                            expected=page.evaluate("CityReportI18n.t('department.roads')")
+                            expect(page.locator('#city-case-department option:checked')).to_have_text(expected)
+                        if width==390:
+                            page.reload();expect(page.locator('body')).to_have_attribute('data-view',name)
+                            expect(page.locator('body')).to_have_attribute('data-locale',code)
+                        self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width,(code,width,name))
+                        self.assertEqual(page.evaluate('''() => [...document.querySelectorAll('[data-i18n]')]
+                            .filter(e=>e.getClientRects().length && e.textContent!==CityReportI18n.t(e.dataset.i18n,JSON.parse(e.dataset.i18nParams||'{}')))
+                            .map(e=>e.dataset.i18n)'''),[])
+                    page.locator('[data-chat-mode="map"]').click()
+                    expect(page.locator('.chat-map-card')).to_be_visible()
+                    expect(page.locator('.chat-map-card .map-report-list li')).to_have_count(2)
+                    if width==390:
+                        page.evaluate("location.hash='/admin/reports'")
+                        editor=page.locator('#admin-table select.status').first
+                        expect(editor).to_be_visible()
+                        next_status='W toku' if editor.input_value()=='Rozwiązane' else 'Rozwiązane'
+                        editor.select_option(next_status)
+                        expect(page.locator('#admin-table select.status').first).to_have_value(next_status)
+                        page.evaluate("location.hash='/reports/2'")
+                        expect(page.locator('#detail-body')).to_be_visible()
+                        page.locator('#detail-city-link').click()
+                        expect(page.locator('#city-compose-dialog')).to_be_visible()
+                        page.locator('#city-compose-subject').fill('Original unsent subject')
+                        page.locator('#city-compose-body').fill('Original unsent city body')
+                        other='uk' if code!='uk' else 'en'
+                        page.evaluate('(code)=>CityReportI18n.setLanguage(code)',other)
+                        expect(page.locator('body')).to_have_attribute('data-locale',other)
+                        expect(page.locator('#city-compose-dialog')).to_be_visible()
+                        expect(page.locator('#city-compose-subject')).to_have_value('Original unsent subject')
+                        expect(page.locator('#city-compose-body')).to_have_value('Original unsent city body')
+                        page.locator('#city-compose-close').click()
+                        page.locator('[data-language-select]').select_option(code)
+                        expect(page.locator('body')).to_have_attribute('data-locale',code)
+                        page.go_back();page.go_forward()
+                        expect(page.locator('body')).to_have_attribute('data-view','detail')
+                    self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+        self.assertEqual(app.rows('SELECT id,title,description,address FROM reports ORDER BY id'),original)
+
+    def test_priority_review_language_change_preserves_choices_links_and_ai_content(self):
+        page=self.login(width=390,route='#/ai')
+        proposal={'mode':'prioritize','model':'Synthetic model','summary':'Original AI summary','proposal_token':'synthetic-ui-only-token',
+                  'report_count':2,'context_updated_at':app.now(),'reports':[
+            {'id':1,'priority':'high','current_priority':'medium','reason':'Original AI reason one','title':'Original title one',
+             'category':'Droga','status':'W toku','address':'Original address one','similar_to':[2]},
+            {'id':2,'priority':'low','current_priority':'medium','reason':'Original AI reason two','title':'Original title two',
+             'category':'Oświetlenie','status':'Nowe','address':'Original address two','similar_to':[1]}]}
+        page.route('**/api/ai/chat',lambda route:route.fulfill(status=200,content_type='application/json',body=json.dumps(proposal)))
+        page.locator('#chat-input').fill('Synthetic priority request')
+        page.locator('#chat-form button').click()
+        expect(page.locator('.analysis-report')).to_have_count(2)
+        page.locator('.priority-choice').first.uncheck()
+        for code in ('uk','en','pl'):
+            page.locator('[data-language-select]').select_option(code)
+            expect(page.locator('body')).to_have_attribute('data-locale',code)
+            expect(page.locator('.priority-choice').first).not_to_be_checked()
+            expect(page.locator('.priority-apply')).to_have_text(page.evaluate("CityReportI18n.t('admin.save_selected',{count:1})"))
+            expect(page.locator('.analysis-summary')).to_have_text('Original AI summary')
+            expect(page.locator('.analysis-reason').first).to_have_text('Original AI reason one')
+            expect(page.locator('.analysis-related a')).to_have_count(2)
+            expected=page.evaluate("CityReportI18n.t('status.in_progress')")
+            expect(page.locator('.analysis-report').first.locator('.analysis-details')).to_contain_text(expected)
+            for width in (320,390,768,1440):
+                page.set_viewport_size({'width':width,'height':900})
+                self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width,(code,width))
+        with closing(app.db()) as connection,connection:
+            connection.execute('UPDATE reports SET latitude=50.07,longitude=19.95')
+        page.unroute('**/api/ai/chat')
+        page.locator('#chat-reset').click()
+        page.locator('[data-chat-mode="map"]').click()
+        marker=page.locator('.chat-map-card .leaflet-marker-icon')
+        expect(marker).to_have_count(1)
+        for code in ('en','uk','pl'):
+            page.locator('[data-language-select]').select_option(code)
+            expect(page.locator('body')).to_have_attribute('data-locale',code)
+            label=page.evaluate("CityReportI18n.t('admin.map_group',{count:CityReportI18n.number(2)})")
+            expect(marker).to_have_attribute('title',label)
+            expect(marker).to_have_attribute('aria-label',label)
+            expect(page.locator('.chat-report-map')).to_have_attribute('aria-label',page.evaluate("CityReportI18n.t('admin.report_map_in_conversation')"))
+
     def navigate(self, page, name):
         toggle = page.locator("#navigation-toggle")
         if toggle.is_visible() and toggle.get_attribute("aria-expanded") != "true":
@@ -877,12 +986,14 @@ class InterfaceChecks(unittest.TestCase):
                 self.assertEqual(page.evaluate("location.hash"), href)
                 page.go_back()
                 expect(page.locator('body')).to_have_attribute('data-view', 'home')
+                expect(page.locator('#resident-dashboard-feedback')).to_be_empty()
                 card.locator(".report-card-link").focus()
                 page.keyboard.press("Enter")
                 page.wait_for_selector("#detail-description")
                 self.assertEqual(page.evaluate("location.hash"), href)
                 page.go_back()
                 expect(page.locator('body')).to_have_attribute('data-view', 'home')
+                expect(page.locator('#resident-dashboard-feedback')).to_be_empty()
                 card.evaluate("""card => {
                     const button = document.createElement('button');
                     button.textContent = 'Independent action';
@@ -1250,7 +1361,7 @@ class InterfaceChecks(unittest.TestCase):
                     page = self.login(width=width,route='#/ai')
                     page.locator('[data-chat-mode="map"]').click()
                     card = page.locator('.chat-map-card')
-                    expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 2 z 3 zgłoszeń.')
+                    expect(card.locator('.chat-map-summary')).to_have_text(page.evaluate("CityReportI18n.t('admin.map_summary',{mapped:2,total:3})"))
                     expect(card.locator('details, summary')).to_have_count(0)
                     expect(card.locator('.chat-map-located .map-report-list > li')).to_have_count(2)
                     expect(card.locator('.chat-map-located .map-report-list')).to_be_visible()
@@ -1304,7 +1415,7 @@ class InterfaceChecks(unittest.TestCase):
         page.locator('#chat-input').fill('Pokaż zgłoszenie #1 na mapie')
         page.locator('#chat-form button').click()
         card = page.locator('.chat-map-card')
-        expect(card.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 1 zgłoszeń.')
+        expect(card.locator('.chat-map-summary')).to_have_text(page.evaluate("CityReportI18n.t('admin.map_summary',{mapped:0,total:1})"))
         expect(card).to_contain_text('nie mają zapisanych współrzędnych')
         expect(card.locator('.chat-report-map, details, summary')).to_have_count(0)
         expect(card.locator('a[href="#/reports/1"]')).to_be_visible()
@@ -1312,7 +1423,7 @@ class InterfaceChecks(unittest.TestCase):
         with closing(app.db()) as connection, connection:
             connection.execute('DELETE FROM reports')
         page.locator('[data-chat-mode="map"]').click()
-        expect(page.locator('.chat-map-summary')).to_have_text('Na mapie 0 z 0 zgłoszeń.')
+        expect(page.locator('.chat-map-summary')).to_have_text(page.evaluate("CityReportI18n.t('admin.map_summary',{mapped:0,total:0})"))
         expect(page.locator('#chat-messages')).to_contain_text('Brak zgłoszeń do pokazania na mapie.')
         expect(page.locator('.chat-report-map, .chat-map-card details')).to_have_count(0)
         expect(page.locator('.priority-apply')).to_have_count(0)

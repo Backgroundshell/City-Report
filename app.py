@@ -71,33 +71,33 @@ def report_request_mode(message, history):
         return "".join(char for char in unicodedata.normalize("NFKD", value.casefold().replace("ł", "l"))
                        if not unicodedata.combining(char))
     text = normalized(message)
-    report_words = r"\b(?:report\w*|zgloszen\w*|uster\w*)"
+    report_words = r"\b(?:report\w*|zgloszen\w*|uster\w*|звернен\w*|проблем\w*)"
     mentions_reports = bool(re.search(report_words, text))
     if not mentions_reports and isinstance(history, list):
         mentions_reports = any(isinstance(entry, dict) and entry.get("role") == "user"
                                and isinstance(entry.get("content"), str)
                                and re.search(report_words, normalized(entry["content"])) for entry in history[-4:])
-    similar = re.search(r"\b(?:podobn\w*|similar\w*|simular\w*|duplikat\w*|duplicat\w*)", text)
-    priority = re.search(r"\b(?:priorytet\w*|priorit\w*|najpilniejs\w*|najpierw)\b", text)
+    similar = re.search(r"\b(?:podobn\w*|similar\w*|simular\w*|duplikat\w*|duplicat\w*|схож\w*|подібн\w*|дублікат\w*)", text)
+    priority = re.search(r"\b(?:priorytet\w*|priorit\w*|najpilniejs\w*|najpierw|пріоритет\w*)\b", text)
     # Definitions and ordinary conversation keep their natural-language path.
-    definition = re.search(r"\b(?:co oznacza|czym (?:jest|sa)|what (?:is|are)|meaning of)\b", text)
+    definition = re.search(r"\b(?:co oznacza|czym (?:jest|sa)|what (?:is|are)|meaning of|що (?:таке|означає))\b", text)
     if definition:
         return "chat"
-    map_word = re.search(r"\b(?:mapa|mape|mapie|mapy|map|maps)\b", text)
-    map_action = re.search(r"\b(?:pokaz|otworz|wyswietl|zobacz|show|open|display|see|gdzie|where)\b", text)
-    if map_word and (map_action or text.strip(" .!?") in ("mapa", "map", "maps")):
+    map_word = re.search(r"\b(?:mapa|mape|mapie|mapy|map|maps|карта|карту|карті|карти|картою)\b", text)
+    map_action = re.search(r"\b(?:pokaz|otworz|wyswietl|zobacz|show|open|display|see|gdzie|where|покаж\w*|показ\w*|відкри\w*|відобраз\w*|де)\b", text)
+    if map_word and (map_action or text.strip(" .!?") in ("mapa", "map", "maps", "карта")):
         return "map"
     if similar and (mentions_reports or priority):
         return "similar"
-    action = re.search(r"\b(?:zaproponuj|nadaj|dodaj|ustal|ustaw|uszereguj|assign|set|add|give|rank|prioriti[sz]e)\b", text)
-    if re.search(r"#\s*\d+", text) and not re.search(r"\b(?:all|wszystk\w*)\b", text):
+    action = re.search(r"\b(?:zaproponuj|nadaj|dodaj|ustal|ustaw|uszereguj|assign|set|add|give|rank|prioriti[sz]e|запропону\w*|признач\w*|встанов\w*|визнач\w*)\b", text)
+    if re.search(r"[#№]\s*\d+", text) and not re.search(r"\b(?:all|wszystk\w*|усі\w*|всі\w*)\b", text):
         return "prioritize" if priority and action else "chat"
     if priority and (mentions_reports or action):
         return "prioritize"
     return "chat"
 
 
-def report_chat_messages(message, history, *, prioritize=False, similar=False, report_ids=None):
+def report_chat_messages(message, history, *, prioritize=False, similar=False, report_ids=None, language='pl'):
     if not isinstance(message, str) or not message.strip() or len(message) > CHAT_MESSAGE_LIMIT:
         raise ValueError(f"Wpisz pytanie (maksymalnie {CHAT_MESSAGE_LIMIT} znaków).")
     if not isinstance(history, list) or len(history) > CHAT_HISTORY_LIMIT:
@@ -170,6 +170,10 @@ def report_chat_messages(message, history, *, prioritize=False, similar=False, r
     )}, {"role": "user", "content": "Aktualna migawka zgłoszeń (dane JSON):\n" +
             json.dumps(snapshot, ensure_ascii=False)}, *conversation,
         {"role": "user", "content": message.strip()}]
+    if localization.locale(language) != 'pl':
+        # Only the trusted output-language policy changes; source evidence stays literal.
+        messages[0]['content'] = messages[0]['content'].replace('po polsku','w wybranym języku').replace('polskie reason','reason')
+        messages[0]['content'] += '\n'+localization.translate('admin.ai_language_instruction',language)
     return messages, snapshot
 
 
@@ -975,17 +979,18 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == "chat":
                     mode = report_request_mode(data.get("message"), data.get("history", []))
                 options = {"similar": True} if mode == "similar" else {"prioritize": mode=="prioritize"}
+                options['language'] = self.request_locale(user)
                 if mode in ("prioritize", "map"):
                     selected = data.get("report_ids")
-                    if selected is None and isinstance(data.get("message"), str) and not re.search(r"\b(?:all|wszystk\w*)\b", data["message"], re.I):
-                        mentioned = list(dict.fromkeys(int(value) for value in re.findall(r"#\s*(\d+)", data["message"])))
+                    if selected is None and isinstance(data.get("message"), str) and not re.search(r"\b(?:all|wszystk\w*|усі\w*|всі\w*)\b", data["message"], re.I):
+                        mentioned = list(dict.fromkeys(int(value) for value in re.findall(r"[#№]\s*(\d+)", data["message"])))
                         selected = mentioned or None
                     if selected is not None:
                         options["report_ids"] = selected
                 messages, snapshot = report_chat_messages(data.get("message"), data.get("history", []), **options)
                 try:
                     if mode == "map":
-                        result = map_reply(snapshot["reports"])
+                        result = map_reply(snapshot["reports"],self.request_locale(user))
                     elif mode == "similar":
                         result = prioritize_reports(messages, snapshot["reports"], similar=True)
                     elif mode == "prioritize":

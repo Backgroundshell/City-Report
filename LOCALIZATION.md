@@ -63,7 +63,12 @@ parity, plurals, safe interpolation, migration preservation, compatible writers,
 authorization, rollback, two sessions/devices, login/logout/refresh, browser
 language independence, visible save failures and unsent drafts. Full screen
 resident/authentication translations are covered by the three-language browser
-matrix; full administrator translations remain separate work.
+matrix. Administrator navigation, reports, priorities, audit, municipal-service
+demo correspondence and Gemini controls use the same catalogs. Runtime switching
+preserves AI analysis text, selected priority proposals and unsent city drafts;
+application labels and map accessibility text update without rewriting evidence.
+Administrator chat requests include a trusted selected-language instruction;
+locally rendered map replies and Ukrainian map commands need no provider request.
 
 Controlled API errors include a stable `error_code` and optional `error_params`;
 the existing `error` field contains localized plain text. Registration retains
