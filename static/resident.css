@@ -87,3 +87,7 @@
  #resident-unread-badge[hidden]{display:none}
  .unread-filter{display:flex;align-items:center;gap:8px}
  .unread-filter input{width:auto}
+ .photo-capture{max-width:min(620px,calc(100vw - 32px));width:100%;padding:20px;border-radius:12px;border:1px solid var(--line,#e5eaf0)}
+ .photo-capture video,.photo-capture img{display:block;max-width:100%;max-height:55dvh;margin:12px auto;object-fit:contain}
+ .photo-capture [hidden]{display:none}
+ .photo-capture>div,.capture-actions{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}

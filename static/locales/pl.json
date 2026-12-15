@@ -87,5 +87,19 @@
   "dashboard.refresh": "Odśwież pulpit",
   "dashboard.activity": "Ostatnia aktywność",
   "dashboard.unread": "Nowe odpowiedzi administratora",
-  "unread.filter": "Nieprzeczytane"
+  "unread.filter": "Nieprzeczytane",
+  "camera.title": "Aparat",
+  "camera.preview": "Podgląd zdjęcia",
+  "camera.take": "Zrób zdjęcie",
+  "camera.retake": "Zrób ponownie",
+  "camera.confirm": "Użyj zdjęcia",
+  "camera.gallery": "Wybierz z galerii",
+  "camera.close": "Anuluj",
+  "camera.starting": "Uruchamianie aparatu…",
+  "camera.ready": "Ustaw kadr i zrób zdjęcie.",
+  "camera.fallback": "Aparat niedostępny lub brak zgody. Wybierz zdjęcie z galerii.",
+  "camera.review": "Sprawdź zdjęcie przed zatwierdzeniem.",
+  "camera.failed": "Nie udało się przygotować zdjęcia. Wybierz JPEG, PNG lub WebP do 8 MiB i 25 megapikseli.",
+  "camera.open": "Zrób zdjęcie",
+  "camera.remove": "Usuń zdjęcie"
 }

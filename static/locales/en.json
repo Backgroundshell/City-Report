@@ -87,5 +87,19 @@
   "dashboard.refresh": "Refresh dashboard",
   "dashboard.activity": "Recent activity",
   "dashboard.unread": "Unread administrator replies",
-  "unread.filter": "Unread"
+  "unread.filter": "Unread",
+  "camera.title": "Camera",
+  "camera.preview": "Photo preview",
+  "camera.take": "Take photo",
+  "camera.retake": "Retake",
+  "camera.confirm": "Use photo",
+  "camera.gallery": "Choose from gallery",
+  "camera.close": "Cancel",
+  "camera.starting": "Starting camera…",
+  "camera.ready": "Frame your photo and capture it.",
+  "camera.fallback": "Camera unavailable or permission denied. Choose a gallery photo.",
+  "camera.review": "Review the photo before confirming.",
+  "camera.failed": "Unable to prepare photo. Choose JPEG, PNG or WebP up to 8 MiB and 25 megapixels.",
+  "camera.open": "Take photo",
+  "camera.remove": "Remove photo"
 }

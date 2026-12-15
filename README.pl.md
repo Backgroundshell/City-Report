@@ -1,5 +1,15 @@
 # CityReport
 
+Zdjęcia nowych zgłoszeń i dowody w odpowiedziach administratora/mieszkańca mają
+oddzielne akcje aparatu i galerii. Aparat prosi o tylną kamerę dopiero po kliknięciu;
+obsługuje podgląd, ponowienie, zatwierdzenie i anulowanie. Brak sprzętu lub zgody
+pozostawia działającą galerię. Przesłanie następuje dopiero po zatwierdzeniu i przez
+zwykły formularz. Zdjęcia są zapisywane jako JPEG z poprawną orientacją, bez EXIF,
+do 8 MiB/25 megapikseli, zgodnie z obiema ścieżkami. Strumienie i lokalne adresy
+są zwalniane przy podglądzie, anulowaniu, zamknięciu i nawigacji. Aparat wymaga HTTPS
+lub localhost. Testy automatyczne używają syntetycznych strumieni; aparaty Android
+Chrome/iOS Safari, obrót i uprawnienia wymagają jeszcze sprawdzenia na urządzeniach.
+
 **Moje zgłoszenia** pokazują łączną liczbę nieprzeczytanych wiadomości
 administratora, a nie liczbę zgłoszeń. Filtr **Nieprzeczytane** zachowuje stan
 `#/my-reports?unread=1`. Widoczna karta mieszkańca z dostępem do sieci pobiera

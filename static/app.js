@@ -587,6 +587,11 @@ function reportModal(){ $('#modal-body').innerHTML=`<div class="modal-inner">
     const modal = $('#modal');
     const form = $('#modal-form');
     const photo = $('#photo');
+    const captureLife=new AbortController();
+    modal.addEventListener('close',()=>captureLife.abort(),{once:true});
+    const captureActions=document.createElement('div');captureActions.className='capture-actions';
+    photo.parentElement.insertAdjacentElement('afterend',captureActions);
+    PhotoCapture.button(captureActions,photo,captureLife.signal);
     const photoPreview = $('#photo-preview');
     const photoPreviewImage = $('#photo-preview-image');
     const description = $('#description');

@@ -22,12 +22,14 @@
         const input=node('input');input.type='file';input.multiple=true;input.accept=Object.keys(formats).map(x=>'.'+x).join(',');input.setAttribute('aria-label',t('choose'));
         const help=node('p',t('limits'));const feedback=node('p');feedback.setAttribute('role','status');
         const list=node('ul');parent.append(input,help,list,feedback);
+        PhotoCapture.button(parent,input,signal);
         function urlFor(entry){const url=URL.createObjectURL(entry.file);urls.add(url);return url;}
         function cancel(entry){entry.xhr?.abort();}
         function draw() {
             list.querySelectorAll('video').forEach(video=>{video.pause();video.removeAttribute('src');video.load();});
             for(const url of urls)URL.revokeObjectURL(url);urls.clear();
             list.replaceChildren();input.disabled=busy;
+            parent.querySelectorAll(':scope > button').forEach(button=>{button.disabled=busy;});
             for(const entry of draft.files){
                 const row=node('li');row.append(node('span',entry.file.name+' · '+CityReportI18n.number(entry.file.size)+' B'));
                 const progress=node('progress');progress.max=100;progress.value=entry.progress||0;progress.setAttribute('aria-label',entry.file.name);row.append(progress);entry.progressNode=progress;

@@ -87,5 +87,19 @@
   "dashboard.refresh": "Оновити панель",
   "dashboard.activity": "Остання активність",
   "dashboard.unread": "Нові відповіді адміністратора",
-  "unread.filter": "Непрочитані"
+  "unread.filter": "Непрочитані",
+  "camera.title": "Камера",
+  "camera.preview": "Перегляд фото",
+  "camera.take": "Зробити фото",
+  "camera.retake": "Перезняти",
+  "camera.confirm": "Використати фото",
+  "camera.gallery": "Вибрати з галереї",
+  "camera.close": "Скасувати",
+  "camera.starting": "Запуск камери…",
+  "camera.ready": "Наведіть камеру й зробіть фото.",
+  "camera.fallback": "Камера недоступна або немає дозволу. Виберіть фото з галереї.",
+  "camera.review": "Перевірте фото перед підтвердженням.",
+  "camera.failed": "Не вдалося підготувати фото. Виберіть JPEG, PNG або WebP до 8 МіБ і 25 мегапікселів.",
+  "camera.open": "Зробити фото",
+  "camera.remove": "Видалити фото"
 }

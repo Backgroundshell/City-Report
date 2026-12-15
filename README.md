@@ -1,5 +1,16 @@
 # CityReport
 
+New-report photos and administrator/resident evidence composers offer separate
+camera and gallery actions. The camera requests rear-facing video only after
+an explicit click, supports review/retake/confirm/cancel, and falls back to gallery
+selection when unavailable or denied. Nothing uploads before confirmation and
+the normal submission flow. Confirmed photos are orientation-aware JPEGs without
+EXIF metadata, bounded to 8 MiB/25 megapixels so both initial and message paths
+accept them. Camera tracks and object URLs are released on review, cancellation,
+dialog closure and navigation. Camera access needs HTTPS or localhost.
+Automated checks use synthetic streams; real Android Chrome/iOS Safari camera,
+rotation and permission acceptance still requires physical-device verification.
+
 **Moje zgłoszenia** shows the total number of unread administrator messages
 (not the number of reports). Its **Unread** checkbox uses shareable
 `#/my-reports?unread=1` state. A visible, online resident tab polls the small

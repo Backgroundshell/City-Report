@@ -621,6 +621,72 @@ class InterfaceChecks(unittest.TestCase):
         page.wait_for_url('**/login')
         before=len(requests);page.clock.fast_forward(300000);self.assertEqual(len(requests),before)
 
+    def test_camera_capture_confirm_retake_cleanup_and_gemini(self):
+        page=self.login(role='resident',width=390)
+        page.evaluate("""() => {
+            window.stoppedTracks=0;window.cameraRequests=[];
+            navigator.mediaDevices.getUserMedia=async constraints=>{
+                cameraRequests.push(constraints);const canvas=document.createElement('canvas');canvas.width=80;canvas.height=60;
+                canvas.getContext('2d').fillRect(0,0,80,60);const stream=canvas.captureStream(10);
+                stream.getTracks().forEach(track=>{const stop=track.stop.bind(track);track.stop=()=>{stoppedTracks++;stop();};});
+                return stream;
+            };
+        }""")
+        page.locator('#my-report-button').click()
+        page.locator('.capture-actions').get_by_role('button',name='Zrób zdjęcie',exact=True).click()
+        dialog=page.locator('.photo-capture')
+        expect(dialog.locator('video')).to_be_visible()
+        expect(dialog.get_by_role('button',name='Zrób zdjęcie',exact=True)).to_be_enabled()
+        dialog.get_by_role('button',name='Zrób zdjęcie',exact=True).click()
+        expect(dialog.locator('img')).to_be_visible()
+        self.assertGreaterEqual(page.evaluate('stoppedTracks'),1)
+        dialog.get_by_role('button',name='Zrób ponownie',exact=True).click()
+        expect(dialog.get_by_role('button',name='Zrób zdjęcie',exact=True)).to_be_enabled()
+        dialog.get_by_role('button',name='Zrób zdjęcie',exact=True).click()
+        dialog.get_by_role('button',name='Użyj zdjęcia',exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(page.locator('#photo-preview')).to_be_visible()
+        expect(page.locator('[name=photo_data]')).to_have_value(re.compile('data:image/jpeg;base64,.+'))
+        page.locator('#describe').click()
+        expect(page.locator('#description')).not_to_have_value('')
+        self.assertTrue(self.images)
+        self.assertTrue(page.evaluate("cameraRequests.every(value=>value.audio===false&&value.video.facingMode.ideal==='environment')"))
+        self.assertGreaterEqual(page.evaluate('stoppedTracks'),2)
+        description=page.locator('#description').input_value()
+        page.locator('.capture-actions').get_by_role('button',name='Usuń zdjęcie',exact=True).click()
+        expect(page.locator('[name=photo_data]')).to_have_value('')
+        expect(page.locator('#photo-preview')).to_be_hidden()
+        expect(page.locator('#description')).to_have_value(description)
+
+    def test_camera_denial_gallery_fallback_and_navigation_cleanup(self):
+        page=self.login(role='resident',width=390,route='#/reports/1')
+        page.evaluate("() => {navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')};}")
+        page.locator('#report-evidence-controls').get_by_role('button',name='Zrób zdjęcie',exact=True).click()
+        dialog=page.locator('.photo-capture');expect(dialog).to_contain_text('Aparat niedostępny')
+        from PIL import Image
+        oriented=io.BytesIO()
+        with Image.new('RGB',(80,40)) as fixture:
+            exif=fixture.getexif();exif[274]=6;fixture.save(oriented,format='JPEG',exif=exif)
+        dialog.locator('input[type=file]').set_input_files({'name':'gallery.jpg','mimeType':'image/jpeg','buffer':oriented.getvalue()})
+        dialog.get_by_role('button',name='Użyj zdjęcia',exact=True).click()
+        expect(dialog).to_have_count(0);expect(page.locator('#report-evidence-controls li')).to_have_count(1)
+        row=page.locator('#report-evidence-controls li')
+        row.get_by_role('button',name='Podgląd',exact=True).click()
+        expect(row.locator('img')).to_be_visible()
+        dimensions=row.locator('img').evaluate('image => [image.naturalWidth,image.naturalHeight]')
+        self.assertEqual(dimensions,[40,80])
+        page.evaluate("""() => {window.releaseCamera=null;window.lateStops=0;
+            navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>window.releaseCamera=()=>{
+                const canvas=document.createElement('canvas');const stream=canvas.captureStream();
+                stream.getTracks().forEach(track=>{const stop=track.stop.bind(track);track.stop=()=>{lateStops++;stop();};});resolve(stream);
+            });} """)
+        page.locator('#report-evidence-controls').get_by_role('button',name='Zrób zdjęcie',exact=True).click()
+        page.goto(self.base+'/#/home')
+        expect(page.locator('.photo-capture')).to_have_count(0)
+        page.evaluate('() => {releaseCamera();}')
+        expect(page.locator('body')).to_have_attribute('data-view','home')
+        self.assertGreater(page.evaluate('lateStops'),0)
+
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")
