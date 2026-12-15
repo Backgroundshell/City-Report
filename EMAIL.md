@@ -1,11 +1,18 @@
 # Email delivery and operational setup
 
-Delivery is disabled by default. No sender, SMTP submission host or authorized
-credentials have been supplied, so live delivery is currently **not configured**.
+Delivery is disabled by default. The private local environment now has a working
+Brevo SMTP configuration; neither credentials nor encryption material belong in
+this document. Other environments require their own explicit configuration.
 An existing account may provide submission without additional cost only if its
 terms, sender policy and quota permit it. No paid provider is selected, and this
 implementation makes no claim that SES or another service is free. The operator
 must provide an approved existing/free sender before enabling production mail.
+
+Email password recovery uses the same encrypted security outbox; see
+[PASSWORD_RECOVERY.md](PASSWORD_RECOVERY.md). Local verification resend was traced
+from HTTP 202 through the outbox and worker to SMTP acceptance, followed by owner
+confirmation of actual mailbox receipt on 15 December 2026. Registration retries
+also issue a code for existing unverified accounts after the issuance cooldown.
 
 The application queues mail in PostgreSQL/SQLite and sends it from one leased
 background worker. HTTP requests never perform SMTP delivery. Every message body,

@@ -165,8 +165,8 @@ def administrator_summary(connection):
         r.created_at FROM reports r ORDER BY r.created_at DESC,r.id DESC LIMIT 5""")]
     categories={str(row['category_id']):row['amount'] for row in connection.execute(
         'SELECT category_id,COUNT(*) amount FROM reports GROUP BY category_id')}
-    days=[dict(row) for row in connection.execute("""SELECT substr(created_at,1,10) day,COUNT(*) amount
-        FROM reports WHERE created_at>=? GROUP BY substr(created_at,1,10)""",
+    days=[dict(row) for row in connection.execute('''SELECT substr(created_at,1,10) AS "day",COUNT(*) amount
+        FROM reports WHERE created_at>=? GROUP BY substr(created_at,1,10)''',
         ((datetime.now(timezone.utc)-timedelta(days=14)).date().isoformat(),))]
     return {'latest':latest,'categories':categories,'days':days}
 

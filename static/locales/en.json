@@ -741,5 +741,14 @@
   "performance.page": "Page {page}, results: {total}",
   "performance.changed": "The report list changed. Refresh the list before continuing.",
   "performance.ai_limited": "The snapshot includes {count} of {total} reports. Specify report numbers to narrow the analysis.",
-  "performance.invalid_query": "Invalid report listing or selection parameters."
+  "performance.invalid_query": "Invalid report listing or selection parameters.",
+  "recovery.title": "Recover password",
+  "recovery.sent": "If the account is eligible, we will email recovery instructions.",
+  "recovery.invalid": "The token is invalid or expired. Request a new one.",
+  "recovery.success": "Password changed. Sign in with your new password.",
+  "recovery.email": "CityReport recovery token: {token}\nValid for 15 minutes, for one use only. Open CityReport, choose Recover password and paste the token. Do not share it. If you did not request this, ignore this email.",
+  "recovery.request": "Email recovery token",
+  "recovery.token": "Token from your email",
+  "recovery.reset": "Set new password",
+  "recovery.back": "Back to sign in"
 }

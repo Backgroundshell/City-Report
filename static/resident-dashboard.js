@@ -14,7 +14,13 @@
                 const count=document.createElement('strong');count.textContent=CityReportI18n.number(data.metrics[code]||0);
                 link.append(label,count);stats.append(link);
             }
-            document.querySelector('#recent').innerHTML=data.recent_reports.map(card).join('') || '<p class="empty"></p>';
+            const recent=document.querySelector('#recent');
+            const focused=recent.contains(document.activeElement)?document.activeElement.getAttribute('href'):null;
+            const markup=data.recent_reports.map(card).join('') || '<p class="empty"></p>';
+            if(recent.innerHTML!==markup){
+                recent.innerHTML=markup;
+                if(focused)[...recent.querySelectorAll('a')].find(link=>link.getAttribute('href')===focused)?.focus({preventScroll:true});
+            }
             if(!data.recent_reports.length)document.querySelector('#recent .empty').textContent=CityReportI18n.t('resident.you_have_no_reports_yet');
             const activity=document.querySelector('#resident-activity');activity.replaceChildren();
             for(const event of data.activity){

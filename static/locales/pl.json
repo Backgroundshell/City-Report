@@ -741,5 +741,14 @@
   "performance.page": "Strona {page}, wyników: {total}",
   "performance.changed": "Lista zgłoszeń zmieniła się. Odśwież listę przed kontynuowaniem.",
   "performance.ai_limited": "Migawka obejmuje {count} z {total} zgłoszeń. Podaj numery zgłoszeń, aby zawęzić analizę.",
-  "performance.invalid_query": "Nieprawidłowe parametry listy lub wyboru zgłoszeń."
+  "performance.invalid_query": "Nieprawidłowe parametry listy lub wyboru zgłoszeń.",
+  "recovery.title": "Odzyskaj hasło",
+  "recovery.sent": "Jeśli konto kwalifikuje się do odzyskiwania, wyślemy instrukcje e-mailem.",
+  "recovery.invalid": "Token jest nieprawidłowy lub wygasł. Poproś o nowy.",
+  "recovery.success": "Hasło zmienione. Zaloguj się nowym hasłem.",
+  "recovery.email": "Token odzyskiwania CityReport: {token}\nWażny przez 15 minut, tylko do jednorazowego użycia. Otwórz CityReport, wybierz Odzyskaj hasło i wklej token. Nie udostępniaj go. Jeśli nie wysłano tej prośby, zignoruj wiadomość.",
+  "recovery.request": "Wyślij token odzyskiwania",
+  "recovery.token": "Token z wiadomości e-mail",
+  "recovery.reset": "Ustaw nowe hasło",
+  "recovery.back": "Wróć do logowania"
 }

@@ -240,7 +240,7 @@ def verify_migrations():
             with closing(connect()) as connection:
                 after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
-                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts','mail_state','mail_outbox','email_verifications','external_identities','oauth_states'}, 'Unexpected table inventory after feature migration'
+                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts','mail_state','mail_outbox','email_verifications','external_identities','oauth_states','password_recovery'}, 'Unexpected table inventory after feature migration'
                 assert connection.execute('SELECT COUNT(*) FROM attachments').fetchone()[0]==0
                 assert connection.execute('SELECT COUNT(*) FROM attachment_capacity').fetchone()[0]==1
                 assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'
@@ -609,6 +609,26 @@ def verify_mail_outbox():
             with app.db() as connection:connection.execute('DELETE FROM mail_outbox WHERE dedupe_key=?',(marker,))
 
 
+def verify_password_recovery():
+    import re
+    from contextlib import closing
+    from unittest.mock import patch
+    from cryptography.fernet import Fernet
+    import credentials, mail_delivery
+    with patch.dict(os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+        with closing(app.db()) as connection:
+            try:
+                account=connection.execute('SELECT email,password_hash FROM users WHERE id=2').fetchone()
+                credentials.request_recovery(connection,account['email'],'en')
+                payload=connection.execute("SELECT payload FROM mail_outbox WHERE kind='security' ORDER BY id DESC LIMIT 1").fetchone()[0]
+                token=re.search(r'[A-Za-z0-9_-]{43}',json.loads(mail_delivery.cipher().decrypt(payload.encode()))['text']).group()
+                assert credentials.recover(connection,account['email'],token,'SyntheticRecovery123!',hash_password=app.hash_password)
+                assert not credentials.recover(connection,account['email'],token,'SyntheticRecovery456!',hash_password=app.hash_password)
+                assert connection.execute('SELECT COUNT(*) FROM sessions WHERE user_id=2').fetchone()[0]==0
+            finally:connection.rollback()
+    print('PASS PostgreSQL encrypted recovery, single use and session revocation; fixture transaction rolled back')
+
+
 if __name__ == "__main__":
     main()
     verify_registration()
@@ -616,6 +636,7 @@ if __name__ == "__main__":
     verify_migrations()
     verify_audit_identity()
     verify_mail_outbox()
+    verify_password_recovery()
     # Exercise the actual narrowly scoped Nginx upload path and PG link transaction.
     client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     def attachment_request(path,data=None,headers=None):

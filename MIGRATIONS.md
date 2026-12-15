@@ -125,3 +125,10 @@ and [backup/restore documentation](https://www.postgresql.org/docs/17/backup-dum
 
 Migration 9 requires reader 9, adds email verification challenges and preserves
 existing users as verified. Older readers cannot create unverified accounts safely.
+
+Migration 14 adds a per-account password recovery digest, password-version digest
+and issuance/expiry timestamps. Existing users, sessions, reports and attachments
+are unchanged by the migration. Recovery itself revokes sessions only when a
+valid single-use proof successfully changes that account's password. The schema
+expansion retains minimum reader 12; old writers' password changes invalidate
+proof through its password-version digest. See [PASSWORD_RECOVERY.md](PASSWORD_RECOVERY.md).

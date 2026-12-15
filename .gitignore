@@ -64,3 +64,5 @@ backups/
 .deploy.lock
 .releases/
 .release-manifests/
+
+!/tests/test_password_recovery.py

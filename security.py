@@ -16,7 +16,7 @@ class RateLimited(Exception):
         super().__init__('Too many requests. Please try again later.')
 
 
-POLICIES = {'LOGIN': (30, 60), 'REGISTER': (10, 60), 'AI': (40, 60),
+POLICIES = {'RECOVERY': (5, 60), 'LOGIN': (30, 60), 'REGISTER': (10, 60), 'AI': (40, 60),
             'UPLOAD': (20, 60), 'WRITE': (120, 60), 'READ': (300, 60), 'VERIFY': (10, 60),'SECURITY':(5,60),'OAUTH':(10,60)}
 
 

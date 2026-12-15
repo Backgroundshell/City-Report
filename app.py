@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import unicodedata
@@ -454,7 +455,8 @@ def migration_registry():
         database.Migration(10, "account-appearance", preferences.migrate_theme, 9),
         database.Migration(11, "report-email-preferences", preferences.migrate_report_emails, 11),
         database.Migration(12, "google-identity-linking", google_auth.migrate, 12),
-        database.Migration(13, "bounded-query-indexes", database.migrate_query_indexes, 12))
+        database.Migration(13, "bounded-query-indexes", database.migrate_query_indexes, 12),
+        database.Migration(14, "password-recovery", credentials.migrate_recovery, 12))
 
 
 def init_db():
@@ -931,6 +933,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
+                    'RECOVERY' if path in ('/api/password/request','/api/password/reset') else
                     'OAUTH' if path=='/api/auth/google/start' else
                     'SECURITY' if path in ('/api/account/password','/api/auth/google/unlink') else
                     'VERIFY' if path in ('/api/ai/check','/api/verification/request','/api/verification/confirm') else
@@ -939,8 +942,29 @@ class Handler(BaseHTTPRequestHandler):
             self.consume_limit(policy,'client:'+client)
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
-            if policy in ('LOGIN','REGISTER','VERIFY') and isinstance(data.get('email'),str):
+            if policy in ('LOGIN','REGISTER','VERIFY','RECOVERY') and isinstance(data.get('email'),str):
                 self.consume_limit(policy,'account:'+data['email'][:254].strip().casefold())
+            if path in ('/api/password/request','/api/password/reset'):
+                language=self.request_locale()
+                email=data.get('email','')
+                if not isinstance(email,str) or len(email)>254:
+                    return self.send_json({'error':localization.translate('recovery.invalid',language)},400)
+                if path.endswith('/request'):
+                    started=time.monotonic()
+                    try:
+                        if verification.delivery_ready():
+                            with closing(db()) as connection,connection:
+                                credentials.request_recovery(connection,email,language)
+                    except mail_delivery.MailError:
+                        pass  # Same response for provider/configuration/queue failures.
+                    time.sleep(max(0,0.2-(time.monotonic()-started)))
+                    return self.send_json({'message':localization.translate('recovery.sent',language)},202)
+                if not valid_registration_password(data.get('new_password')):
+                    return self.send_json({'error':localization.translate('password.invalid',language)},400)
+                with closing(db()) as connection,connection:
+                    valid=credentials.recover(connection,email,data.get('token'),data['new_password'],hash_password=hash_password)
+                return self.send_json({'message':localization.translate('recovery.success',language)} if valid else
+                    {'error':localization.translate('recovery.invalid',language)},200 if valid else 400)
             if path=='/api/auth/google/start':
                 user=self.current_user()
                 if user:self.consume_limit(policy,'user:'+str(user['id']))
@@ -993,7 +1017,10 @@ class Handler(BaseHTTPRequestHandler):
                     if cursor.rowcount:
                         database.write_audit(c, 'account.registered', cursor.lastrowid,
                                              context={'account_id': cursor.lastrowid})
-                        if verification.delivery_ready():verification.issue(c,email,language)
+                    # A retry after SMTP configuration must also recover an
+                    # existing unverified registration. The neutral response,
+                    # cooldown and account/IP limits apply to both cases.
+                    if verification.delivery_ready():verification.issue(c,email,language)
                 # No identity, redirect or session cookie may distinguish the two
                 # outcomes. Authentication remains an explicit separate action.
                 return self.send_json({"message": localization.translate('resident.registration_confirmation',self.request_locale()),

@@ -37,6 +37,36 @@ def image_fixture():
 
 
 class InterfaceChecks(unittest.TestCase):
+    def test_password_recovery_form_and_single_use_reset(self):
+        import credentials, mail_delivery
+        from cryptography.fernet import Fernet
+        page=self.open_page(width=390)
+        page.goto(self.base+'/login')
+        for language in ('pl','en','uk'):
+            page.locator('[data-language-select]').select_option(language)
+            page.locator('#recovery-open').click()
+            expect(page.locator('#recovery-panel h2')).to_have_text(page.evaluate("CityReportI18n.t('recovery.title')"))
+            page.locator('#recovery-request input').fill('absent@example.invalid')
+            page.locator('#recovery-request button').click()
+            expect(page.locator('#recovery-feedback')).to_have_text(page.evaluate("CityReportI18n.t('recovery.sent')"))
+            page.locator('#recovery-back').click()
+        with patch.dict(os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+            with closing(app.db()) as connection,connection:
+                credentials.request_recovery(connection,'jan@cityreport.local','en')
+                payload=connection.execute("SELECT payload FROM mail_outbox WHERE kind='security' ORDER BY id DESC LIMIT 1").fetchone()[0]
+            token=re.search(r'[A-Za-z0-9_-]{43}',json.loads(mail_delivery.cipher().decrypt(payload.encode()))['text']).group()
+            page.locator('#recovery-open').click()
+            page.locator('#recovery-request input').fill('jan@cityreport.local')
+            page.locator('#recovery-reset [name=token]').fill(token)
+            page.locator('#recovery-reset [name=new_password]').fill('RecoveredPassword123!')
+            page.locator('#recovery-reset button').click()
+            expect(page.locator('#recovery-feedback')).to_have_text(page.evaluate("CityReportI18n.t('recovery.success')"))
+            expect(page.locator('#recovery-reset [name=token]')).to_have_value('')
+            page.locator('#recovery-back').click()
+            page.locator('#password').fill('RecoveredPassword123!')
+            page.locator('#login-submit').click()
+            page.wait_for_url(re.compile('/#'))
+
     def test_release_viewport_language_theme_accessibility_matrix(self):
         for role in ('resident','admin'):
             page=self.login(role=role,width=390)
@@ -1089,6 +1119,10 @@ class InterfaceChecks(unittest.TestCase):
         href=page.locator('#recent .report-card-link').first.get_attribute('href')
         page.goto(self.base+'/'+href)
         expect(page.locator('#detail-description')).to_be_visible()
+        # Hold the dashboard refresh until after focus moves to a report link.
+        # The response must not detach the keyboard user's activation target.
+        pending=[]
+        page.route('**/api/resident/dashboard',lambda route:pending.append(route))
         focus=page.evaluate("""() => new Promise(resolve => {
             window.addEventListener('hashchange', () => {
                 const link=document.querySelector('#recent .report-card-link');
@@ -1101,6 +1135,15 @@ class InterfaceChecks(unittest.TestCase):
             location.hash='/home';
         })""")
         self.assertTrue(focus['retained'],f"Route callback stole link focus: {focus['active']}")
+        page.wait_for_function("document.body.dataset.view==='home'")
+        self.assertEqual(len(pending),1)
+        response=pending[0].fetch()
+        refreshed=response.json()
+        refreshed['recent_reports'][0]['title']+=' refreshed'
+        pending[0].fulfill(response=response,json=refreshed)
+        expect(page.locator('#resident-dashboard-feedback')).to_have_text('')
+        expect(page.locator('#recent .report-card-link').first).to_be_focused()
+        page.unroute('**/api/resident/dashboard')
         page.keyboard.press('Enter')
         expect(page.locator('#detail-description')).to_be_visible()
         self.assertEqual(page.evaluate('location.hash'),href)
@@ -1309,20 +1352,22 @@ class InterfaceChecks(unittest.TestCase):
         def overview(route):
             response = route.fetch()
             data = response.json()
-            for report in data['reports']:
+            for report in data.get('reports',data.get('recent_reports',[])):
                 report['title'] = "Resident's <em>literal title</em>"
                 report['description'] = '<em>Literal description</em>'
                 report['category_color'] = 'invalid-color'
-            for category in data['categories']:
+            for category in data.get('categories',[]):
                 category['color'] = 'invalid-color'
             route.fulfill(response=response,json=data)
         page.route('**/api/overview',overview)
+        page.route('**/api/resident/dashboard',overview)
         page.reload()
         expect(page.locator('body')).to_have_attribute('data-view','home')
         card = page.locator('#recent .report-card').first
         expect(card.locator('h3')).to_have_text("Resident's <em>literal title</em>")
         self.assertEqual(card.locator('em').count(),0)
         self.assertEqual(card.locator('.category-dot').get_attribute('style'),'background:#2f80ed')
+        page.unroute_all(behavior='wait')
 
     def test_invalid_upload_is_rejected_without_losing_description(self):
         page = self.login(role='resident',width=390)
