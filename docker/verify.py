@@ -572,3 +572,29 @@ if __name__ == "__main__":
     verify_proxy_origin_and_headers()
     verify_migrations()
     verify_audit_identity()
+    # Exercise the actual narrowly scoped Nginx upload path and PG link transaction.
+    client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def attachment_request(path,data=None,headers=None):
+        response=client.open(urllib.request.Request('http://frontend'+path,data=data,headers=headers or {}),timeout=15)
+        with response:return response.status,response.headers,response.read()
+    attachment_request('/api/login',json.dumps({'email':'anna@cityreport.local',
+        'password':os.getenv('CITYREPORT_ADMIN_PASSWORD','CityReportAdmin123!')}).encode(),{'Content-Type':'application/json'})
+    report=None
+    try:
+        categories=json.loads(attachment_request('/api/overview')[2])['categories']
+        report=json.loads(attachment_request('/api/reports',json.dumps({'title':'Attachment transport fixture',
+            'description':'Synthetic evidence','address':'Fixture','category_id':categories[0]['id']}).encode(),{'Content-Type':'application/json'})[2])['id']
+        item=json.loads(attachment_request(f'/api/reports/{report}/attachments',b'private integration evidence',
+            {'Content-Type':'text/plain','X-Filename':'fixture.txt'})[2])
+        attachment_request(f'/api/reports/{report}/messages',json.dumps({'body':'Evidence caption',
+            'request_id':str(uuid.uuid4()),'attachments':[item['id']]}).encode(),{'Content-Type':'application/json'})
+        code,headers,body=attachment_request('/api/attachments/'+item['id'],headers={'Range':'bytes=0-6'})
+        assert code==206 and body==b'private' and headers['X-Content-Type-Options']=='nosniff'
+        assert json.loads(attachment_request(f'/api/reports/{report}/history')[2])['events'][-1]['attachments']==[item]
+        print('PASS Nginx binary attachment upload, PostgreSQL atomic link, private range delivery and history metadata')
+    finally:
+        if report is not None:
+            with app.db() as connection:
+                connection.execute("DELETE FROM audit_log WHERE entity='report' AND entity_id=?",(report,))
+                connection.execute('DELETE FROM reports WHERE id=?',(report,))
+            app.attachment_storage().cleanup(app.db)

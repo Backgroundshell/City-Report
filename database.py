@@ -309,8 +309,12 @@ def report_history(connection, report_id, user, *, after=None, limit=50):
         WHERE e.report_id=?'''+clause+' ORDER BY e.created_at,e.id LIMIT ?',tuple(args+[limit+1]))]
     more = len(entries)>limit
     entries = entries[:limit]
-    for entry in entries:
-        entry['attachments'] = []
+    by_id={entry['id']:entry for entry in entries}
+    for entry in entries:entry['attachments']=[]
+    if entries:
+        placeholders=','.join('?' for _ in entries)
+        for row in connection.execute("SELECT id,filename,media_type,size,message_id FROM attachments WHERE report_id=? AND status='linked' AND message_id IN ("+placeholders+") ORDER BY id",tuple([report_id]+list(by_id))):
+            item=dict(row);by_id[item.pop('message_id')]['attachments'].append(item)
     return {'events':entries,'next_cursor':entries[-1]['id'] if more else None}
 
 
@@ -329,12 +333,15 @@ def add_report_message(connection, report_id, user, data):
         raise HistoryError('Tylko administrator może zmienić status lub rodzaj odpowiedzi.',403)
     if status is not None and (not isinstance(status,str) or status not in REPORT_STATUSES):
         raise HistoryError('Wybierz poprawny kod statusu zgłoszenia.')
-    if data.get('attachments') not in (None,[]):
-        raise HistoryError('Załączniki wymagają osobnego, autoryzowanego przesyłania.')
+    attachments=data.get('attachments',[])
+    if attachments is None:attachments=[]
+    if not isinstance(attachments,list) or len(attachments)>10 or any(not isinstance(key,str) or not re.fullmatch('[0-9a-f]{32}',key) for key in attachments) or len(set(attachments))!=len(attachments):
+        raise HistoryError('Wybierz do dziesięciu różnych załączników.')
     if not isinstance(request_id,str) or not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}',request_id,re.I):
         raise HistoryError('Przekaż identyfikator UUID request_id, zachowywany przy ponowieniu.')
     request_id = request_id.lower()
     fingerprint={'body':body.strip(),'type':kind,'status':status}
+    if attachments:fingerprint['attachments']=attachments
     # Keep existing retry hashes unchanged when the new optional fields are absent.
     for key in ('reason','expected_status_version'):
         if key in data:fingerprint[key]=data[key]
@@ -355,6 +362,10 @@ def add_report_message(connection, report_id, user, data):
     if status is not None:
         change_report_status(connection,report_id,user,status,data.get('reason'),
                              expected_version=data.get('expected_status_version'),timestamp=timestamp,event_id=event_id)
+    if attachments:
+        import app
+        import attachment_api
+        app.attachment_storage().link(connection,attachments,user,report_id,event_id,max_total=attachment_api.limit('message'))
     return {'ok':True,'id':event_id,'report_id':report_id,'replayed':False}
 
 

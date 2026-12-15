@@ -1,5 +1,27 @@
 # CityReport
 
+Message attachments use staged binary uploads: `POST /api/reports/{id}/attachments`
+with a matching `Content-Type`, percent-encoded `X-Filename` and exact
+`Content-Length`; include returned IDs in the message's `attachments` array.
+Only the uploader can link staging to their own message, atomically with its
+status/history/audit. Linked files are available to the report owner and admins
+at `GET`/`HEAD /api/attachments/{id}`, with single byte ranges and private caching.
+`POST /api/attachments/{id}/cancel` cancels owned staging. Unlinked files cannot
+be downloaded. Expired staging is reclaimed by the existing bounded cleanup.
+
+Limits use decimal bytes: 10,000,000/image, 20,000,000/document,
+100,000,000/video, 150,000,000/message, at most ten files. Override backend
+`CITYREPORT_ATTACHMENT_IMAGE_BYTES`, `DOCUMENT_BYTES`, `VIDEO_BYTES`, or
+`MESSAGE_BYTES` (same prefix) with positive values up to 150,000,000; the proxy
+upload ceiling remains 100,000,000 bytes. General JSON requests retain 12 MiB.
+JPEG/PNG/WebP are verified still images up to 25 megapixels; documents are
+PDF, UTF-8 TXT or bounded nonmacro DOCX; videos are MP4, MOV or WebM, validated
+with FFmpeg/ffprobe. Docker includes it; native installations need it on PATH.
+Linux video probing runs with memory/CPU/file-descriptor limits, no network
+protocols and a ten-second timeout. Downloads use attachment disposition and
+nosniff; validation is not an antivirus service. Existing initial-report photos
+retain their original limits and bytes. Multi-file controls follow separately.
+
 **Language / Język:** [English](README.md) | [Polski](README.pl.md)
 
 Issue #13 adds persistent request limits and bounded resource use. Defaults per 60-second fixed window are 30 logins, 10 registrations, 40 AI requests, 20 photo uploads, 120 other writes and 300 API reads. Authentication is limited by both client address and normalized account; authenticated writes/AI/uploads also have per-user limits across sessions/devices. Automatic photo descriptions share the AI quota. HTTP 429 includes `Retry-After`; throttled work does not call Gemini or hash another login password.

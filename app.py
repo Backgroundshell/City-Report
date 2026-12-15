@@ -30,6 +30,7 @@ import database
 import localization
 import reports as resident_reports
 import attachment_store
+import attachment_api
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -622,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-cache')
         try:
             self.end_headers()
-            self.wfile.write(body)
+            if self.command!='HEAD':self.wfile.write(body)
         except ConnectionError:
             return
 
@@ -643,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
         for key,value in (headers or {}).items(): self.send_header(key,str(value))
         try:
             self.end_headers()
-            self.wfile.write(body)
+            if self.command!='HEAD':self.wfile.write(body)
         except ConnectionError:
             # A location lookup can finish after the browser cancels it.
             return
@@ -681,6 +682,8 @@ class Handler(BaseHTTPRequestHandler):
                               cookie=self.session_cookie(token, SESSION_SECONDS))
     def do_GET(self):
         path=urlparse(self.path).path
+        attachment_match=re.fullmatch(r'/api/attachments/([0-9a-f]{32})',path)
+        if attachment_match:return attachment_api.download(self,attachment_match[1])
         if path.startswith('/api/'):
             try:
                 client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
@@ -787,8 +790,15 @@ class Handler(BaseHTTPRequestHandler):
                 and not any(part.startswith('.') for part in file.relative_to(STATIC.resolve()).parts)):
             return self.send_static_file(file)
         self.send_json({"error":"Nie znaleziono zasobu"},404)
+    def do_HEAD(self):
+        match=re.fullmatch(r'/api/attachments/([0-9a-f]{32})',urlparse(self.path).path)
+        if match:return attachment_api.download(self,match[1],head=True)
+        return self.send_json({'error':'Not found.'},404)
+
     def do_POST(self):
         path=urlparse(self.path).path
+        upload_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/attachments',path)
+        if upload_match:return attachment_api.upload(self,int(upload_match[1]))
         if self.headers.get_content_type() != "application/json": return self.send_json({"error":"Wymagany format JSON"},415)
         origin = self.headers.get('Origin')
         if origin:
@@ -858,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            cancel_match=re.fullmatch(r'/api/attachments/([0-9a-f]{32})/cancel',path)
+            if cancel_match:return attachment_api.cancel(self,cancel_match[1])
             if path == '/api/preferences/language':
                 language = localization.locale(data.get('locale'),strict=True)
                 if user['locale'] != language or not user['locale_explicit']:
@@ -1028,7 +1040,7 @@ class Handler(BaseHTTPRequestHandler):
                                          context={'category_id': cur.lastrowid})
                     return self.send_json({'ok':True})
         except security.RateLimited as error: return self.rate_limited(error)
-        except (city.CityError, priorities.PriorityError, database.HistoryError) as error: return self.send_json({"error":str(error)},error.status)
+        except (city.CityError, priorities.PriorityError, database.HistoryError, attachment_store.StorageError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
         except OverflowError as error: return self.send_json({'error':str(error)},413)
         except (ValueError, UnicodeError) as error: return self.send_json({"error":str(error)},400)

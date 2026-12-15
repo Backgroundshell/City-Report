@@ -1,5 +1,29 @@
 # CityReport
 
+Załączniki wiadomości korzystają z etapowego przesyłania binarnego:
+`POST /api/reports/{id}/attachments` z właściwym `Content-Type`, nazwą
+zakodowaną procentowo w `X-Filename` i dokładnym `Content-Length`.
+Zwrócone identyfikatory przekaż w tablicy `attachments` wiadomości. Tylko
+wysyłający może powiązać pliki ze swoją wiadomością; zapis jest atomowy ze
+statusem, historią i dziennikiem. Właściciel zgłoszenia i administrator pobierają
+powiązane pliki przez `GET`/`HEAD /api/attachments/{id}`, także pojedynczy zakres
+bajtów. `POST /api/attachments/{id}/cancel` anuluje własny plik tymczasowy.
+Niepowiązanych plików nie można pobrać; usuwa je istniejące ograniczone sprzątanie.
+
+Limity oznaczają bajty dziesiętne: 10 000 000/obraz, 20 000 000/dokument,
+100 000 000/film, 150 000 000/wiadomość, maksymalnie dziesięć plików.
+Zmienne backendu `CITYREPORT_ATTACHMENT_IMAGE_BYTES`, `DOCUMENT_BYTES`,
+`VIDEO_BYTES`, `MESSAGE_BYTES` (ten sam prefiks) przyjmują dodatnie wartości
+do 150 000 000; proxy nadal ogranicza pojedynczy upload do 100 000 000 bajtów.
+Ogólny limit JSON pozostaje 12 MiB. JPEG/PNG/WebP to sprawdzane nieruchome obrazy
+do 25 megapikseli; dokumenty: PDF, TXT UTF-8 i ograniczony DOCX bez makr;
+filmy: MP4, MOV, WebM, sprawdzane przez FFmpeg/ffprobe. Docker zawiera narzędzie;
+instalacja natywna wymaga go w PATH. Linux ogranicza pamięć, CPU i deskryptory
+procesu sprawdzającego, wyłącza protokoły sieciowe i stosuje timeout dziesięciu
+sekund. Pobieranie używa disposition attachment i nosniff; walidacja nie jest
+antywirusem. Dotychczasowe zdjęcia zgłoszeń zachowują limity i oryginalne bajty.
+Kontrolki wyboru wielu plików są osobną kolejną funkcją.
+
 **Language / Język:** [English](README.md) | [Polski](README.pl.md)
 
 Zgłoszenie #13 dodaje trwałe limity żądań i ograniczenia zasobów. Domyślne wartości na stałe okno 60 sekund wynoszą 30 logowań, 10 rejestracji, 40 żądań AI, 20 przesyłanych zdjęć, 120 pozostałych zapisów i 300 odczytów API. Uwierzytelnianie jest ograniczane według adresu klienta oraz znormalizowanego konta; zapis, AI i przesyłanie zdjęć mają dodatkowe limity użytkownika wspólne dla sesji i urządzeń. Automatyczny opis zdjęcia korzysta ze wspólnego limitu AI. HTTP 429 zawiera `Retry-After`; odrzucone żądania nie wywołują Gemini ani kolejnego haszowania hasła.
