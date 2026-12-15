@@ -17,6 +17,30 @@ import app
 import validation
 
 
+class ReleaseAuthorizationMatrix(unittest.TestCase):
+    """Use ordinary requests and synthetic identities to check role boundaries."""
+    def test_protected_reads_require_a_session_and_keep_other_residents_private(self):
+        import test_auth as fixtures
+        fixture=fixtures.AuditIdentityTests('test_system_and_registration_events_do_not_invent_authenticated_authors')
+        fixture.setUp()
+        try:
+            owner=fixture.login('jan@cityreport.local','CityReport123!')
+            admin=fixture.login()
+            with closing(app.db()) as connection,connection:
+                identity=connection.execute("INSERT INTO users(name,email,role,password_hash) SELECT 'Matrix resident','matrix@example.invalid','Mieszkaniec',password_hash FROM users WHERE id=2").lastrowid
+                report=connection.execute("INSERT INTO reports(user_id,category_id,title,description,address,status,created_at,updated_at) VALUES(?,1,'Private matrix report','Private matrix body','Private address','Nowe',?,?)",(identity,app.now(),app.now())).lastrowid
+            for path in ('/api/overview','/api/account','/api/preferences','/api/reports','/api/resident/dashboard','/api/resident/unread','/api/reports/1/history'):
+                self.assertEqual(fixture.request('GET',path)[0],401,path)
+            for path in (f'/api/reports/{report}',f'/api/reports/{report}/history',f'/api/reports/{report}/thumbnail'):
+                self.assertEqual(fixture.request('GET',path,cookie=owner)[0],404,path)
+            for path in ('/api/ai/status','/api/city/cases'):
+                self.assertEqual(fixture.request('GET',path,cookie=owner)[0],403,path)
+            self.assertEqual(fixture.request('GET',f'/api/reports/{report}',cookie=admin)[0],200)
+            self.assertNotIn('Private matrix body',json.dumps(fixture.request('GET','/api/overview',cookie=owner)[2]))
+        finally:
+            fixture.doCleanups()
+
+
 def photograph(format='PNG'):
     output = io.BytesIO()
     Image.new('RGB', (12, 12), '#808080').save(output, format=format)
