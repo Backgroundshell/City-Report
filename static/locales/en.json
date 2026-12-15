@@ -700,5 +700,17 @@
   "password.mismatch": "The new passwords do not match.",
   "password.success": "Password changed. Other sessions were signed out.",
   "password.error": "Could not change the password. Try again.",
-  "password.audit": "Password changed"
+  "password.audit": "Password changed",
+  "notifications.title": "Report emails",
+  "notifications.response": "Administrator responses",
+  "notifications.status": "Status changes",
+  "notifications.resolved": "Resolutions",
+  "notifications.rejected": "Rejections",
+  "notifications.information": "Information requests",
+  "notifications.policy": "Security and verification emails stay enabled. Changes apply to future events; already queued emails remain eligible.",
+  "notifications.save": "Save email preferences",
+  "notifications.reload": "Reload preferences",
+  "notifications.loading": "Saving or loading preferences...",
+  "notifications.saved": "Email preferences saved.",
+  "notifications.error": "Could not save or load preferences. Try again."
 }

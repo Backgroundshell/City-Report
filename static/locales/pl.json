@@ -700,5 +700,17 @@
   "password.mismatch": "Nowe hasła nie są zgodne.",
   "password.success": "Zmieniono hasło. Pozostałe sesje zostały wylogowane.",
   "password.error": "Nie udało się zmienić hasła. Spróbuj ponownie.",
-  "password.audit": "Zmieniono hasło"
+  "password.audit": "Zmieniono hasło",
+  "notifications.title": "E-maile o zgłoszeniach",
+  "notifications.response": "Odpowiedzi administratora",
+  "notifications.status": "Zmiany statusu",
+  "notifications.resolved": "Rozwiązania",
+  "notifications.rejected": "Odrzucenia",
+  "notifications.information": "Prośby o informacje",
+  "notifications.policy": "Poczta bezpieczeństwa i weryfikacyjna pozostaje włączona. Zmiany dotyczą przyszłych zdarzeń; wcześniej zakolejkowane e-maile pozostają do wysłania.",
+  "notifications.save": "Zapisz preferencje poczty",
+  "notifications.reload": "Wczytaj preferencje ponownie",
+  "notifications.loading": "Zapisywanie lub wczytywanie preferencji...",
+  "notifications.saved": "Zapisano preferencje poczty.",
+  "notifications.error": "Nie udało się zapisać lub wczytać preferencji. Spróbuj ponownie."
 }

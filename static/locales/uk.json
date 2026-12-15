@@ -700,5 +700,17 @@
   "password.mismatch": "Нові паролі не збігаються.",
   "password.success": "Пароль змінено. Інші сеанси завершено.",
   "password.error": "Не вдалося змінити пароль. Спробуйте ще раз.",
-  "password.audit": "Пароль змінено"
+  "password.audit": "Пароль змінено",
+  "notifications.title": "Листи про звернення",
+  "notifications.response": "Відповіді адміністратора",
+  "notifications.status": "Зміни статусу",
+  "notifications.resolved": "Вирішення",
+  "notifications.rejected": "Відхилення",
+  "notifications.information": "Запити інформації",
+  "notifications.policy": "Листи безпеки та підтвердження залишаються увімкненими. Зміни діють для майбутніх подій; листи в черзі залишаються до надсилання.",
+  "notifications.save": "Зберегти налаштування",
+  "notifications.reload": "Перезавантажити налаштування",
+  "notifications.loading": "Збереження або завантаження...",
+  "notifications.saved": "Налаштування збережено.",
+  "notifications.error": "Не вдалося зберегти або завантажити налаштування."
 }

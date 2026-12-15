@@ -2069,3 +2069,19 @@ class PasswordChangeTests(unittest.TestCase):
         self.assertEqual(results.count(200),1)
         self.assertEqual(results.count(401),1)
         self.assertEqual(app.rows('SELECT COUNT(*) count FROM sessions WHERE user_id=2')[0]['count'],1)
+
+
+class NotificationPreferenceTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_partial_boolean_updates_are_owned_and_persisted(self):
+        resident=self.login('jan@cityreport.local','CityReport123!');admin=self.login()
+        original=self.request('GET','/api/preferences',cookie=resident)[2]['report_emails']
+        self.assertTrue(all(original.values()))
+        self.assertEqual(self.request('POST','/api/preferences/report-emails',{'response':False},resident)[0],200)
+        changed=self.request('GET','/api/preferences',cookie=resident)[2]['report_emails'];self.assertFalse(changed['response']);self.assertTrue(changed['status'])
+        self.assertTrue(self.request('GET','/api/preferences',cookie=admin)[2]['report_emails']['response'])
+        for data in ({'response':0},{'security':False},{'user_id':1},{}, {'response':'false'}):
+            self.assertEqual(self.request('POST','/api/preferences/report-emails',data,resident)[0],400)

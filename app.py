@@ -425,7 +425,8 @@ def migration_registry():
         database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6),
         database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8),
         database.Migration(9, "verified-email-accounts", verification.migrate, 9),
-        database.Migration(10, "account-appearance", preferences.migrate_theme, 9))
+        database.Migration(10, "account-appearance", preferences.migrate_theme, 9),
+        database.Migration(11, "report-email-preferences", preferences.migrate_report_emails, 11))
 
 
 def init_db():
@@ -942,6 +943,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({'ok':True},cookie=self.session_cookie(token,SESSION_SECONDS))
             if path=='/api/preferences/theme':
                 with closing(db()) as connection,connection:result=preferences.set_theme(connection,user,data)
+                return self.send_json(result)
+            if path=='/api/preferences/report-emails':
+                with closing(db()) as connection,connection:result=preferences.set_report_emails(connection,user,data)
                 return self.send_json(result)
             read_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/read',path)
             if read_match:

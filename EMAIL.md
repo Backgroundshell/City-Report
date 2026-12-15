@@ -106,3 +106,8 @@ Reusing the same key is idempotent; use a different key only for an intentional
 new attempt. Combined status events resolve to their message event. Current
 verification/preferences still apply. Delivery must be configured first. No
 operator command grants report access or restores database contents.
+
+Migration 11 stores five independent optional report-email flags (all default on).
+Combined events choose information, resolved, rejected, status, response in that
+order and consult just that flag at enqueue time. Already queued delivery is not
+retroactively cancelled; security/verification messages bypass optional flags.

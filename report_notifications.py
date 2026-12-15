@@ -33,6 +33,7 @@ def enqueue_event(connection,report_id,event_id,*,recovery_key=None):
     related=connection.execute("SELECT new_status FROM report_events WHERE related_event_id=? AND event_type='status_changed' ORDER BY id DESC LIMIT 1",(event_id,)).fetchone()
     changed=related['new_status'] if related else event.get('new_status') if event['event_type']=='status_changed' else None
     kind='information' if event.get('message_type')=='information_request' else 'resolved' if changed=='resolved' else 'rejected' if changed=='rejected' else 'status' if changed else 'response'
+    if not owner.get('notify_'+kind,1):return None
     language=localization.locale(owner.get('locale'));labels=TEXT[language]
     title=owner['title'];safe_title=re.sub(r'[\r\n\x00]+',' ',title)[:120]
     status=localization.status_label(owner['status'],language)
