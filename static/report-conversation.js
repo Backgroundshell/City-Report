@@ -32,6 +32,7 @@
         function showReason(){if(administrator){reason.parentElement.hidden=status.value!=='rejected';reason.required=status.value==='rejected';}}
         showReason();
         const evidence=element('div');evidence.id='report-evidence-controls';evidence.hidden=true;form.append(evidence);
+        const attachments=AttachmentControls.create(evidence,report,draft,signal);
         const feedback=element('p',draft.sent?t('sent'):'');feedback.id='report-message-feedback';feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');form.append(feedback);
         const button=element('button',t('send'));button.type='submit';button.className='primary';button.id='report-message-send';form.append(button);
         function saveDraft(){Object.assign(draft,{body:body.value,type:kind.value,status:status.value,reason:reason.value,sent:false});}
@@ -41,10 +42,15 @@
             event.preventDefault();if(button.disabled || signal.aborted)return;
             saveDraft();
             if(!draft.body.trim()){feedback.textContent=t('empty');body.focus();return;}
-            const content={body:draft.body,type:draft.type,status:draft.status,reason:draft.status==='rejected'?draft.reason:''};
+            button.disabled=true;feedback.textContent=t('sending');
+            let files;
+            try{files=await attachments.stage();}catch(error){if(!signal.aborted){feedback.textContent=error.message;button.disabled=false;}return;}
+            if(signal.aborted)return;
+            const content={body:draft.body,type:draft.type,status:draft.status,reason:draft.status==='rejected'?draft.reason:'',attachments:files};
             const attemptKey=JSON.stringify(content);
             if(attemptKey!==draft.attemptKey) {
                 const payload={body:draft.body,type:draft.type,request_id:crypto.randomUUID()};
+                if(files.length)payload.attachments=files;
                 if(draft.status){payload.status=draft.status;payload.expected_status_version=report.status_version;}
                 if(draft.status==='rejected')payload.reason=draft.reason;
                 Object.assign(draft,{attemptKey,payload});
@@ -59,6 +65,7 @@
                 const result=await response.json();
                 if(!response.ok)throw new Error(result.error || t('failed'));
                 if(signal.aborted)return;
+                attachments.dispose();
                 drafts.set(key,{body:'',type:'message',status:'',reason:'',sent:true});
                 await onSent();
             } catch(error) {

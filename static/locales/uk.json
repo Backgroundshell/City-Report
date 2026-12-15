@@ -55,5 +55,20 @@
   "conversation.type.repair_confirmed": "Підтвердження ремонту",
   "conversation.type.rejection_explanation": "Пояснення проблеми",
   "conversation.type.information_request": "Запит додаткової інформації",
-  "conversation.resident_title": "Відповісти у зверненні"
+  "conversation.resident_title": "Відповісти у зверненні",
+  "attachments.choose": "Вибрати файли",
+  "attachments.limits": "Зображення 10 МБ, документи 20 МБ, відео 100 МБ; разом 150 МБ, до 10 файлів. Додайте текст повідомлення.",
+  "attachments.preview": "Перегляд",
+  "attachments.fallback": "Перегляд недоступний. Завантажте файл, щоб відкрити його.",
+  "attachments.cancel": "Скасувати завантаження",
+  "attachments.remove": "Видалити",
+  "attachments.retry": "Повторити завантаження",
+  "attachments.ready": "Готово",
+  "attachments.failed": "Помилка завантаження. Файли й текст збережено; спробуйте ще раз.",
+  "attachments.uploading": "Завантаження",
+  "attachments.pending": "Вибрано",
+  "attachments.cancelled": "Завантаження скасовано. Можна повторити.",
+  "attachments.quota": "Ліміт сховища вичерпано. Видаліть зайві файли або спробуйте пізніше.",
+  "attachments.large": "Непідтримуваний файл або перевищено розмір.",
+  "attachments.download": "Завантажити"
 }

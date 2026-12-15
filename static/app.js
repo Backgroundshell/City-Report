@@ -528,6 +528,7 @@ function openReportHistory(id, signal) {
                     body.textContent = event.body;
                     item.append(body);
                 }
+                AttachmentControls.render(item,event.attachments,signal);
                 list.append(item);
             }
             cursor = result.next_cursor;

@@ -1,5 +1,17 @@
 # CityReport
 
+Odpowiedzi administratora i mieszkańca mają wspólny wybór wielu plików z kontrolą
+rozmiaru/liczby, nazwami, postępem, anulowaniem, usuwaniem i ponawianiem.
+Wysłanie najpierw przesyła pliki kolejno, potem zapisuje wiadomość atomowo.
+Błąd zachowuje tekst, wybrane pliki i potwierdzone identyfikatory tymczasowe
+w pamięci otwartej strony; odświeżenie lub wylogowanie wymaga ponownego wyboru.
+Obrazy i obsługiwane filmy mają jawnie uruchamiane podglądy; dokumenty i brak
+kodeka korzystają z autoryzowanego pobierania. Filmy używają `preload=none`.
+Lokalne adresy obiektów i multimedia są zwalniane przy zmianie podglądu lub
+nawigacji. Usunięcie przesłanego pliku anuluje staging; przerwane i porzucone
+pliki usuwa istniejące sprzątanie. Kontrolki korzystają z katalogów pl/en/uk.
+Przed wysłaniem dowodów wymagana jest treść wiadomości.
+
 Załączniki wiadomości korzystają z etapowego przesyłania binarnego:
 `POST /api/reports/{id}/attachments` z właściwym `Content-Type`, nazwą
 zakodowaną procentowo w `X-Filename` i dokładnym `Content-Length`.

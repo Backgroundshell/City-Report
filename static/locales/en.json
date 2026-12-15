@@ -55,5 +55,20 @@
   "conversation.type.repair_confirmed": "Repair confirmation",
   "conversation.type.rejection_explanation": "Problem explanation",
   "conversation.type.information_request": "Request additional information",
-  "conversation.resident_title": "Reply in this report"
+  "conversation.resident_title": "Reply in this report",
+  "attachments.choose": "Choose files",
+  "attachments.limits": "Images 10 MB, documents 20 MB, videos 100 MB; total 150 MB, up to 10 files. Add a message caption before sending.",
+  "attachments.preview": "Preview",
+  "attachments.fallback": "Preview unavailable. Download to open this file.",
+  "attachments.cancel": "Cancel upload",
+  "attachments.remove": "Remove",
+  "attachments.retry": "Retry upload",
+  "attachments.ready": "Ready",
+  "attachments.failed": "Upload failed. Your files and text are preserved; retry the upload.",
+  "attachments.uploading": "Uploading",
+  "attachments.pending": "Selected",
+  "attachments.cancelled": "Upload cancelled. Retry when ready.",
+  "attachments.quota": "Storage quota is full. Remove unused files or retry later.",
+  "attachments.large": "Unsupported file or size limit exceeded.",
+  "attachments.download": "Download"
 }

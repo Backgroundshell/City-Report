@@ -466,6 +466,76 @@ class InterfaceChecks(unittest.TestCase):
                 expect(page.locator('body')).to_have_attribute('data-view', 'admin-reports')
                 self.assert_section(page, "admin-reports")
 
+    def test_mixed_attachments_in_resident_and_administrator_messages(self):
+        with patch.dict(os.environ,{'CITYREPORT_ATTACHMENT_MIN_FREE_BYTES':'1'}):
+            sent=0
+            for width in (320,390,768,1440):
+                for role in ('resident','admin'):
+                    with self.subTest(width=width,role=role):
+                        page=self.login(role=role,width=width,route='#/reports/1')
+                        body=page.locator('#report-message-body');body.fill('Mixed evidence fixture')
+                        page.locator('#report-evidence-controls input[type=file]').set_input_files([
+                            {'name':'fixture.png','mimeType':'image/png','buffer':image_fixture()},
+                            {'name':'fixture.txt','mimeType':'text/plain','buffer':b'Private test evidence'}])
+                        page.locator('#report-message-send').click()
+                        expect(page.locator('#report-message-feedback')).to_contain_text(re.compile('zapis|sent|wysł',re.I))
+                        expect(body).to_have_value('')
+                        downloads=page.locator('.attachment-download a')
+                        sent+=2
+                        expect(downloads).to_have_count(sent)
+                        self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+
+    def test_attachment_preview_remove_cancel_and_retry_release_resources(self):
+        with patch.dict(os.environ,{'CITYREPORT_ATTACHMENT_MIN_FREE_BYTES':'1'}):
+            page=self.login(role='resident',width=390,route='#/reports/1')
+            page.evaluate("""() => {
+                window.revoked=[];const revoke=URL.revokeObjectURL.bind(URL);
+                URL.revokeObjectURL=url=>{revoked.push(url);revoke(url);};
+                window.originalXHR=XMLHttpRequest;
+                window.XMLHttpRequest=class {
+                    constructor(){this.upload={};}open(){}setRequestHeader(){}
+                    send(){this.upload.onprogress?.({lengthComputable:true,loaded:1,total:10});}
+                    abort(){this.onabort?.();}
+                };
+            }""")
+            page.locator('#report-message-body').fill('Keep cancelled evidence')
+            page.locator('#report-evidence-controls input[type=file]').set_input_files([
+                {'name':'fixture.png','mimeType':'image/png','buffer':image_fixture()},
+                {'name':'fixture.txt','mimeType':'text/plain','buffer':b'fixture'}])
+            row=page.locator('#report-evidence-controls li').first
+            row.get_by_role('button',name='Podgląd',exact=True).click()
+            expect(row.locator('img')).to_be_visible()
+            row.get_by_role('button',name='Usuń',exact=True).click()
+            self.assertGreater(page.evaluate('revoked.length'),0)
+            expect(page.locator('#report-evidence-controls li')).to_have_count(1)
+            page.locator('#report-message-send').click()
+            page.get_by_role('button',name='Anuluj przesyłanie',exact=True).click()
+            expect(page.locator('#report-message-feedback')).to_contain_text('anulowane')
+            expect(page.locator('#report-message-body')).to_have_value('Keep cancelled evidence')
+            page.evaluate('() => {window.XMLHttpRequest=window.originalXHR;}')
+            page.locator('#report-message-send').click()
+            expect(page.locator('#report-message-body')).to_have_value('')
+            expect(page.locator('.attachment-download a')).to_have_count(1)
+
+    def test_attachment_quota_retry_preserves_text_and_selection(self):
+        with patch.dict(os.environ,{'CITYREPORT_ATTACHMENT_MIN_FREE_BYTES':'1'}):
+            page=self.login(role='resident',width=390,route='#/reports/1')
+            attempts=[]
+            def upload(route):
+                attempts.append(1)
+                if len(attempts)==1:route.fulfill(status=507,content_type='application/json',body='{}')
+                else:route.continue_()
+            page.route('**/api/reports/1/attachments',upload)
+            page.locator('#report-message-body').fill('Keep this draft')
+            page.locator('#report-evidence-controls input[type=file]').set_input_files({'name':'fixture.txt','mimeType':'text/plain','buffer':b'fixture'})
+            page.locator('#report-message-send').click()
+            expect(page.locator('#report-message-feedback')).to_contain_text('Brak miejsca')
+            expect(page.locator('#report-message-body')).to_have_value('Keep this draft')
+            expect(page.locator('#report-evidence-controls li')).to_have_count(1)
+            page.locator('#report-message-send').click()
+            expect(page.locator('#report-message-body')).to_have_value('')
+            self.assertEqual(len(attempts),2)
+
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")

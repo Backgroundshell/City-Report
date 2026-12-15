@@ -1,5 +1,17 @@
 # CityReport
 
+Administrator responses and resident replies share a multiple-file picker with
+size/count checks, filenames, progress, cancel, remove and retry controls.
+Sending stages files sequentially before the atomic message request. Failed
+uploads or sends preserve text, selected Files and confirmed staging IDs in
+memory while the page remains open; refresh/sign-out requires reselection.
+Images and supported videos have explicit, lazy previews; documents and missing
+codecs have authorized download fallbacks. Videos use `preload=none`. Local
+object URLs/media are released when previews are replaced or navigation ends.
+Removing confirmed staging requests cancellation; interrupted or abandoned
+uploads remain subject to the existing staging cleanup. All controls use the
+shared pl/en/uk catalogs. A caption is required before sending evidence.
+
 Message attachments use staged binary uploads: `POST /api/reports/{id}/attachments`
 with a matching `Content-Type`, percent-encoded `X-Filename` and exact
 `Content-Length`; include returned IDs in the message's `attachments` array.

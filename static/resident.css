@@ -71,3 +71,8 @@
 .report-history-link{position:relative;z-index:2;display:inline-block;padding:10px 0;color:#175fa9}
 #resident-report-pagination{display:flex;justify-content:space-between;margin-top:16px;gap:12px}
 @media(max-width:650px){#resident-report-results{grid-template-columns:minmax(0,1fr)}.resident-report-filters label{min-width:100%}.resident-report-filters button{min-height:44px}}
+ .attachment-controls ul{list-style:none;padding:0;display:grid;gap:12px}
+ .attachment-controls li,.attachment-download{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;overflow-wrap:anywhere;min-width:0}
+ .attachment-controls li>span:first-child{flex-basis:100%}
+ .attachment-controls progress{max-width:100%;width:180px}
+ .attachment-controls img,.attachment-controls video,.attachment-download img,.attachment-download video{display:block;max-width:100%;max-height:300px;object-fit:contain;flex-basis:100%}

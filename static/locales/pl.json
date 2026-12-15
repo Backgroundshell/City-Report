@@ -55,5 +55,20 @@
   "conversation.type.repair_confirmed": "Potwierdzenie naprawy",
   "conversation.type.rejection_explanation": "Wyjaśnienie problemu",
   "conversation.type.information_request": "Prośba o dodatkowe informacje",
-  "conversation.resident_title": "Odpowiedz w zgłoszeniu"
+  "conversation.resident_title": "Odpowiedz w zgłoszeniu",
+  "attachments.choose": "Wybierz pliki",
+  "attachments.limits": "Obrazy 10 MB, dokumenty 20 MB, filmy 100 MB; razem 150 MB, do 10 plików. Przed wysłaniem dodaj treść wiadomości.",
+  "attachments.preview": "Podgląd",
+  "attachments.fallback": "Podgląd niedostępny. Pobierz plik, aby go otworzyć.",
+  "attachments.cancel": "Anuluj przesyłanie",
+  "attachments.remove": "Usuń",
+  "attachments.retry": "Ponów przesyłanie",
+  "attachments.ready": "Gotowe",
+  "attachments.failed": "Przesyłanie nie powiodło się. Pliki i tekst zachowano; ponów przesyłanie.",
+  "attachments.uploading": "Przesyłanie",
+  "attachments.pending": "Wybrano",
+  "attachments.cancelled": "Przesyłanie anulowane. Możesz je ponowić.",
+  "attachments.quota": "Brak miejsca w limicie. Usuń zbędne pliki lub spróbuj później.",
+  "attachments.large": "Nieobsługiwany plik lub przekroczony limit rozmiaru.",
+  "attachments.download": "Pobierz"
 }
