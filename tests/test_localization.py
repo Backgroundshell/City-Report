@@ -26,9 +26,18 @@ class CatalogTests(unittest.TestCase):
         for path in (root/'static').iterdir():
             if path.suffix not in ('.js','.html'): continue
             source=path.read_text(encoding='utf-8')
-            references.update(re.findall(r'''data-i18n(?:-(?:placeholder|label|title|alt))?=["']([^"']+)["']''',source))
+            references.update(re.findall(r'''data-i18n(?:-(?:placeholder|label|title|alt|prompt))?=["']([^"']+)["']''',source))
             references.update(re.findall(r'''(?:I18n|CityReportI18n)\.t\(["']([^"']+)["']\s*[,)]''',source))
         self.assertEqual(sorted(references-keys),[])
+
+    def test_static_labels_do_not_require_unprovided_template_parameters(self):
+        root=Path(__file__).resolve().parents[1]
+        catalog=language.catalog('pl')
+        for path in (root/'static').glob('*.html'):
+            for key in re.findall(r'data-i18n="([^"]+)"',path.read_text(encoding='utf-8')):
+                value=catalog[key]
+                if isinstance(value,str):
+                    self.assertFalse(re.search(r'\{\w+\}',value),(path.name,key))
 
     def test_all_catalogs_have_matching_keys_placeholders_and_plural_forms(self):
         self.assertTrue(language.validate_catalogs())
@@ -189,6 +198,41 @@ class LocaleAPITests(unittest.TestCase):
                 self.assertEqual(result[2]['error'],language.translate('photo.unavailable',code))
                 self.assertNotIn('GEMINI_API_KEY',result[2]['error'])
                 self.assertEqual(self.request('GET','/api/session',cookie=self.resident)[2]['user']['role'],'Mieszkaniec')
+
+    def test_admin_city_validation_and_provider_feedback_are_localized_without_data_rewrites(self):
+        original=app.rows('SELECT id,title,description,address,status FROM reports ORDER BY id')
+        for code in ('pl','en','uk'):
+            with self.subTest(locale=code):
+                invalid=self.request('POST','/api/city/cases',{'report_id':1,'department':'roads','subject':'','body':'Synthetic body'},self.admin,code)
+                self.assertEqual(invalid[0],400)
+                self.assertEqual(invalid[2]['error_code'],'validation.text_length')
+                self.assertEqual(invalid[2]['error_params']['field'],language.translate('admin.case_subject',code))
+                quota='Gemini API: przekroczono limit zapytań lub tokenów. Sprawdź dostępny limit i spróbuj ponownie.'
+                with patch.object(app,'gemini_chat',side_effect=app.GeminiFailure('quota',quota)):
+                    result=self.request('POST','/api/ai/chat',{'message':'Synthetic question'},self.admin,code)
+                self.assertEqual(result[0],503)
+                self.assertEqual(result[2]['error'],language.translate(result[2]['error_code'],code))
+                self.assertNotEqual(result[2]['error_code'],'resident.could_not_complete_the_action_try_again')
+                with patch.object(app,'describe_photo',side_effect=app.GeminiFailure('quota',quota)):
+                    resident=self.request('POST','/api/ai/describe',{'image_data':auth_fixtures.PHOTO_FIXTURE},self.resident,code)
+                self.assertEqual(resident[2]['error_code'],'photo.unavailable')
+        self.assertEqual(app.rows('SELECT id,title,description,address,status FROM reports ORDER BY id'),original)
+
+    def test_selected_admin_language_reaches_chat_and_ukrainian_map_commands_stay_local(self):
+        for code in ('pl','en','uk'):
+            with patch.object(app,'gemini_chat',return_value='Original AI answer') as provider:
+                result=self.request('POST','/api/ai/chat',{'message':'Synthetic question'},self.admin,code)
+            self.assertEqual(result[0],200)
+            self.assertEqual(result[2]['answer'],'Original AI answer')
+            if code!='pl':
+                self.assertIn(language.translate('admin.ai_language_instruction',code),provider.call_args.args[0][0]['content'])
+        with patch.object(app,'gemini_chat') as provider:
+            result=self.request('POST','/api/ai/chat',{'message':'Покажи звернення №1 на карті'},self.admin,'uk')
+        self.assertEqual(result[0],200)
+        self.assertEqual(result[2]['mode'],'map')
+        self.assertEqual([report['id'] for report in result[2]['map_reports']],[1])
+        self.assertEqual(result[2]['answer'],language.translate('admin.map_intro','uk'))
+        provider.assert_not_called()
 
     def test_second_authenticated_session_and_restart_retain_account_language(self):
         self.assertEqual(self.request('POST','/api/preferences/language',{'locale':'uk'},self.resident)[0],200)

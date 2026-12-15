@@ -17,7 +17,8 @@ async function load(){try{
     if(categorySelect)for(const option of categorySelect.options){const category=state.categories.find(item=>String(item.id)===option.value);if(category)option.textContent=categoryText(category);}
     render();renderAccount();renderRoute();document.body.dataset.locale=I18n.locale();document.body.classList.remove('auth-pending');
 }catch(error){toast(error.message)}}
-const statusText = report => report.status_label ?? report.status ?? '';
+const localizedStatus = status => {const code={'Nowe':'new','W toku':'in_progress','Rozwiązane':'resolved','Odrzucone':'rejected'}[status];return code?I18n.t('status.'+code):status || '';};
+const statusText = report => report.status_code ? I18n.t('status.'+report.status_code) : localizedStatus(report.status);
 const categoryText = report => report.category_label ?? report.label ?? report.category_name ?? report.name ?? '';
 function renderAccount() {
     window.renderWorkspace?.(state);
@@ -32,26 +33,27 @@ function renderOverviewStats() {
     const panel = $('#admin-stats');
     if (!panel || state.user?.role !== 'Administrator') return;
     const items = [
-        ['Wszystkie zgłoszenia', state.reports.length, 'Pełny obraz spraw w mieście', 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h4'],
-        ['Nowe', state.reports.filter(report => report.status === 'Nowe').length, 'Oczekują na rozpatrzenie', 'M12 5v14 M5 12h14'],
-        ['W toku', state.reports.filter(report => report.status === 'W toku').length, 'Prace w Twoim mieście', 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
-        ['Rozwiązane', state.reports.filter(report => report.status === 'Rozwiązane').length, 'Zakończone sprawy', 'm6 12 4 4 8-8'],
-        [I18n.t('status.rejected'),state.reports.filter(report=>report.status_code==='rejected').length,'Z uzasadnieniem dla mieszkańca','m6 6 12 12 M18 6 6 18'],
+        [I18n.t("dashboard.total"), state.reports.length, I18n.t("admin.all_city_reports_at_a_glance"), 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h4'],
+        [I18n.t('status.new'), state.reports.filter(report => report.status === 'Nowe').length, I18n.t("admin.awaiting_review"), 'M12 5v14 M5 12h14'],
+        [I18n.t('status.in_progress'), state.reports.filter(report => report.status === 'W toku').length, I18n.t("admin.work_in_your_city"), 'M12 8v4l3 2 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0'],
+        [I18n.t('status.resolved'), state.reports.filter(report => report.status === 'Rozwiązane').length, I18n.t("admin.completed_cases"), 'm6 12 4 4 8-8'],
+        [I18n.t('status.rejected'),state.reports.filter(report=>report.status_code==='rejected').length,I18n.t("admin.with_an_explanation_for_the_resident"),'m6 6 12 12 M18 6 6 18'],
     ];
     panel.innerHTML = items.map(([label, count, description, path]) =>
-        `<article class="overview-stat"><div><small>${label}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${Number(count) || 0}</strong><p>${description}</p></article>`
+        `<article class="overview-stat"><div><small>${esc(label)}</small><span class="stat-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></span></div><strong>${I18n.number(Number(count)||0)}</strong><p>${esc(description)}</p></article>`
     ).join('');
 }
 $('#logout').onclick=async()=>{const button=$('#logout');button.disabled=true;try{const response=await api('/api/logout',{});if(!response.ok&&response.status!==401)throw new Error(I18n.t("resident.could_not_sign_out_try_again"));window.location.replace('/login')}catch(error){toast(error.message);button.disabled=false}};
-function render(){$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">'+esc(I18n.t('resident.you_have_no_reports_yet'))+'</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${state.reports.filter(r=>r.category_id===c.id).length} zgłoszenia</small></div>`).join('');renderAudit()}
+function render(){$('#recent').innerHTML=state.reports.filter(report=>report.user_id===state.user.id).map(card).join('')||'<p class="empty">'+esc(I18n.t('resident.you_have_no_reports_yet'))+'</p>';if($('#report-grid'))$('#report-grid').innerHTML=state.reports.filter(r=>(filter==='all'||r.status===filter)&&([r.title,r.address,r.category_name].join(' ').toLowerCase().includes(($('#search')?.value||'').toLowerCase()))).map(card).join('');renderAdminTable();$('#category-list').innerHTML=state.categories.map(c=>`<div class="category"><i style="background:${safeColor(c.color)}"></i>${esc(categoryText(c))}<small>${esc(I18n.t('reports.count',{},state.reports.filter(r=>r.category_id===c.id).length))}</small></div>`).join('');renderAudit();I18n.render()}
 const auditLabels = {
-    'system.initialized':'Utworzono dane demonstracyjne', 'system.fixtures_created':'Dodano zgłoszenia testowe AI',
-    'system.reports_deleted':'Usunięto zgłoszenia', 'account.registered':'Utworzono konto mieszkańca',
-    'report.created':'Utworzono zgłoszenie', 'report.status_changed':'Zmieniono status zgłoszenia',
-    'report.priority_changed':'Zmieniono priorytet zgłoszenia', 'category.created':'Dodano kategorię',
-    'city.case_created':'Utworzono sprawę miejską (demo)', 'city.message_created':'Zapisano wiadomość w sprawie miejskiej (demo)',
-    'city.case_updated':'Zaktualizowano sprawę miejską (demo)', 'ai.chat_completed':'Zakończono działanie asystenta',
-    'ai.photo_described':'Wygenerowano sugestię opisu zdjęcia',
+    'system.initialized':'admin.demo_data_created', 'system.fixtures_created':'admin.ai_test_reports_added',
+    'system.reports_deleted':'admin.reports_deleted', 'account.registered':'admin.resident_account_created',
+    'report.created':'resident.report_created', 'report.status_changed':'admin.report_status_changed',
+    'report.priority_changed':'admin.report_priority_changed', 'category.created':'admin.category_added',
+    'city.case_created':'admin.city_case_created_demo', 'city.message_created':'admin.city_case_message_saved_demo',
+    'city.case_updated':'admin.city_case_updated_demo', 'ai.chat_completed':'admin.assistant_request_completed',
+    'account.language_changed':'admin.account_language_changed', 'report.message_created':'admin.audit_message_created',
+    'ai.photo_described':'admin.photo_description_suggested',
 };
 function renderAudit() {
     const list = $('#audit-list');
@@ -61,38 +63,38 @@ function renderAudit() {
         row.className = 'audit-row';
         row.dataset.eventCode = event.event_code || 'legacy';
         const kind = document.createElement('b');
-        kind.textContent = event.event_type;
+        kind.textContent = !auditLabels[event.event_code] ? event.event_type : ({CREATE:I18n.t('admin.audit_create'),UPDATE:I18n.t('admin.audit_update'),DELETE:I18n.t('admin.audit_delete'),SYSTEM:I18n.t('admin.audit_system'),ADMIN:I18n.t('admin.audit_admin'),MIESZKANIEC:I18n.t('admin.audit_resident'),AI:I18n.t('admin.audit_ai')})[event.event_type] || event.event_type;
         const content = document.createElement('div');
         content.className = 'audit-content';
         const label = document.createElement('span');
-        label.textContent = `#${event.id} ${auditLabels[event.event_code] || event.details}`;
+        label.textContent = `#${event.id} ${(auditLabels[event.event_code]?I18n.t(auditLabels[event.event_code]):event.details)}`;
         const actor = document.createElement('span');
         actor.className = 'audit-actor';
-        actor.textContent = event.actor_kind === 'system' ? 'System' : event.actor_kind === 'user'
-            ? `${event.actor_name || 'Usunięte konto'} (#${event.actor_ref})` : 'Archiwum — autor nieznany';
+        actor.textContent = event.actor_kind === 'system' ? I18n.t("resident.system") : event.actor_kind === 'user'
+            ? `${event.actor_name || I18n.t("resident.deleted_account")} (#${event.actor_ref})` : I18n.t("resident.archive_author_unknown");
         const context = document.createElement('span');
         context.className = 'audit-context';
         const data = event.context || {};
         if (Number.isSafeInteger(data.report_id) && data.report_id > 0) {
             const link = document.createElement('a');
             link.href = '#/reports/' + data.report_id;
-            link.textContent = 'Zgłoszenie #' + data.report_id;
+            link.textContent = I18n.t('resident.report_number',{id:data.report_id});
             context.append(link);
         }
-        const status = {new:'Nowe',open:'Otwarta',in_progress:'W toku',resolved:'Rozwiązane',rejected:I18n.t('status.rejected')};
+        const status = {new:I18n.t('status.new'),open:I18n.t("admin.open_2abc8f"),in_progress:I18n.t('status.in_progress'),resolved:I18n.t('status.resolved'),rejected:I18n.t('status.rejected')};
         const values = [];
-        if (data.case_id) values.push('Sprawa #' + data.case_id);
-        if (data.report_status) values.push('Status: ' + (status[data.report_status] || data.report_status));
-        if (data.case_status) values.push('Etap sprawy: ' + (status[data.case_status] || data.case_status));
-        if (data.department) values.push('Służba: ' + ({roads:'Drogi i chodniki',lighting:'Oświetlenie',cleaning:'Porządek',greenery:'Zieleń'}[data.department] || data.department));
-        if (data.priority) values.push('Priorytet: ' + reportPriorityLabel(data.priority));
-        if (data.source) values.push(data.source === 'ai' ? 'Zatwierdzono z AI' : 'Zmiana ręczna');
-        if (data.direction) values.push(data.direction === 'incoming' ? 'Odpowiedź służb (demo)' : 'Wiadomość do służb (demo)');
-        if (data.category_id) values.push('Kategoria #' + data.category_id);
-        if (data.account_id) values.push('Konto #' + data.account_id);
-        if (data.mode) values.push('Tryb: ' + ({chat:'Rozmowa',map:'Mapa',prioritize:'Priorytety',similar:'Podobne zgłoszenia'}[data.mode] || data.mode));
-        if (Number.isSafeInteger(data.report_count)) values.push('Liczba zgłoszeń: ' + data.report_count);
-        if (data.attachment) values.push('Ze zdjęciem');
+        if (data.case_id) values.push(I18n.t("admin.case") + data.case_id);
+        if (data.report_status) values.push(I18n.t("admin.status") + (status[data.report_status] || data.report_status));
+        if (data.case_status) values.push(I18n.t("admin.case_stage") + (status[data.case_status] || data.case_status));
+        if (data.department) values.push(I18n.t("admin.service") + ({roads:I18n.t("admin.roads_and_pavements"),lighting:I18n.t("category.lighting"),cleaning:I18n.t("admin.cleaning"),greenery:I18n.t("category.greenery")}[data.department] || data.department));
+        if (data.priority) values.push(I18n.t("admin.priority_7eb29b") + reportPriorityLabel(data.priority));
+        if (data.source) values.push(data.source === 'ai' ? I18n.t("admin.approved_from_ai") : I18n.t("admin.manual_change"));
+        if (data.direction) values.push(data.direction === 'incoming' ? I18n.t("admin.service_reply_demo") : I18n.t('admin.message_to_city_services'));
+        if (data.category_id) values.push(I18n.t("admin.category") + data.category_id);
+        if (data.account_id) values.push(I18n.t("admin.account") + data.account_id);
+        if (data.mode) values.push(I18n.t("admin.mode") + ({chat:I18n.t("admin.chat"),map:I18n.t("admin.map"),prioritize:I18n.t("admin.priorities"),similar:I18n.t("admin.similar_reports")}[data.mode] || data.mode));
+        if (Number.isSafeInteger(data.report_count)) values.push(I18n.t("admin.report_count") + data.report_count);
+        if (data.attachment) values.push(I18n.t("admin.with_photo"));
         if (values.length) context.append(document.createTextNode((context.childNodes.length ? ' · ' : '') + values.join(' · ')));
         const time = document.createElement('time');
         time.dateTime = event.created_at;
@@ -120,7 +122,7 @@ function sortedAdminReports(reports, order) {
                 break;
             case 'title':
             case 'category_name':
-                comparison = adminReportCollator.compare(a[field] || '', b[field] || '');
+                comparison = adminReportCollator.compare(field==='category_name'?categoryText(a):a[field] || '', field==='category_name'?categoryText(b):b[field] || '');
                 break;
             default:
                 comparison = (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0);
@@ -140,32 +142,33 @@ function renderAdminTable() {
     const statusFilter = $('#report-status-filter')?.value || 'all';
     const matching = state.reports.filter(report =>
         (statusFilter === 'all' || report.status === statusFilter)
-        && [report.id, report.title, report.address, report.category_name].join(' ').toLocaleLowerCase(I18n.locale()).includes(query)
+        && [report.id, report.title, report.address, report.category_name,categoryText(report)].join(' ').toLocaleLowerCase(I18n.locale()).includes(query)
     );
     const reports = sortedAdminReports(matching, $('#admin-sort').value);
-    if ($('#report-result-count')) $('#report-result-count').textContent = matching.length + ' z ' + state.reports.length + ' zgłoszeń';
-    panel.innerHTML = '<table><thead><tr><th>ID / Problem</th><th>Kategoria</th><th>Status</th><th>Priorytet</th></tr></thead><tbody>'
+    if ($('#report-result-count')) $('#report-result-count').textContent = I18n.t('admin.result_count',{count:I18n.number(matching.length),total:I18n.number(state.reports.length)});
+    panel.innerHTML = '<table><thead><tr><th><span data-i18n="admin.id_problem">ID / Problem</span></th><th><span data-i18n="resident.category">Kategoria</span></th><th><span data-i18n="resident.status">Status</span></th><th><span data-i18n="admin.priority">Priorytet</span></th></tr></thead><tbody>'
         + reports.map(r => `<tr><td><b><a class="report-link" href="#/reports/${r.id}">#${r.id} ${esc(r.title)}</a></b><small>${esc(r.address)}</small></td><td>${esc(categoryText(r))}</td><td></td><td></td></tr>`).join('')
         + '</tbody></table>';
-    if (!reports.length) panel.innerHTML = '<p class="empty">Brak zgłoszeń spełniających wybrane kryteria.</p>';
+    if (!reports.length) panel.innerHTML = '<p class="empty"><span data-i18n="resident.no_reports_match_your_filters">Brak zgłoszeń spełniających wybrane kryteria.</span></p>';
     panel.querySelectorAll('tbody tr').forEach((row, index) => {
-        ['Zgłoszenie', 'Kategoria', 'Status', 'Priorytet'].forEach((label, column) => {
+        [I18n.t("resident.report"), I18n.t("resident.category"), I18n.t("resident.status"), I18n.t("admin.priority")].forEach((label, column) => {
             row.children[column].dataset.label = label;
         });
         row.children[2].append(createStatusEditor(reports[index]));
         row.children[3].append(createPriorityEditor(reports[index]));
     });
+    I18n.render(panel);
 }
 $('#admin-sort').addEventListener('change', renderAdminTable);
 function createStatusEditor(report) {
     const select = document.createElement('select');
     select.className = 'status';
     select.dataset.id = report.id;
-    select.setAttribute('aria-label', `Status zgłoszenia #${report.id}`);
+    select.setAttribute('aria-label', I18n.t('admin.status_number',{id:report.id}));
     const statuses = ['Nowe', 'W toku', 'Rozwiązane', 'Odrzucone'];
     let saved = report.status;
     if (!statuses.includes(saved)) {
-        const previous = new Option(saved || 'Brak danych', saved || '');
+        const previous = new Option(saved || I18n.t("resident.no_data"), saved || '');
         previous.disabled = true;
         select.add(previous);
     }
@@ -183,11 +186,11 @@ function createStatusEditor(report) {
             const result=await response.json();
             if (!response.ok) throw new Error(result.error);
             saved = next;
-            toast('Status zapisany');
+            toast(I18n.t("admin.status_saved"));
             await load();
         } catch (error) {
             select.value = saved || '';
-            toast(error.message || 'Nie udało się zapisać statusu. Spróbuj ponownie.');
+            toast(error.message || I18n.t("admin.could_not_save_the_status_try_again"));
         } finally {
             select.disabled = false;
         }
@@ -225,7 +228,7 @@ function createPriorityEditor(report) {
     const select = document.createElement('select');
     let saved = reportPriority(report.priority);
     select.className = 'priority-editor priority-' + saved;
-    select.setAttribute('aria-label', 'Priorytet zgłoszenia #' + report.id);
+    select.setAttribute('aria-label', I18n.t('admin.priority_number',{id:report.id}));
     for (const [value, info] of Object.entries(chatPriorities)) select.add(new Option(info.label, value));
     select.value = saved;
     select.onchange = async () => {
@@ -235,13 +238,13 @@ function createPriorityEditor(report) {
         try {
             const response = await api('/api/reports/' + report.id + '/priority', {priority: next});
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Nie udało się zapisać priorytetu.');
+            if (!response.ok) throw new Error(result.error || I18n.t("admin.could_not_save_the_priority"));
             saved = next;
-            toast('Priorytet zapisany');
+            toast(I18n.t("admin.priority_saved"));
             await load();
         } catch (error) {
             select.value = saved;
-            toast(error instanceof TypeError ? 'Nie można połączyć się z aplikacją.' : error.message);
+            toast(error instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_application") : error.message);
         } finally { select.disabled = false; }
     };
     return select;
@@ -252,9 +255,9 @@ const viewRoutes = {
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
 };
 const viewNames = new Proxy({}, {get:(_,name)=>({
-    home:I18n.t('resident.dashboard'), 'resident-reports':I18n.t('resident.my_reports'), admin:I18n.t('resident.dashboard'), 'admin-reports':'Zgłoszenia',
-    'admin-map':'Mapa miasta', 'admin-audit':'Dziennik operacji',
-    ai:'Asystent AI', city:'Kontakt z miastem', detail:'Zgłoszenie',
+    home:I18n.t('resident.dashboard'), 'resident-reports':I18n.t('resident.my_reports'), admin:I18n.t('resident.dashboard'), 'admin-reports':I18n.t("admin.reports"),
+    'admin-map':I18n.t("admin.city_map"), 'admin-audit':I18n.t("admin.activity_log"),
+    ai:I18n.t("admin.ai_assistant"), city:I18n.t("admin.contact_city_services"), detail:I18n.t("resident.report"),
 })[name]});
 function view(name) {
     if ((name.startsWith('admin') || ['ai','city'].includes(name))
@@ -274,7 +277,7 @@ function view(name) {
         else button.removeAttribute('aria-current');
     });
     document.dispatchEvent(new CustomEvent('cityreport:viewchange', {detail:name}));
-    if (name === 'admin') refreshGeminiStatus();
+    if (['admin','ai'].includes(name)) refreshGeminiStatus();
     if (changed) {
         window.scrollTo(0, 0);
         $('#title').tabIndex = -1;
@@ -290,24 +293,24 @@ let geminiChecking = false;
 function displayGeminiStatus(result) {
     const config = $('#gemini-config-status');
     config.textContent = result.configured
-        ? 'Klucz Gemini jest skonfigurowany na serwerze. Sama konfiguracja nie potwierdza dostępności.'
-        : 'Brak klucza Gemini na serwerze. Analiza zdjęć i asystent wymagają konfiguracji przez administratora wdrożenia.';
+        ? I18n.t("admin.a_gemini_key_is_configured_on_the_server_configuration_alone_does_not_confi")
+        : I18n.t("admin.no_gemini_key_on_the_server_photo_analysis_and_the_assistant_require_config");
     config.dataset.state = result.configured ? 'configured' : 'missing';
     const availability = result.availability || (result.configured ? 'unchecked' : 'unconfigured');
     const status = $('#gemini-availability-status');
     status.dataset.state = availability;
     const messages = {
-        unconfigured:'Dostępność: brak konfiguracji. Nie wysłano zapytania do Gemini.',
-        unchecked:'Dostępność: nie sprawdzono. Użyj przycisku, aby wykonać krótkie zapytanie testowe.',
-        available:'Ostatnie sprawdzenie: Gemini odpowiedziało poprawnie.',
-        unavailable:'Ostatnie sprawdzenie: nie udało się potwierdzić dostępności Gemini.',
+        unconfigured:I18n.t("admin.availability_not_configured_no_request_was_sent_to_gemini"),
+        unchecked:I18n.t("admin.availability_not_checked_use_the_button_to_send_a_short_test_request"),
+        available:I18n.t("admin.last_check_gemini_responded_successfully"),
+        unavailable:I18n.t("admin.last_check_gemini_availability_could_not_be_confirmed"),
     };
     status.textContent = (messages[availability] || messages.unchecked)
         + (availability === 'unavailable' && result.message ? ' ' + result.message : '');
     const checked = $('#gemini-last-check');
     checked.hidden = !result.checked_at;
     checked.dateTime = result.checked_at || '';
-    checked.textContent = result.checked_at ? 'Sprawdzono: ' + I18n.date(result.checked_at,{dateStyle:'short',timeStyle:'short'}) : '';
+    checked.textContent = result.checked_at ? I18n.t("admin.checked") + I18n.date(result.checked_at,{dateStyle:'short',timeStyle:'short'}) : '';
     checked.title = result.checked_at ? result.checked_at + ' (UTC)' : '';
     $('#gemini-check').disabled = geminiChecking || !result.configured;
 }
@@ -317,13 +320,13 @@ async function refreshGeminiStatus() {
     const request = new AbortController();
     geminiStatusRequest = request;
     try {
-        const response = await fetch('/api/ai/status', {signal:request.signal});
+        const response = await fetch('/api/ai/status', {signal:request.signal,headers:I18n.headers()});
         if (!response.ok) throw new Error();
         const result = await response.json();
         if (request.signal.aborted) return;
         if (!geminiChecking) displayGeminiStatus(result);
     } catch (error) {
-        if (!request.signal.aborted && !geminiChecking) $('#gemini-availability-status').textContent = 'Nie udało się odczytać stanu Gemini. Odśwież stronę, aby spróbować ponownie.';
+        if (!request.signal.aborted && !geminiChecking) $('#gemini-availability-status').textContent = I18n.t("admin.could_not_load_gemini_status_refresh_the_page_to_retry");
     }
 }
 $('#gemini-check').addEventListener('click', async () => {
@@ -332,7 +335,7 @@ $('#gemini-check').addEventListener('click', async () => {
     geminiStatusRequest?.abort();
     const button = $('#gemini-check');
     button.disabled = true;
-    button.textContent = 'Sprawdzanie…';
+    button.textContent = I18n.t("admin.checking");
     button.setAttribute('aria-busy', 'true');
     const request = new AbortController();
     const timer = setTimeout(() => request.abort(), 20000);
@@ -340,18 +343,18 @@ $('#gemini-check').addEventListener('click', async () => {
         const response = await api('/api/ai/check', {}, request.signal);
         const result = await response.json();
         if (!response.ok) throw new Error(response.status === 429
-            ? 'Sprawdzenie jest już wykonywane lub osiągnięto limit. Spróbuj ponownie za chwilę.'
-            : 'Nie udało się wykonać sprawdzenia Gemini. Spróbuj ponownie.');
+            ? I18n.t("admin.a_check_is_already_running_or_the_limit_was_reached_try_again_shortly")
+            : I18n.t("admin.could_not_check_gemini_try_again"));
         geminiChecking = false;
         displayGeminiStatus(result);
     } catch (error) {
         $('#gemini-availability-status').textContent = error.name === 'AbortError'
-            ? 'Minął czas oczekiwania na sprawdzenie. Odśwież stronę, aby odczytać ostatni wynik.' : error.message;
+            ? I18n.t("admin.the_check_timed_out_refresh_the_page_for_the_latest_result") : error.message;
     } finally {
         clearTimeout(timer);
         geminiChecking = false;
         button.disabled = $('#gemini-config-status').dataset.state === 'missing';
-        button.textContent = 'Sprawdź dostępność';
+        button.textContent = I18n.t("admin.check_availability");
         button.removeAttribute('aria-busy');
     }
 });
@@ -359,14 +362,16 @@ function toast(t){let e=$('#toast');e.textContent=t;e.classList.add('show');setT
 let detailRequest;
 let previousSection;
 let previousResidentRoute;
+let lastRenderedRoute;
 function renderRoute() {
     if (!state.user) return;
     detailRequest?.abort();
     const route = location.hash.slice(1);
+    const routeChanged=lastRenderedRoute!==route;lastRenderedRoute=route;
     const residentRoute = /^\/my-reports(?:\?[^#]*)?$/.test(route) && state.user.role==='Mieszkaniec';
     if (!residentRoute) window.ResidentReports?.cancel();
     const cityRoute = /^\/city(?:\/([1-9]\d{0,18}))?$/.exec(route);
-    if (!cityRoute) cancelCityView();
+    if (!cityRoute) cancelCityView(routeChanged);
     const match = /^\/reports\/([1-9]\d{0,18})(?:\/(history))?$/.exec(route);
     if (match) {
         detailRequest = new AbortController();
@@ -435,13 +440,13 @@ async function showReport(id, signal, focusHistory=false) {
         priority.replaceChildren(...(admin ? [createPriorityEditor(report)] : []));
         const priorityInfo = $('#detail-priority-info');
         priorityInfo.hidden = !admin;
-        priorityInfo.textContent = admin ? (report.priority_source === 'ai' ? 'Zapisany z AI: ' + (report.priority_reason || '')
-            : report.priority_source === 'manual' ? 'Priorytet ustawiony ręcznie.' : 'Domyślny priorytet nowego zgłoszenia.') : '';
+        priorityInfo.textContent = admin ? (report.priority_source === 'ai' ? I18n.t("admin.saved_from_ai") + (report.priority_reason || '')
+            : report.priority_source === 'manual' ? I18n.t("admin.priority_set_manually") : I18n.t("admin.default_priority_for_a_new_report")) : '';
         const priorityAI = $('#detail-ai-priority');
         priorityAI.hidden = !admin;
         priorityAI.onclick = admin ? () => {
             location.hash = '/ai';
-            sendChat('Zaproponuj priorytet dla zgłoszenia #' + report.id + ' i uzasadnij swoją ocenę.', 'prioritize', [report.id]);
+            sendChat(I18n.t('admin.suggest_number',{id:report.id}), 'prioritize', [report.id]);
         } : null;
         const mapLink = $('#detail-map-link');
         mapLink.hidden = !hasReportPoint(report);
@@ -454,8 +459,8 @@ async function showReport(id, signal, focusHistory=false) {
         source.hidden = !admin;
         if (admin) {
             source.className = ['ai','ai_edited'].includes(report.description_source) ? 'ai-source' : '';
-            source.textContent = {ai:'Opis wygenerowany przez AI', ai_edited:'Opis AI po edycji zgłaszającego',
-                manual:'Opis zgłaszającego'}[report.description_source] || 'Źródło opisu nieznane';
+            source.textContent = {ai:I18n.t("admin.ai_generated_description"), ai_edited:I18n.t("admin.ai_description_edited_by_the_reporter"),
+                manual:I18n.t("admin.reporter_s_description")}[report.description_source] || I18n.t("admin.description_source_unknown");
         } else {
             source.textContent = '';
         }
@@ -726,11 +731,11 @@ let chatHistory=[];
 let chatBusy=false;
 let chatRetry=null;
 const chatSurfaceDisposers=[];
-const chatWelcome='Cześć! Widzę wszystkie zgłoszenia i ich opisy, adresy, kategorie oraz statusy. Mogę wyjaśnić, czego dotyczą, podsumować problemy, otworzyć mapę lub zaproponować priorytety. Zapytaj też o konkretne zgłoszenie, np. #1.';
+const chatWelcome=()=>I18n.t("admin.hello_i_can_see_all_reports_with_their_descriptions_addresses_categories_an");
 function addChatMessage(role,text,label,formatted=false){
     const element=document.createElement('div');
     element.className=`message ${role}`;
-    if(label){const heading=document.createElement('b');heading.textContent=label;element.append(heading)}
+    if(label){const heading=document.createElement('b');if(typeof label==='object')I18n.text(heading,label.key,label.params);else heading.textContent=label;element.append(heading)}
     if(text instanceof Node)element.append(text);
     else if(formatted){element.classList.add('formatted-message');element.append(renderChatText(text))}
     else{const paragraph=document.createElement('p');paragraph.textContent=text;element.append(paragraph)}
@@ -738,17 +743,18 @@ function addChatMessage(role,text,label,formatted=false){
     element.scrollIntoView({block:'nearest'});
     return element;
 }
-const chatPriorities={critical:{label:'Krytyczny',rank:0},high:{label:'Wysoki',rank:1},medium:{label:'Średni',rank:2},low:{label:'Niski',rank:3}};
+const chatPriorities={critical:{get label(){return I18n.t('admin.critical')},rank:0},high:{get label(){return I18n.t('admin.high')},rank:1},medium:{get label(){return I18n.t('admin.medium')},rank:2},low:{get label(){return I18n.t('admin.low')},rank:3}};
 function chatNode(tag,className,text){
     const element=document.createElement(tag);
     if(className)element.className=className;
     if(text!==undefined)element.textContent=text;
     return element;
 }
+function chatLabel(tag,className,key,params={}){const node=chatNode(tag,className);I18n.text(node,key,params);return node;}
 function renderChatAnalysis(result){
     if(typeof result.summary!=='string'||!result.summary.trim()||!Array.isArray(result.reports)
         ||result.reports.some(report=>!report||!Number.isInteger(report.id)||!Object.hasOwn(chatPriorities,report.priority)||typeof report.reason!=='string'||!report.reason.trim())){
-        throw new Error('Nie udało się odczytać analizy zgłoszeń. Spróbuj ponownie.');
+        throw new Error(I18n.t("admin.could_not_read_the_report_analysis_try_again"));
     }
     const element=document.createElement('div');
     element.append(chatNode('p','analysis-summary',result.summary));
@@ -756,13 +762,14 @@ function renderChatAnalysis(result){
     const reports=[...result.reports].sort((a,b)=>chatPriorities[a.priority].rank-chatPriorities[b.priority].rank);
     const canApprove = reports.length && typeof result.proposal_token === 'string';
     const choices = new Map();
+    const localeRefreshers=[];
     for(const report of reports){
         const card=chatNode('article',`analysis-report priority-${report.priority}`);
         const heading=chatNode('div','analysis-report-heading');
         const link=chatNode('a','analysis-id report-link',`#${report.id}`);
         link.href='#/reports/'+report.id;
-        heading.append(link,chatNode('span',`priority-badge priority-${report.priority}`,chatPriorities[report.priority].label));
-        card.append(heading,chatNode('h4','',report.title||`Zgłoszenie #${report.id}`));
+        heading.append(link,chatLabel('span',`priority-badge priority-${report.priority}`,'admin.'+report.priority));
+        card.append(heading,chatNode('h4','',report.title||I18n.t('resident.report_number',{id:report.id})));
         if (canApprove) {
             const choice = chatNode('label', 'priority-choice-label');
             const checkbox = document.createElement('input');
@@ -770,21 +777,27 @@ function renderChatAnalysis(result){
             checkbox.className = 'priority-choice';
             checkbox.checked = true;
             checkbox.dataset.reportId = String(report.id);
-            checkbox.setAttribute('aria-label', 'Zatwierdź priorytet zgłoszenia #' + report.id);
-            const text = chatNode('span', '', 'Zatwierdź tę propozycję');
+            checkbox.dataset.i18nLabel='admin.approve_number';checkbox.dataset.i18nParams=JSON.stringify({id:report.id});
+            checkbox.setAttribute('aria-label', I18n.t('admin.approve_number',{id:report.id}));
+            const text = chatLabel('span','','admin.approve_this_suggestion');
             choice.append(checkbox, text);
             card.append(choice);
             choices.set(report.id, {checkbox, text, card});
         }
         const details=chatNode('dl','analysis-details');
-        for(const [name,value] of [['Kategoria',report.category],['Adres',report.address],['Status',report.status],['Zapisany priorytet',reportPriorityLabel(report.current_priority)]]){
+        const snapshot=state.reports.find(item=>item.id===report.id);
+        const categoryKey=snapshot?.category_key && report.category===snapshot.category_name?'category.'+snapshot.category_key:null;
+        const statusKey=({'Nowe':'status.new','W toku':'status.in_progress','Rozwiązane':'status.resolved','Odrzucone':'status.rejected'})[report.status];
+        for(const [label,value,valueKey] of [
+            ['resident.category',report.category,categoryKey],['resident.address',report.address,null],
+            ['resident.status',localizedStatus(report.status),statusKey],['admin.saved_priority',reportPriorityLabel(report.current_priority),'admin.'+reportPriority(report.current_priority)]]){
             const row=chatNode('div','');
-            row.append(chatNode('dt','',name),chatNode('dd','',value||'Brak danych'));
+            row.append(chatLabel('dt','',label),valueKey?chatLabel('dd','',valueKey):chatNode('dd','',value||I18n.t('resident.no_data')));
             details.append(row);
         }
         card.append(details,chatNode('p','analysis-reason',report.reason));
         if(Array.isArray(report.similar_to)&&report.similar_to.length){
-            const related=chatNode('p','analysis-related','Podobne zgłoszenia: ');
+            const related=chatNode('p','analysis-related');related.append(chatLabel('span','','admin.similar_reports_f8ee8b'));
             report.similar_to.forEach((id,index)=>{
                 if(index)related.append(', ');
                 const peer=chatNode('a','report-link','#'+id);
@@ -797,7 +810,7 @@ function renderChatAnalysis(result){
         cards.append(card);
     }
     if (canApprove) {
-        element.append(chatNode('p','analysis-note','Zaznacz propozycje, które zatwierdzasz. Niezatwierdzone priorytety pozostaną bez zmian.'));
+        element.append(chatLabel('p','analysis-note','admin.select_the_suggestions_you_approve_other_priorities_will_remain_unchanged'));
     }
     element.append(cards);
     if (canApprove) {
@@ -807,8 +820,8 @@ function renderChatAnalysis(result){
         const summary = chatNode('p', 'priority-selection-summary');
         summary.setAttribute('role', 'status');
         const toggles = chatNode('div', 'priority-selection-toggles');
-        const selectAll = chatNode('button', 'link priority-select-all', 'Zaznacz wszystkie');
-        const clearAll = chatNode('button', 'link priority-clear-all', 'Odznacz wszystkie');
+        const selectAll = chatLabel('button','link priority-select-all','admin.select_all');
+        const clearAll = chatLabel('button','link priority-clear-all','admin.clear_selection');
         selectAll.type = clearAll.type = 'button';
         toggles.append(selectAll, clearAll);
         selectionBar.append(summary, toggles);
@@ -818,7 +831,7 @@ function renderChatAnalysis(result){
         const selectedButton = chatNode('button', 'primary priority-apply');
         const allButton = chatNode('button', 'ghost priority-apply-all');
         selectedButton.type = allButton.type = 'button';
-        const feedback = chatNode('p', 'priority-apply-feedback', 'Propozycja jest ważna przez 30 minut.');
+        const feedback = chatLabel('p','priority-apply-feedback','admin.this_suggestion_is_valid_for_30_minutes');
         feedback.setAttribute('role', 'status');
 
         function remainingIds() { return reports.filter(report => !approved.has(report.id)).map(report => report.id); }
@@ -832,21 +845,21 @@ function renderChatAnalysis(result){
                 const saved = approved.has(id);
                 choice.checkbox.disabled = busy || saved;
                 if (saved) choice.checkbox.checked = true;
-                choice.text.textContent = saved ? 'Priorytet zapisany' : 'Zatwierdź tę propozycję';
+                I18n.text(choice.text,saved?'admin.priority_saved':'admin.approve_this_suggestion');
                 choice.card.classList.toggle('priority-approved', saved);
             }
-            summary.textContent = 'Zapisane: ' + approved.size + ' / ' + reports.length + '. Wybrane: ' + selected + '.';
+            I18n.text(summary,'admin.selection_summary',{saved:I18n.number(approved.size),total:I18n.number(reports.length),selected:I18n.number(selected)});
             selectedButton.disabled = busy || !selected;
             allButton.disabled = busy || !remaining;
             selectAll.disabled = clearAll.disabled = busy || !remaining;
-            selectedButton.textContent = remaining ? 'Zapisz wybrane (' + selected + ')' : 'Priorytety zapisane';
-            allButton.textContent = remaining ? 'Zapisz wszystkie (' + remaining + ')' : 'Wszystkie zapisane';
+            selectedButton.textContent = remaining ? I18n.t('admin.save_selected',{count:I18n.number(selected)}) : I18n.t("admin.priorities_saved");
+            allButton.textContent = remaining ? I18n.t('admin.save_all',{count:I18n.number(remaining)}) : I18n.t("admin.all_saved");
         }
         async function approve(reportIds) {
             if (busy || !reportIds.length) return;
             busy = true;
             updateControls();
-            feedback.textContent = 'Zapisywanie priorytetów…';
+            I18n.text(feedback,'admin.saving_priorities');
             feedback.classList.remove('priority-apply-error');
             try {
                 // A separate endpoint makes an older backend fail safely instead
@@ -855,20 +868,20 @@ function renderChatAnalysis(result){
                     proposal_token: result.proposal_token, report_ids: reportIds,
                 });
                 const saved = await response.json();
-                if (!response.ok) throw new Error(saved.error || 'Nie udało się zapisać priorytetów.');
-                if (!Array.isArray(saved.approved_ids)) throw new Error('Nie udało się odczytać potwierdzenia zapisu.');
+                if (!response.ok) throw Object.assign(new Error(saved.error || I18n.t("admin.could_not_save_priorities")),{translationKey:saved.error_code,translationParams:saved.error_params});
+                if (!Array.isArray(saved.approved_ids)) throw new Error(I18n.t("admin.could_not_read_the_save_confirmation"));
                 for (const id of saved.approved_ids) if (choices.has(id)) approved.add(id);
-                feedback.textContent = saved.already_applied ? 'Te propozycje zostały już zapisane. Nie nadpisano późniejszych zmian.'
-                    : 'Zapisano priorytety zgłoszeń: ' + saved.newly_applied_count + '. Inne zgłoszenia nie zostały zmienione.';
+                I18n.text(feedback,saved.already_applied?'admin.these_suggestions_were_already_saved_later_changes_were_preserved':'admin.saved_count',{count:I18n.number(saved.newly_applied_count)});
                 await load();
             } catch (error) {
-                feedback.textContent = error instanceof TypeError ? 'Nie można połączyć się z aplikacją. Spróbuj ponownie.' : error.message;
+                I18n.text(feedback,error.translationKey || (error instanceof TypeError?'resident.cannot_connect_to_the_application_try_again':'admin.could_not_save_priorities'),error.translationParams || {});
                 feedback.classList.add('priority-apply-error');
             } finally {
                 busy = false;
                 updateControls();
             }
         }
+        localeRefreshers.push(updateControls);
         selectAll.onclick = () => { for (const id of remainingIds()) choices.get(id).checkbox.checked = true; updateControls(); };
         clearAll.onclick = () => { for (const id of remainingIds()) choices.get(id).checkbox.checked = false; updateControls(); };
         for (const choice of choices.values()) choice.checkbox.addEventListener('change', updateControls);
@@ -880,7 +893,9 @@ function renderChatAnalysis(result){
         element.append(actions);
     }
     const transcript = result.summary+'\n'+reports.map(report=>`#${report.id} — ${chatPriorities[report.priority].label}: ${report.reason}${Array.isArray(report.similar_to)?' Podobne: '+report.similar_to.map(id=>`#${id}`).join(', '):''}`).join('\n');
-    return {node: element, transcript};
+    const refresh=()=>{if(element.isConnected)localeRefreshers.forEach(callback=>callback());};
+    document.addEventListener('cityreport:languagechange',refresh);
+    return {node:element,transcript,dispose:()=>document.removeEventListener('cityreport:languagechange',refresh)};
 }
 function resetChat(){
     if(chatBusy)return;
@@ -888,8 +903,10 @@ function resetChat(){
     chatRetry=null;
     chatSurfaceDisposers.splice(0).forEach(dispose=>dispose());
     $('#chat-messages').replaceChildren();
-    addChatMessage('bot',chatWelcome,'Asystent CityReport');
-    $('#chat-status').textContent='Przy każdym pytaniu pobieram aktualne dane wszystkich zgłoszeń.';
+    const welcome=addChatMessage('bot',chatWelcome(),{key:'admin.cityreport_assistant'});
+    I18n.text(welcome.querySelector('p'),'admin.hello_i_can_see_all_reports_with_their_descriptions_addresses_categories_an');
+    delete $('#chat-status').dataset.time;delete $('#chat-status').dataset.count;
+    I18n.text($('#chat-status'),'admin.each_question_uses_the_latest_data_from_all_reports');
     $('#chat-input').focus();
 }
 async function sendChat(message,mode='chat',reportIds){
@@ -897,46 +914,49 @@ async function sendChat(message,mode='chat',reportIds){
     const input=$('#chat-input');
     const question=message.trim();
     if(!question)return;
-    if(question.length>2000){toast('Pytanie może mieć maksymalnie 2000 znaków.');return}
+    if(question.length>2000){toast(I18n.t("admin.a_question_can_contain_up_to_2000_characters"));return}
     chatBusy=true;
     $$('#chat-form button,[data-chat-prompt],#chat-reset').forEach(button=>button.disabled=true);
     input.disabled=true;
     addChatMessage('user',question);
     input.value='';
-    const pending=addChatMessage('bot',mode==='prioritize'?'Ustalam sugerowane priorytety nierozwiązanych zgłoszeń…':'Analizuję aktualne zgłoszenia…','Asystent CityReport');
+    const pending=addChatMessage('bot',mode==='prioritize'?I18n.t("admin.suggesting_priorities_for_unresolved_reports"):I18n.t("admin.analysing_current_reports"),{key:'admin.cityreport_assistant'});
+    I18n.text(pending.querySelector('p'),mode==='prioritize'?'admin.suggesting_priorities_for_unresolved_reports':'admin.analysing_current_reports');
     $('#chat-messages').setAttribute('aria-busy','true');
     try{
         const response=await api('/api/ai/chat',{message:question,history:chatHistory.slice(-12),mode,ui:'a2ui',...(reportIds?{report_ids:reportIds}:{})});
-        if(response.status===401)throw new Error('Sesja wygasła. Zaloguj się ponownie.');
+        if(response.status===401)throw new Error(I18n.t("admin.your_session_expired_sign_in_again"));
         let result;
-        try{result=await response.json()}catch{throw new Error('Serwer zwrócił nieprawidłową odpowiedź. Spróbuj ponownie.')}
-        if(!result||typeof result!=='object')throw new Error('Serwer zwrócił nieprawidłową odpowiedź. Spróbuj ponownie.');
-        if(!response.ok)throw new Error(result.error||'Nie udało się uzyskać odpowiedzi.');
+        try{result=await response.json()}catch{throw new Error(I18n.t("admin.the_server_returned_an_invalid_response_try_again"))}
+        if(!result||typeof result!=='object')throw new Error(I18n.t("admin.the_server_returned_an_invalid_response_try_again"));
+        if(!response.ok)throw new Error(result.error||I18n.t("admin.could_not_get_a_response"));
         pending.remove();
         let answer;
         const analysis=['prioritize','similar'].includes(result.mode||mode);
         if(result.a2ui || analysis){
             const reply=result.a2ui ? renderChatSurface(result.a2ui) : renderChatAnalysis(result);
             answer=reply.transcript;
-            const element=addChatMessage('bot',reply.node,result.mode==='map'?'Asystent CityReport':`Asystent • ${result.model}`);
+            const element=addChatMessage('bot',reply.node,result.mode==='map'?{key:'admin.cityreport_assistant'}:{key:'admin.assistant_model',params:{model:result.model}});
             if(reply.dispose)chatSurfaceDisposers.push(reply.dispose);
             element.classList.add(analysis ? 'analysis-message' : 'formatted-message');
             reply.mount?.();
             if(analysis)element.scrollIntoView({block:'start'});
         }
         else{
-            if(typeof result.answer!=='string'||!result.answer.trim())throw new Error('Model nie zwrócił odpowiedzi. Spróbuj ponownie.');
+            if(typeof result.answer!=='string'||!result.answer.trim())throw new Error(I18n.t("admin.the_model_returned_no_response_try_again"));
             answer=result.answer;
-            addChatMessage('bot',answer,`Asystent • ${result.model}`,true);
+            addChatMessage('bot',answer,{key:'admin.assistant_model',params:{model:result.model}},true);
         }
         chatHistory.push({role:'user',content:question},{role:'assistant',content:answer.slice(0,6000)});
         chatHistory=chatHistory.slice(-12);
         chatRetry=null;
-        $('#chat-status').textContent=`Analizowane zgłoszenia: ${result.report_count}. Dane z ${I18n.date(result.context_updated_at,{dateStyle:'short',timeStyle:'short'})}.`;
+        delete $('#chat-status').dataset.i18n;
+        $('#chat-status').dataset.time=result.context_updated_at;$('#chat-status').dataset.count=result.report_count;
+        $('#chat-status').textContent=I18n.t('admin.analysis_status',{count:I18n.number(result.report_count),date:I18n.date(result.context_updated_at,{dateStyle:'short',timeStyle:'short'})});
     }catch(error){
         pending.remove();
-        const message=error instanceof TypeError?'Nie można połączyć się z aplikacją. Sprawdź połączenie i spróbuj ponownie.':error.message;
-        addChatMessage('bot',`${message} Możesz ponowić pytanie.`, 'Nie udało się odpowiedzieć');
+        const message=error instanceof TypeError?I18n.t("admin.cannot_connect_to_the_application_check_your_connection_and_try_again"):error.message;
+        addChatMessage('bot',I18n.t('admin.assistant_retry',{message}), I18n.t("admin.could_not_answer"));
         input.value=question;
         chatRetry={question,mode,reportIds};
     }finally{
@@ -950,6 +970,7 @@ async function sendChat(message,mode='chat',reportIds){
 $('#chat-form').onsubmit=event=>{event.preventDefault();const question=$('#chat-input').value;const retry=chatRetry?.question===question.trim()?chatRetry:null;sendChat(question,retry?.mode||'chat',retry?.reportIds)};
 $$('[data-chat-prompt]').forEach(button=>button.onclick=()=>sendChat(button.dataset.chatPrompt,button.dataset.chatMode||'chat'));
 $('#chat-reset').onclick=resetChat;
+document.addEventListener('cityreport:languagechange',()=>{const status=$('#chat-status');if(status.dataset.time)status.textContent=I18n.t('admin.analysis_status',{count:I18n.number(Number(status.dataset.count)),date:I18n.date(status.dataset.time,{dateStyle:'short',timeStyle:'short'})});});
 document.addEventListener('cityreport:languagechange',()=>{adminReportCollator=new Intl.Collator(I18n.locale(),{numeric:true,sensitivity:'base'});load();});
 load();
 

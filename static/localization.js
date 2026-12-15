@@ -48,9 +48,11 @@
             try { params=JSON.parse(element.dataset.i18nParams || '{}'); } catch { /* Plain labels need no arguments. */ }
             element.textContent = t(element.dataset.i18n,params);
         }
-        for (const [attribute, dataset] of [['placeholder','i18nPlaceholder'],['aria-label','i18nLabel'],['title','i18nTitle'],['alt','i18nAlt']]) {
+        for (const [attribute, dataset] of [['placeholder','i18nPlaceholder'],['aria-label','i18nLabel'],['title','i18nTitle'],['alt','i18nAlt'],['data-chat-prompt','i18nPrompt']]) {
             for (const element of root.querySelectorAll('[data-' + dataset.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ']')) {
-                element.setAttribute(attribute, t(element.dataset[dataset]));
+                let params={};
+                try { params=JSON.parse(element.dataset.i18nParams || '{}'); } catch { /* Plain attributes need no arguments. */ }
+                element.setAttribute(attribute, t(element.dataset[dataset],params));
             }
         }
         for (const select of root.querySelectorAll('[data-language-select]')) select.value = choice.locale;
@@ -83,7 +85,7 @@
     }
     const ready = Promise.all(Object.keys(locales).map(async language => {
         try {
-            const response = await fetch('/locales/' + language + '.json?v=32');
+            const response = await fetch('/locales/' + language + '.json?v=33');
             if (!response.ok) throw new Error('Catalog unavailable');
             catalogs[language] = await response.json();
         } catch { catalogs[language] = {}; }

@@ -1,6 +1,6 @@
 // CityReport receives a complete, single-use surface with each HTTP reply.
 function renderChatSurface(messages) {
-    const invalid = () => new Error('Nie udało się odczytać interfejsu odpowiedzi.');
+    const invalid = () => new Error(CityReportI18n.t("admin.could_not_display_the_response_interface"));
     if (!Array.isArray(messages) || messages.length !== 2 ||
         messages.some(message => message?.version !== 'v0.9.1')) throw invalid();
     const surface = messages[0].createSurface;
@@ -21,16 +21,18 @@ function renderChatSurface(messages) {
     for (const id of root.children) {
         const child = components.get(id);
         if (child?.component === 'Markdown' && typeof child.text === 'string') {
-            node.append(renderChatText(child.text));
+            if(['admin.map_intro','admin.map_empty_intro'].includes(child.translationKey)){
+                const paragraph=document.createElement('p');CityReportI18n.text(paragraph,child.translationKey);node.append(paragraph);
+            }else node.append(renderChatText(child.text));
             paragraphs.push(child.text);
         } else if (child?.component === 'ReportLink' && Number.isSafeInteger(child.reportId) && child.reportId > 0) {
             const link = document.createElement('a');
             link.className = 'chat-report-link';
             link.href = '#/reports/' + child.reportId;
             const title = document.createElement('strong');
-            title.textContent = '#' + child.reportId + ' · ' + (child.title || 'Zgłoszenie');
+            title.textContent = '#' + child.reportId + ' · ' + (child.title || CityReportI18n.t("resident.report"));
             const status = document.createElement('span');
-            status.textContent = child.status;
+            status.textContent = localizedStatus(child.status);
             link.append(title, status);
             node.append(link);
         } else if (child?.component === 'ReportMap' && Array.isArray(child.reports) &&
@@ -55,18 +57,21 @@ function renderChatMap(reports) {
     const missing = reports.filter(report => !hasReportPoint(report));
     const summary = document.createElement('p');
     summary.className = 'chat-map-summary';
-    summary.textContent = 'Na mapie ' + mapped.length + ' z ' + reports.length + ' zgłoszeń.';
+    CityReportI18n.text(summary,'admin.map_summary',{mapped:CityReportI18n.number(mapped.length),total:CityReportI18n.number(reports.length)});
     node.append(summary);
+    const localeRefreshers=[];
+    const refresh=()=>{if(node.isConnected)localeRefreshers.forEach(callback=>callback());};
+    document.addEventListener('cityreport:languagechange',refresh);
     let map;
     let disposed = false;
-    const dispose = () => { disposed = true; if (map) { map.remove(); map = null; } };
+    const dispose = () => { document.removeEventListener('cityreport:languagechange',refresh);disposed = true; if (map) { map.remove(); map = null; } };
     let mount = () => {};
 
-    function appendReports(title, items, className) {
+    function appendReports(titleKey, items, className) {
         const section = document.createElement('section');
         section.className = 'chat-map-reports ' + className;
         const heading = document.createElement('h4');
-        heading.textContent = title + ' (' + items.length + ')';
+        const renderHeading=()=>{heading.textContent=CityReportI18n.t(titleKey)+' ('+CityReportI18n.number(items.length)+')';};renderHeading();localeRefreshers.push(renderHeading);
         section.append(heading, reportMapList(items));
         node.append(section);
     }
@@ -77,20 +82,21 @@ function renderChatMap(reports) {
         const fit = document.createElement('button');
         fit.type = 'button';
         fit.className = 'ghost';
-        fit.textContent = 'Dopasuj widok';
+        CityReportI18n.text(fit,'admin.fit_view');
         const cityLink = document.createElement('a');
         cityLink.href = '#/admin/map';
-        cityLink.textContent = 'Mapa miasta ↗';
+        CityReportI18n.text(cityLink,'admin.city_map_1c660b');
         toolbar.append(fit, cityLink);
         const container = document.createElement('div');
         container.className = 'chat-report-map';
         container.setAttribute('role', 'region');
-        container.setAttribute('aria-label', 'Mapa zgłoszeń w rozmowie');
+        container.dataset.i18nLabel='admin.report_map_in_conversation';
+        container.setAttribute('aria-label', CityReportI18n.t("admin.report_map_in_conversation"));
         const error = document.createElement('p');
         error.className = 'chat-map-error';
         error.setAttribute('role', 'status');
         error.hidden = true;
-        error.textContent = 'Nie udało się wczytać mapy. Adresy i szczegóły zgłoszeń znajdziesz na liście poniżej.';
+        CityReportI18n.text(error,'admin.map_unavailable_addresses_and_report_details_are_listed_below');
         node.append(toolbar, container, error);
         mount = () => {
             if (map || disposed || !node.isConnected) return;
@@ -106,24 +112,31 @@ function renderChatMap(reports) {
             for (const group of groups.values()) {
                 const first = group[0];
                 const title = group.length === 1 ? '#' + first.id + ' ' + first.title
-                    : 'Zgłoszenia w tym miejscu (' + group.length + ')';
-                L.marker([first.latitude, first.longitude], {
+                    : CityReportI18n.t('admin.map_group',{count:CityReportI18n.number(group.length)});
+                const marker=L.marker([first.latitude, first.longitude], {
                     title, alt: title, icon: createReportIcon(first.status, group.length),
                 }).addTo(markers).bindPopup(() => reportMapList(group), {maxHeight: 250});
+                const refreshMarker=()=>{
+                    const label=group.length===1 ? '#'+first.id+' '+first.title
+                        : CityReportI18n.t('admin.map_group',{count:CityReportI18n.number(group.length)});
+                    const icon=marker.getElement();
+                    if(icon){icon.setAttribute('title',label);icon.setAttribute('alt',label);icon.setAttribute('aria-label',label);}
+                };
+                refreshMarker();localeRefreshers.push(refreshMarker);
             }
             const fitBounds = () => map.fitBounds(markers.getBounds(), {padding: [32, 40], maxZoom: 16, animate: false});
             fit.onclick = fitBounds;
             fitBounds();
             container.scrollIntoView({block: 'nearest'});
         };
-        appendReports('Zgłoszenia na mapie', mapped, 'chat-map-located');
+        appendReports('admin.reports_on_the_map', mapped, 'chat-map-located');
     } else {
         const empty = document.createElement('p');
-        empty.textContent = reports.length ? 'Wybrane zgłoszenia nie mają zapisanych współrzędnych.' : 'Brak zgłoszeń.';
+        empty.textContent = reports.length ? CityReportI18n.t("admin.the_selected_reports_have_no_saved_coordinates") : CityReportI18n.t("dashboard.empty");
         node.append(empty);
     }
     if (missing.length) {
-        appendReports('Zgłoszenia bez położenia na mapie', missing, 'chat-map-missing');
+        appendReports('admin.reports_without_map_coordinates', missing, 'chat-map-missing');
     }
     return {node, mount, dispose};
 }

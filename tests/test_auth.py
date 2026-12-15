@@ -1331,7 +1331,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(result["reports"][0]["similar_to"], [101])
         self.assertEqual(result["reports"][0]["category"], "Droga i chodnik")
         self.assertEqual(result["reports"][0]["evidence"], "Uszkodzona jezdnia z dziurami.")
-        context.assert_called_once_with(question, [], similar=True)
+        context.assert_called_once_with(question, [], similar=True, language='pl')
         schema = llm.call_args.kwargs["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["properties"]["reports"]["minItems"], 0)
 
@@ -1343,7 +1343,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(json.loads(body)["mode"], "prioritize")
         self.assertEqual(json.loads(body)["reports"], [])
-        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True)
+        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True, language='pl')
 
     def test_similarity_rejects_unknown_missing_one_sided_or_unsupported_matches(self):
         reports = self.similarity_fixture()
