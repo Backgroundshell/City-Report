@@ -20,6 +20,7 @@ const categoryText = report => report.category_label ?? report.label ?? report.c
 function renderAccount() {
     window.renderWorkspace?.(state);
     const user = state.user;
+    UnreadSummary.start(user);
     $('#profile-name').textContent = user.name;
     $('#profile-role').textContent = user.role;
     $('#profile-initials').textContent = user.name.split(/\s+/).map(part=>part[0]).slice(0,2).join('');

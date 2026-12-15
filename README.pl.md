@@ -1,5 +1,15 @@
 # CityReport
 
+**Moje zgłoszenia** pokazują łączną liczbę nieprzeczytanych wiadomości
+administratora, a nie liczbę zgłoszeń. Filtr **Nieprzeczytane** zachowuje stan
+`#/my-reports?unread=1`. Widoczna karta mieszkańca z dostępem do sieci pobiera
+małe podsumowanie `/api/resident/unread` co 60 sekund: najwyżej jedno żądanie
+naraz, z timeoutem dziesięciu sekund. Zmiana odświeża bieżące karty lub pulpit
+bez pobierania rozmów. Potwierdzenie odczytu odświeża licznik od razu; ukryte
+karty i tryb offline wstrzymują odpytywanie. Po błędach odstęp rośnie do pięciu
+minut. Wylogowanie i opuszczenie strony usuwają timery i żądania. Odpytywanie
+nie oznacza wiadomości jako przeczytanych. Każda aktywna widoczna karta ma osobny budżet.
+
 **Pulpit** mieszkańca to niezależny widok `#/home`. Pięć klikalnych statystyk
 otwiera odpowiedni filtr **Moich zgłoszeń**: wszystkie, nowe, w toku, rozwiązane
 i odrzucone. Pulpit pokazuje do sześciu ostatnich zgłoszeń, ośmiu aktywności

@@ -720,6 +720,11 @@ class Handler(BaseHTTPRequestHandler):
                             result=resident_reports.dashboard(connection,user,self.request_locale(user))
                         return self.send_json(result)
                     except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
+                if path=='/api/resident/unread':
+                    try:
+                        with closing(db()) as connection:result=resident_reports.unread_summary(connection,user)
+                        return self.send_json(result)
+                    except database.HistoryError as error:return self.send_json({'error':str(error)},error.status)
                 if path=='/api/reports':
                     try:
                         query=parse_qs(urlparse(self.path).query,keep_blank_values=True)

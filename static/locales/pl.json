@@ -86,5 +86,6 @@
   "dashboard.failed": "Nie udało się wczytać pulpitu. Spróbuj ponownie.",
   "dashboard.refresh": "Odśwież pulpit",
   "dashboard.activity": "Ostatnia aktywność",
-  "dashboard.unread": "Nowe odpowiedzi administratora"
+  "dashboard.unread": "Nowe odpowiedzi administratora",
+  "unread.filter": "Nieprzeczytane"
 }

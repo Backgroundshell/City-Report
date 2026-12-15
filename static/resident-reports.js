@@ -9,18 +9,19 @@
     function parameters() { return new URLSearchParams(location.hash.split('?')[1] || ''); }
     function navigate(page=1) {
         const query=new URLSearchParams();
-        const values={q:form.elements.q.value.trim(),status:form.elements.status.value,sort:form.elements.sort.value,page:String(page)};
+        const values={q:form.elements.q.value.trim(),status:form.elements.status.value,sort:form.elements.sort.value,page:String(page),unread:form.elements.unread.checked?'1':''};
         for(const [key,value] of Object.entries(values)) if(value && value!==({status:'all',sort:'created',page:'1'}[key]))query.set(key,value);
         location.hash='/my-reports'+(query.size?'?'+query:'');
     }
     form.addEventListener('submit',event=>{event.preventDefault();navigate();});
-    for(const name of ['status','sort'])form.elements[name].addEventListener('change',()=>navigate());
+    for(const name of ['status','sort','unread'])form.elements[name].addEventListener('change',()=>navigate());
     async function render() {
         request?.abort();request=new AbortController();const signal=request.signal;
         const query=parameters();
         form.elements.q.value=query.get('q') || '';
         form.elements.status.value=query.get('status') || 'all';
         form.elements.sort.value=query.get('sort') || 'created';
+        form.elements.unread.checked=query.get('unread')==='1';
         feedback.textContent='Wczytywanie zgłoszeń…';results.replaceChildren();pagination.replaceChildren();retry.hidden=true;
         results.setAttribute('aria-busy','true');
         try {

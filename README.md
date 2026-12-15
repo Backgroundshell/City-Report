@@ -1,5 +1,15 @@
 # CityReport
 
+**Moje zgłoszenia** shows the total number of unread administrator messages
+(not the number of reports). Its **Unread** checkbox uses shareable
+`#/my-reports?unread=1` state. A visible, online resident tab polls the small
+`/api/resident/unread` aggregate once per 60 seconds, with one request at a time
+and a ten-second request timeout. Changed summaries refresh the current cards
+or dashboard without downloading conversations. Read acknowledgements refresh
+immediately; background/offline tabs pause and resume on visibility/connectivity.
+Failures back off up to five minutes. Logout/page exit clears timers and requests.
+Polling never marks messages read. Each active visible tab has its own budget.
+
 The resident **Pulpit** is an independent dashboard at `#/home`. Five linked
 statistics open the corresponding **Moje zgłoszenia** filter: all, new, in
 progress, resolved and rejected. The dashboard shows at most six recent reports,

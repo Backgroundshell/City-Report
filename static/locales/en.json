@@ -86,5 +86,6 @@
   "dashboard.failed": "Unable to load dashboard. Try again.",
   "dashboard.refresh": "Refresh dashboard",
   "dashboard.activity": "Recent activity",
-  "dashboard.unread": "Unread administrator replies"
+  "dashboard.unread": "Unread administrator replies",
+  "unread.filter": "Unread"
 }

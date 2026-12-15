@@ -42,6 +42,20 @@ class ReadReceiptTests(unittest.TestCase):
         self.message(cookie=self.resident)
         self.assertEqual(self.counts()['unread_count'],2)
 
+    def test_global_summary_and_unread_filter_are_private_and_read_only(self):
+        summary=self.request('GET','/api/resident/unread',cookie=self.resident)[2]
+        self.assertEqual((summary['unread_count'],summary['unread_reports']),(2,1))
+        self.assertEqual(self.request('GET','/api/resident/unread')[0],401)
+        self.assertEqual(self.request('GET','/api/resident/unread',cookie=self.admin)[0],403)
+        reports=self.request('GET','/api/reports?unread=1',cookie=self.resident)[2]['reports']
+        self.assertEqual([report['id'] for report in reports],[1])
+        self.assertEqual(app.rows('SELECT * FROM report_read_receipts'),[])
+        self.assertEqual(self.request('GET','/api/reports?unread=bad',cookie=self.resident)[0],400)
+        self.request('POST','/api/reports/1/read',{'event_ids':self.ids},self.resident)
+        self.assertEqual(self.request('GET','/api/reports?unread=1',cookie=self.resident)[2]['reports'],[])
+        updated=self.request('GET','/api/resident/unread',cookie=self.resident)[2]
+        self.assertEqual(updated['unread_count'],0);self.assertNotEqual(updated['version'],summary['version'])
+
     def test_forged_ids_roles_and_foreign_reports_are_denied(self):
         foreign=self.message(report=2)
         self.assertEqual(self.request('POST','/api/reports/1/read',{'event_ids':self.ids})[0],401)

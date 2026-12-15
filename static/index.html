@@ -22,7 +22,7 @@
       </nav>
       <nav data-role="Mieszkaniec" aria-label="Nawigacja mieszkańca">
         <button type="button" data-view="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg><span>Pulpit</span></button>
-        <button type="button" data-view="resident-reports"><span>Moje zgłoszenia</span></button>
+        <button type="button" data-view="resident-reports"><span>Moje zgłoszenia</span><span id="resident-unread-badge" role="status" hidden></span></button>
         <button type="button" data-action="new-report"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg><span>Zgłoś problem</span></button>
       </nav>
       <div class="sidebar-note"><span class="sidebar-monogram">CR</span><strong>Twoje miasto.<br>Wspólna sprawa.</strong><p>Jedno miejsce, wiele dobrych zmian.</p></div>
@@ -50,6 +50,7 @@
   <section class="panel my-reports"><div class="panel-head"><div><h2>Moje zgłoszenia</h2><p>Filtruj sprawy i sprawdzaj ich postępy.</p></div><button type="button" class="primary" data-action="new-report">Dodaj zgłoszenie</button></div>
     <form id="resident-report-filters" class="resident-report-filters" role="search">
       <label>Szukaj zgłoszenia<input name="q" type="search" maxlength="200" placeholder="Tytuł, adres lub numer"></label>
+      <label class="unread-filter"><input name="unread" type="checkbox"><span data-i18n="unread.filter">Nieprzeczytane</span></label>
       <label>Status<select name="status"><option value="all">Wszystkie statusy</option><option value="new">Nowe</option><option value="in_progress">W toku</option><option value="resolved">Rozwiązane</option><option value="rejected">Odrzucone</option></select></label>
       <label>Sortuj według<select name="sort"><option value="created">Daty utworzenia</option><option value="activity">Ostatniej aktywności</option><option value="status">Statusu</option></select></label><button type="submit" class="primary">Szukaj</button>
     </form>
@@ -223,4 +224,4 @@
   <div id="report-location-map" role="region" aria-labelledby="report-location-title" aria-describedby="report-location-address"></div>
   <p id="report-location-error" role="status" hidden>Nie udało się wczytać mapy. Adres zgłoszenia znajdziesz powyżej.</p>
 </dialog>
-<dialog id="modal" aria-labelledby="modal-title"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/localization.js?v=20-1"></script><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=8"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=3"></script><script src="/resident-reports.js?v=2"></script><script src="/read-receipts.js?v=1"></script><script src="/attachments.js?v=1"></script><script src="/report-conversation.js?v=3"></script><script src="/resident-dashboard.js?v=1"></script><script src="/app.js?v=32"></script><script src="/workspace.js?v=4"></script></body></html>
+<dialog id="modal" aria-labelledby="modal-title"><form method="dialog" id="modal-form"><button type="button" class="close" aria-label="Zamknij">×</button><div id="modal-body"></div></form></dialog><div id="toast"></div><script src="/localization.js?v=20-1"></script><script src="/navigation.js?v=1"></script><script src="/chat-format.js?v=4"></script><script src="/vendor/leaflet/leaflet.js"></script><script src="/report-maps.js?v=8"></script><script src="/location-picker.js?v=4"></script><script src="/city.js?v=2"></script><script src="/chat-surface.js?v=3"></script><script src="/resident-reports.js?v=3"></script><script src="/read-receipts.js?v=1"></script><script src="/attachments.js?v=1"></script><script src="/report-conversation.js?v=3"></script><script src="/resident-dashboard.js?v=1"></script><script src="/unread-summary.js?v=1"></script><script src="/app.js?v=33"></script><script src="/workspace.js?v=4"></script></body></html>

@@ -83,3 +83,7 @@
  .resident-stat-link strong{font-size:30px;margin-top:8px}
  .resident-activity-panel{margin:18px 0}
  .resident-activity-panel li{padding:8px 0;overflow-wrap:anywhere}
+ #resident-unread-badge{display:inline-block;min-width:20px;padding:2px 6px;border-radius:20px;background:var(--blue,#2f80ed);color:#fff;font-size:12px;text-align:center}
+ #resident-unread-badge[hidden]{display:none}
+ .unread-filter{display:flex;align-items:center;gap:8px}
+ .unread-filter input{width:auto}

@@ -86,5 +86,6 @@
   "dashboard.failed": "Не вдалося завантажити панель. Спробуйте ще раз.",
   "dashboard.refresh": "Оновити панель",
   "dashboard.activity": "Остання активність",
-  "dashboard.unread": "Нові відповіді адміністратора"
+  "dashboard.unread": "Нові відповіді адміністратора",
+  "unread.filter": "Непрочитані"
 }

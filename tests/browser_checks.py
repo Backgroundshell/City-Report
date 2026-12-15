@@ -583,6 +583,44 @@ class InterfaceChecks(unittest.TestCase):
         unread=page.request.get(self.base+'/api/reports').json()['reports']
         self.assertEqual(next(report['unread_count'] for report in unread if report['id']==1),0)
 
+    def test_unread_badge_filter_poll_pause_and_logout(self):
+        def message():
+            with closing(app.db()) as connection,connection:
+                admin=dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
+                database.add_report_message(connection,1,admin,{'body':'Polling fixture','request_id':str(uuid.uuid4())})
+        message();message()
+        page=self.open_page(width=390,route='#/my-reports?unread=1');page.clock.install()
+        # The isolated Chromium container has no external network interface.
+        page.add_init_script("Object.defineProperty(navigator,'onLine',{get:()=>window.fixtureOnline!==false,configurable:true})")
+        requests=[];page.on('request',lambda request:requests.append(request.url) if '/api/resident/unread' in request.url else None)
+        page.locator('#email').fill('jan@cityreport.local');page.locator('#password').fill('CityReport123!');page.locator('#login-submit').click()
+        expect(page.locator('#resident-unread-badge')).to_have_text('2')
+        expect(page.locator('#resident-report-results .report-card')).to_have_count(1)
+        expect(page.locator('[name=unread]')).to_be_checked()
+        message()
+        with page.expect_response(lambda response:'/api/resident/unread' in response.url):page.clock.fast_forward(60001)
+        expect(page.locator('#resident-unread-badge')).to_have_text('3')
+        expect(page.locator('.report-unread')).to_contain_text('3')
+        page.reload();expect(page.locator('[name=unread]')).to_be_checked()
+        expect(page.locator('#resident-unread-badge')).to_have_text('3')
+        page.evaluate("() => {Object.defineProperty(document,'visibilityState',{get:()=>window.fixtureVisible,configurable:true});window.fixtureVisible='hidden';document.dispatchEvent(new Event('visibilitychange'));}")
+        before=len(requests);page.clock.fast_forward(180000);self.assertEqual(len(requests),before)
+        with page.expect_response(lambda response:'/api/resident/unread' in response.url):
+            page.evaluate("() => {window.fixtureVisible='visible';document.dispatchEvent(new Event('visibilitychange'));}")
+            page.clock.run_for(1)
+        page.evaluate("() => {window.fixtureOnline=false;window.dispatchEvent(new Event('offline'));}")
+        before=len(requests);page.clock.fast_forward(180000);self.assertEqual(len(requests),before)
+        with page.expect_response(lambda response:'/api/resident/unread' in response.url):
+            page.evaluate("() => {window.fixtureOnline=true;window.dispatchEvent(new Event('online'));}")
+            page.clock.run_for(1)
+        page.route('**/api/resident/unread',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
+        with page.expect_response(lambda response:'/api/resident/unread' in response.url):page.clock.fast_forward(60001)
+        before=len(requests);page.clock.fast_forward(60000);self.assertEqual(len(requests),before)
+        with page.expect_response(lambda response:'/api/resident/unread' in response.url):page.clock.fast_forward(60001)
+        page.evaluate("() => document.querySelector('#logout').click()")
+        page.wait_for_url('**/login')
+        before=len(requests);page.clock.fast_forward(300000);self.assertEqual(len(requests),before)
+
     def test_login_preserves_administrator_deep_link(self):
         page = self.login(route="#/admin/audit")
         self.assert_section(page, "admin-audit")

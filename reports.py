@@ -1,6 +1,8 @@
 """Owned report listings and bounded, private image previews."""
 import base64
 import io
+import hashlib
+import json
 
 from PIL import Image, ImageOps
 
@@ -10,13 +12,15 @@ import validation
 
 
 def list_reports(connection, user, query, language='pl'):
-    allowed = {'q', 'status', 'sort', 'page'}
+    allowed = {'q', 'status', 'sort', 'page', 'unread'}
     if set(query)-allowed or any(len(values)!=1 for values in query.values()):
         raise ValueError('Nieprawidłowe parametry listy zgłoszeń.')
     search = query.get('q', [''])[0].strip()
     status = query.get('status', ['all'])[0]
     order = query.get('sort', ['created'])[0]
     page_text = query.get('page', ['1'])[0]
+    unread_only=query.get('unread',['0'])[0]
+    if unread_only not in ('0','1'):raise ValueError('Invalid unread filter.')
     if len(search)>200 or status not in ('all', *localization.STATUS_LABELS) or order not in ('created','activity','status'):
         raise ValueError('Nieprawidłowy filtr lub sortowanie zgłoszeń.')
     if not page_text.isascii() or not page_text.isdecimal() or not 1<=int(page_text)<=100000:
@@ -33,6 +37,9 @@ def list_reports(connection, user, query, language='pl'):
     needle = search.casefold()
     items = [item for item in items if (status=='all' or item['status_code']==status)
              and needle in ' '.join(str(item.get(key) or '') for key in ('id','title','description','address','category_name')).casefold()]
+    if unread_only=='1':
+        unread_ids=database.unread_messages(connection,user)
+        items=[item for item in items if item['id'] in unread_ids]
     ranks = {code:index for index,code in enumerate(localization.STATUS_LABELS)}
     for item in items:
         item['latest_activity'] = max(value for value in (item['created_at'],item['updated_at'],item.pop('history_activity')) if value)
@@ -50,6 +57,14 @@ def list_reports(connection, user, query, language='pl'):
         item['status_label'] = localization.status_label(item['status'],language)
         item['category_label'] = localization.category_label({'name':item['category_name'],'translation_key':item['category_key']},language)
     return {'reports':items,'total':total,'page':page,'page_size':size,'has_more':page*size<total}
+
+
+def unread_summary(connection,user):
+    if user['role']!='Mieszkaniec':raise database.HistoryError('Resident summary only.',403)
+    unread=database.unread_messages(connection,user)
+    latest=connection.execute('SELECT COALESCE(MAX(e.id),0) FROM report_events e JOIN reports r ON r.id=e.report_id WHERE r.user_id=?',(user['id'],)).fetchone()[0]
+    version=hashlib.sha256(json.dumps([user['id'],unread,latest],sort_keys=True).encode()).hexdigest()
+    return {'unread_count':sum(item['unread_count'] for item in unread.values()),'unread_reports':len(unread),'version':version}
 
 
 def dashboard(connection,user,language='pl'):
