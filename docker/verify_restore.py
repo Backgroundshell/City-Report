@@ -41,7 +41,7 @@ with closing(app.db()) as connection,connection:
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit,urlunsplit
-url=urlsplit(os.environ['DATABASE_URL']);clone=urlunsplit(url._replace(path='/'''+clone+'''))
+url=urlsplit(os.environ['DATABASE_URL']);clone=urlunsplit(url._replace(path='''+repr('/'+clone)+'''))
 def snapshot(connection):
     tables=[row['table_name'] for row in connection.execute("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name")]
     assert all(re.fullmatch('[a-z_]+',name) for name in tables)
