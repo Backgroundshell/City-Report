@@ -10,7 +10,7 @@ ARG PYTHON_VERSION=3.13.18
 ARG NODE_VERSION=24.24.0
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xz-utils build-essential pkg-config libssl-dev zlib1g-dev \
-    libbz2-dev libreadline-dev libsqlite3-dev libffi-dev liblzma-dev libgdbm-dev uuid-dev \
+    libbz2-dev libreadline-dev libsqlite3-dev libffi-dev liblzma-dev libgdbm-dev uuid-dev ffmpeg util-linux \
     && rm -rf /var/lib/apt/lists/*
 RUN curl --fail --silent --show-error "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tar.xz" -o /tmp/python.tar.xz \
     && tar -xJf /tmp/python.tar.xz -C /tmp \

@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import time
+import database
 
 VALUES = ("critical", "high", "medium", "low")
 PROPOSAL_TTL = 30 * 60
@@ -32,11 +33,8 @@ def migrate(connection):
 
 
 def audit(connection, report_id, priority, user, source, timestamp):
-    connection.execute(
-        "INSERT INTO audit_log(event_type,entity,entity_id,details,created_at) VALUES(?,?,?,?,?)",
-        ("UPDATE", "report", report_id,
-         f"Priorytet zgłoszenia #{report_id}: {priority} ({source}, {user['name']})", timestamp),
-    )
+    database.write_audit(connection, 'report.priority_changed', report_id, actor=user, timestamp=timestamp,
+                         context={'priority': priority, 'source': 'ai' if source == 'AI' else 'manual'})
 
 
 def set_priority(connection, report_id, value, user, timestamp):

@@ -12,15 +12,224 @@ import threading
 import unittest
 from unittest.mock import patch
 import urllib.error
+import uuid
 
 import app
 import dev
 import locations
+import database
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 PHOTO_FIXTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
 
 
+class AuditIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        database_path = patch.object(app, 'DB_PATH', Path(self.temp.name) / 'audit.db')
+        database_path.start()
+        self.addCleanup(database_path.stop)
+        app.init_db()
+        with closing(app.db()) as connection, connection:
+            self.second_id = connection.execute("""INSERT INTO users(name,email,role,password_hash)
+                SELECT 'Second administrator','second@example.invalid','Administrator',password_hash
+                FROM users WHERE id=1""").lastrowid
+        self.server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+
+    def close_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        gc.collect()
+
+    def request(self, method, path, data=None, cookie=None):
+        headers = {'Content-Type': 'application/json'}
+        if cookie:
+            headers['Cookie'] = cookie
+        connection = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        connection.request(method, path, json.dumps(data) if data is not None else None, headers)
+        response = connection.getresponse()
+        result = response.status, dict(response.getheaders()), json.loads(response.read())
+        connection.close()
+        return result
+
+    def login(self, email='anna@cityreport.local', password='CityReportAdmin123!'):
+        status, headers, body = self.request('POST', '/api/login', {'email':email, 'password':password})
+        self.assertEqual(status, 200, body)
+        return headers['Set-Cookie'].split(';', 1)[0]
+
+    def test_two_administrators_cannot_spoof_actor_or_timestamp(self):
+        cookies = (self.login(), self.login('second@example.invalid'))
+        before = datetime.fromisoformat(app.now())
+        for cookie, status in zip(cookies, ('Nowe', 'Rozwiązane')):
+            self.assertEqual(self.request('POST', '/api/reports/1/status', {
+                'status':status, 'actor_id':2, 'actor_ref':2, 'actor_kind':'system',
+                'user':{'id':2}, 'event_code':'forged', 'created_at':'1900-01-01T00:00:00Z',
+                'context':{'password':'private'},
+            }, cookie)[0], 200)
+        events = self.request('GET', '/api/overview', cookie=cookies[1])[2]['events']
+        events = sorted((event for event in events if event['event_code']=='report.status_changed'), key=lambda event:event['id'])
+        self.assertEqual([event['actor_id'] for event in events], [1, self.second_id])
+        self.assertEqual([event['actor_name'] for event in events], ['Anna Kowalska', 'Second administrator'])
+        for event, status in zip(events, ('new', 'resolved')):
+            self.assertEqual(event['actor_kind'], 'user')
+            self.assertEqual(event['actor_ref'], event['actor_id'])
+            self.assertEqual(event['context']['report_id'], 1)
+            self.assertEqual(event['context']['report_status'], status)
+            timestamp = datetime.fromisoformat(event['created_at'])
+            self.assertEqual(timestamp.utcoffset().total_seconds(), 0)
+            self.assertGreaterEqual(timestamp, before)
+            self.assertLessEqual(timestamp, datetime.fromisoformat(app.now()))
+            self.assertNotIn('private', json.dumps(event))
+        app.init_db()
+        self.assertEqual(self.request('GET', '/api/overview', cookie=cookies[1])[2]['events'],
+                         self.request('GET', '/api/overview', cookie=cookies[0])[2]['events'])
+
+    def create_case(self, cookie):
+        status, _, case = self.request('POST', '/api/city/cases', {
+            'report_id':1, 'department':'roads', 'subject':'Private subject', 'body':'Private first message',
+        }, cookie)
+        self.assertEqual(status, 201, case)
+        return case
+
+    def test_message_status_priority_category_and_sync_use_authenticated_actors(self):
+        first, second = self.login(), self.login('second@example.invalid')
+        case = self.create_case(first)
+        path = '/api/city/cases/' + str(case['id'])
+        self.assertEqual(self.request('POST', path+'/messages', {
+            'direction':'incoming', 'body':'Private response body', 'actor_id':1, 'author_id':1,
+        }, second)[0], 201)
+        self.assertEqual(self.request('POST', path+'/settings', {'department':'lighting', 'status':'resolved'}, second)[0], 200)
+        self.assertEqual(self.request('POST', '/api/reports/1/status', {'status':'W toku'}, first)[0], 200)
+        self.assertEqual(self.request('POST', '/api/reports/1/priority', {'priority':'high'}, second)[0], 200)
+        self.assertEqual(self.request('POST', '/api/categories', {'name':'Private category', 'color':'#123456'}, second)[0], 200)
+        events = self.request('GET', '/api/overview', cookie=first)[2]['events']
+        for code, actor in (('city.case_created',1), ('city.message_created',self.second_id),
+                            ('report.priority_changed',self.second_id), ('category.created',self.second_id)):
+            event = next(event for event in events if event['event_code']==code)
+            self.assertEqual(event['actor_id'], actor)
+        message = next(event for event in events if event['event_code']=='city.message_created')
+        self.assertEqual(message['context']['report_id'], 1)
+        self.assertEqual(message['context']['case_id'], case['id'])
+        self.assertEqual(message['context']['direction'], 'incoming')
+        sync = next(event for event in events if event['event_code']=='city.case_updated')
+        self.assertEqual(sync['actor_id'], 1)
+        self.assertEqual(sync['context']['case_status'], 'in_progress')
+        self.assertNotIn('Private', json.dumps(events))
+
+    def test_resident_cannot_read_or_impersonate_global_admin_audit(self):
+        cookie = self.login('jan@cityreport.local', 'CityReport123!')
+        self.assertEqual(self.request('GET', '/api/overview', cookie=cookie)[2]['events'], [])
+        before = app.rows('SELECT * FROM audit_log')
+        for path, data in (('/api/reports/1/status', {'status':'Nowe'}),
+                           ('/api/reports/1/priority', {'priority':'critical'}),
+                           ('/api/city/cases', {'actor_id':1}), ('/api/categories', {'name':'Forged'})):
+            self.assertEqual(self.request('POST', path, data, cookie)[0], 403)
+        self.assertEqual(app.rows('SELECT * FROM audit_log'), before)
+        self.assertEqual(self.request('GET', '/api/overview')[0], 401)
+        status, _, report = self.request('POST', '/api/reports', {
+            'title':'Private resident title', 'description':'Private resident message', 'address':'Private address',
+            'category_id':1, 'actor_id':1, 'actor_kind':'system', 'created_at':'1900-01-01T00:00:00Z',
+        }, cookie)
+        self.assertEqual(status, 200)
+        event = app.rows('SELECT * FROM audit_log ORDER BY id DESC LIMIT 1')[0]
+        self.assertEqual(event['actor_id'], 2)
+        self.assertEqual(event['event_code'], 'report.created')
+        self.assertEqual(json.loads(event['context_json'])['report_id'], report['id'])
+        self.assertNotIn('Private', json.dumps(event))
+
+    def test_system_and_registration_events_do_not_invent_authenticated_authors(self):
+        event = app.rows('SELECT * FROM audit_log')[0]
+        self.assertEqual(event['actor_kind'], 'system')
+        self.assertEqual(event['event_code'], 'system.initialized')
+        self.assertIsNone(event['actor_id'])
+        status, _, _ = self.request('POST', '/api/register', {
+            'name':'Private registration name', 'email':'private@example.invalid', 'password':'Registration123!',
+            'actor_id':1, 'actor_kind':'user', 'created_at':'1900-01-01T00:00:00Z',
+        })
+        self.assertEqual(status, 202)
+        event = app.rows('SELECT * FROM audit_log ORDER BY id DESC LIMIT 1')[0]
+        self.assertEqual(event['event_code'], 'account.registered')
+        self.assertEqual(event['actor_kind'], 'system')
+        self.assertIsNone(event['actor_id'])
+        self.assertNotIn('Private', json.dumps(event))
+        self.assertNotIn('Registration123!', json.dumps(event))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(dev.main(['delete-report','2']), 0)
+        event = app.rows('SELECT * FROM audit_log ORDER BY id DESC LIMIT 1')[0]
+        self.assertEqual(event['event_code'], 'system.reports_deleted')
+        self.assertEqual(event['actor_kind'], 'system')
+
+    def test_audit_insert_failure_rolls_back_mutations_and_related_events(self):
+        cookie = self.login()
+        case = self.create_case(cookie)
+        tables = ('reports','city_cases','city_messages','audit_log','categories','priority_proposals')
+        before = {name:app.rows('SELECT * FROM '+name+' ORDER BY 1') for name in tables}
+        with closing(app.db()) as connection, connection:
+            connection.execute("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'audit fixture'); END")
+        try:
+            for path, data in (('/api/reports/1/status', {'status':'Rozwiązane'}),
+                               ('/api/reports/1/priority', {'priority':'critical'}),
+                               ('/api/city/cases/'+str(case['id'])+'/settings', {'department':'lighting','status':'resolved'}),
+                               ('/api/city/cases/'+str(case['id'])+'/messages', {'direction':'incoming','body':'Private rollback body'}),
+                               ('/api/categories', {'name':'Rollback category'})):
+                self.assertEqual(self.request('POST', path, data, cookie)[0], 400)
+                self.assertEqual({name:app.rows('SELECT * FROM '+name+' ORDER BY 1') for name in tables}, before)
+        finally:
+            with closing(app.db()) as connection, connection:
+                connection.execute('DROP TRIGGER fail_audit')
+
+    def test_legacy_upgrade_keeps_history_and_rejects_an_unattributed_old_writer(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name)/'legacy.db'):
+            with closing(app.db()) as connection:
+                database.migrate(connection, app.migration_registry()[:1], initialize=app._initialize_data)
+                connection.execute("INSERT INTO audit_log(event_type,entity,entity_id,details,created_at) VALUES('UPDATE','report',1,'Original old detail','2020-01-01T12:00:00+00:00')")
+                connection.commit()
+                original = [dict(row) for row in connection.execute('SELECT * FROM audit_log ORDER BY id')]
+            app.init_db()
+            with closing(app.db()) as connection:
+                for old, new in zip(original, connection.execute('SELECT * FROM audit_log ORDER BY id')):
+                    self.assertEqual(old, {key:new[key] for key in old})
+                    self.assertEqual(new['actor_kind'], 'legacy')
+                    self.assertIsNone(new['actor_id'])
+                    self.assertIsNone(new['actor_ref'])
+                    self.assertEqual(new['event_code'], 'legacy')
+                    self.assertEqual(new['context_json'], '{}')
+                connection.commit()
+                with self.assertRaises(database.MigrationError):
+                    database.migrate(connection, app.migration_registry()[:1])
+
+    def test_deleted_actor_retains_numeric_identity_and_context_is_allowlisted(self):
+        with closing(app.db()) as connection, connection:
+            database.write_audit(connection, 'report.priority_changed', 1, actor={'id':self.second_id},
+                context={'priority':'high','source':'manual','body':'Private message','password':'Private credential'})
+            connection.execute('DELETE FROM users WHERE id=?', (self.second_id,))
+        with closing(app.db()) as connection:
+            event = database.audit_events(connection)[0]
+            self.assertIsNone(event['actor_id'])
+            self.assertEqual(event['actor_ref'], self.second_id)
+            self.assertIsNone(event['actor_name'])
+            self.assertEqual(event['actor_kind'], 'user')
+            self.assertEqual(event['context'], {'report_id':1,'priority':'high','source':'manual'})
+            for context in ({'report_id':True}, {'priority':'private text'}, {'report_count':-1}, {'mode':[]}):
+                with self.assertRaises(ValueError):
+                    database.write_audit(connection, 'ai.chat_completed', context=context)
+            with self.assertRaises(ValueError):
+                database.write_audit(connection, 'ai.chat_completed', timestamp='2020-01-01T12:00:00+02:00')
+
+
 class AuthenticationTests(unittest.TestCase):
+    def setUp(self):
+        # Each synthetic test receives its own rate budget rather than consuming
+        # requests left by previous cases in this shared database fixture.
+        with closing(app.db()) as connection,connection:
+            connection.execute('DELETE FROM security_counters')
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
@@ -82,7 +291,9 @@ class AuthenticationTests(unittest.TestCase):
             with patch.dict(app.os.environ, {"GEMINI_API_KEY": key}):
                 status, _, body = self.request("GET", "/api/ai/status", cookie=admin)
                 self.assertEqual(status, 200)
-                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL})
+                self.assertEqual(json.loads(body), {"configured": configured, "model": app.GEMINI_MODEL,
+                    'availability':'unchecked' if configured else 'unconfigured',
+                    'checked_at':None, 'reason':None, 'message':None})
                 self.assertNotIn(b"server-only-private-key", body)
 
     def test_resident_uploaded_photo_reaches_gemini_and_saves_generated_description(self):
@@ -160,13 +371,28 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertNotIn(b"jan@cityreport.local", body)
                 self.assertNotIn(b"anna@cityreport.local", body)
 
-    def test_registration_creates_resident_and_signs_in(self):
+    def test_registration_creates_resident_without_session_then_allows_explicit_sign_in(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-success.db"):
             app.init_db()
             payload = {"name": "  Олена   Kowalska  ", "email": " New.Resident@Example.com ",
                        "password": "Resident password 123!", "role": "Administrator"}
             status, headers, body = self.request("POST", "/api/register", payload)
-            self.assertEqual(status, 201, body)
+            self.assertEqual(status, 202, body)
+            self.assertEqual(set(json.loads(body)), {'message'})
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertNotIn('Location', headers)
+            self.assertEqual(self.request('GET', '/api/session')[0], 401)
+            self.assertEqual(self.request('GET', '/api/overview')[0], 401)
+            self.assertEqual(self.request('POST','/api/login',{'email':payload['email'],'password':payload['password']})[0],401)
+            from cryptography.fernet import Fernet
+            with patch.dict(app.os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+                with closing(app.db()) as connection,connection:
+                    app.verification.issue(connection,'new.resident@example.com',generator=lambda:'000042')
+                self.assertEqual(self.request('POST','/api/verification/confirm',{'email':'new.resident@example.com','code':'000042'})[0],200)
+            status, headers, body = self.request('POST', '/api/login', {
+                'email': payload['email'], 'password': payload['password'],
+            })
+            self.assertEqual(status, 200, body)
             user = json.loads(body)["user"]
             self.assertEqual(user["name"], "Олена Kowalska")
             self.assertEqual(user["email"], "new.resident@example.com")
@@ -188,15 +414,20 @@ class AuthenticationTests(unittest.TestCase):
                                        {"email": "NEW.RESIDENT@EXAMPLE.COM", "password": payload["password"]})
             self.assertEqual(status, 200)
 
-    def test_registration_rejects_duplicate_email_case_insensitively(self):
+    def test_registration_returns_same_response_for_new_and_existing_emails(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-duplicate.db"):
             app.init_db()
             payload = {"name": "New User", "email": "new@example.com", "password": "Password123!"}
-            self.assertEqual(self.request("POST", "/api/register", payload)[0], 201)
+            status, initial_headers, initial_body = self.request("POST", "/api/register", payload)
+            self.assertEqual(status, 202, initial_body)
             for email in ("new@example.com", " NEW@EXAMPLE.COM ", " JAN@CITYREPORT.LOCAL "):
                 status, headers, body = self.request("POST", "/api/register", {**payload, "email": email})
-                self.assertEqual(status, 409, body)
+                self.assertEqual(status, 202, body)
+                self.assertEqual(body, initial_body)
                 self.assertNotIn("Set-Cookie", headers)
+                self.assertNotIn('Location', headers)
+                for header in ('Content-Type', 'Content-Length', 'Cache-Control'):
+                    self.assertEqual(headers[header], initial_headers[header])
             self.assertEqual(len(app.rows("SELECT id FROM users")), 3)
 
     def test_registration_validates_fields_without_creating_accounts(self):
@@ -209,6 +440,9 @@ class AuthenticationTests(unittest.TestCase):
                        {"password": None}, {"password": 123456789}, {"password": "short"},
                        {"password": "x" * 129}]
             for fields in invalid:
+                # These are independent input-validation cases, not a rate-limit probe.
+                with closing(app.db()) as connection,connection:
+                    connection.execute('DELETE FROM security_counters')
                 payload = {} if not fields else {**valid, **fields}
                 with self.subTest(fields=fields):
                     status, headers, body = self.request("POST", "/api/register", payload)
@@ -221,10 +455,14 @@ class AuthenticationTests(unittest.TestCase):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-race.db"):
             app.init_db()
             payload = {"name": "New User", "email": "race@example.com", "password": "Password123!"}
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                statuses = list(pool.map(lambda _: self.request("POST", "/api/register", payload)[0], range(2)))
-            self.assertEqual(sorted(statuses), [201, 409])
-            self.assertEqual(len(app.rows("SELECT id FROM users WHERE email=?", (payload["email"],))), 1)
+            variants = ('race@example.com', 'RACE@EXAMPLE.COM', ' Race@Example.com ', 'race@EXAMPLE.COM')
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda email: self.request("POST", "/api/register", {**payload, 'email':email}), variants))
+            self.assertEqual([result[0] for result in results], [202] * 4)
+            self.assertTrue(all(result[2] == results[0][2] for result in results))
+            self.assertTrue(all('Set-Cookie' not in result[1] for result in results))
+            self.assertEqual(len(app.rows("SELECT id FROM users WHERE lower(email)=?", (payload["email"],))), 1)
+            self.assertEqual(app.rows('SELECT token_hash FROM sessions'), [])
 
     def test_registration_requires_each_password_character_type(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "registration-password-policy.db"):
@@ -244,7 +482,78 @@ class AuthenticationTests(unittest.TestCase):
                     status, _, body = self.request("POST", "/api/register", {
                         "name": "Password Test", "email": f"policy-{index}@example.com", "password": password,
                     })
-                    self.assertEqual(status, 201, body)
+                    self.assertEqual(status, 202, body)
+
+    def test_registration_hashes_both_outcomes_without_authenticating(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-work.db'):
+            app.init_db()
+            payload = {'name':'Synthetic resident', 'email':'work@example.com', 'password':'Synthetic123!'}
+            with patch.object(app, 'hash_password', wraps=app.hash_password) as hash_work, \
+                    patch.object(app.Handler, 'sign_in', side_effect=AssertionError('Registration must not sign in')):
+                first = self.request('POST', '/api/register', payload)
+                second = self.request('POST', '/api/register', payload)
+            self.assertEqual(first[0], 202)
+            self.assertEqual(second[0], 202)
+            self.assertEqual(first[2], second[2])
+            self.assertEqual(hash_work.call_count, 2)
+            self.assertTrue(all(call.args == (payload['password'],) for call in hash_work.call_args_list))
+
+    def test_registration_preserves_existing_identity_password_and_active_session(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-session.db'):
+            app.init_db()
+            cookie = self.login(admin=True)
+            users = app.rows('SELECT * FROM users ORDER BY id')
+            sessions = app.rows('SELECT * FROM sessions ORDER BY token_hash')
+            payload = {'name':'Untrusted replacement', 'email':'ANNA@CITYREPORT.LOCAL',
+                       'password':'Replacement123!', 'role':'Mieszkaniec'}
+            status, headers, _ = self.request('POST', '/api/register', payload, cookie)
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM users ORDER BY id'), users)
+            self.assertEqual(app.rows('SELECT * FROM sessions ORDER BY token_hash'), sessions)
+            status, _, body = self.request('GET', '/api/session', cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)['user']['email'], 'anna@cityreport.local')
+            self.assertEqual(json.loads(body)['user']['role'], 'Administrator')
+            status, headers, _ = self.request('POST', '/api/register', {**payload, 'email':'another@example.com'}, cookie)
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM sessions ORDER BY token_hash'), sessions)
+            self.assertEqual(self.request('POST', '/api/login', {'email':payload['email'], 'password':payload['password']})[0], 401)
+
+    def test_registration_does_not_duplicate_a_legacy_mixed_case_email(self):
+        with patch.object(app, 'DB_PATH', Path(self.temp.name) / 'registration-legacy-case.db'):
+            app.init_db()
+            with closing(app.db()) as connection, connection:
+                connection.execute('INSERT INTO users(name,email,role,password_hash) VALUES(?,?,?,?)',
+                                   ('Legacy resident', 'Legacy@Example.com', 'Mieszkaniec', app.hash_password('Legacy123!')))
+            before = app.rows('SELECT * FROM users WHERE lower(email)=?', ('legacy@example.com',))
+            status, headers, _ = self.request('POST', '/api/register', {
+                'name':'Untrusted replacement', 'email':' LEGACY@EXAMPLE.COM ', 'password':'Replacement123!',
+            })
+            self.assertEqual(status, 202)
+            self.assertNotIn('Set-Cookie', headers)
+            self.assertEqual(app.rows('SELECT * FROM users WHERE lower(email)=?', ('legacy@example.com',)), before)
+            self.assertEqual(self.request('POST', '/api/login', {'email':'legacy@example.com', 'password':'Legacy123!'})[0], 200)
+
+    def test_unknown_and_wrong_password_login_have_identical_public_failures(self):
+        responses = [self.request('POST', '/api/login', {'email':email, 'password':'Wrong123!'})
+                     for email in ('jan@cityreport.local', 'unknown@example.com')]
+        self.assertEqual([response[0] for response in responses], [401, 401])
+        self.assertEqual(responses[0][2], responses[1][2])
+        self.assertTrue(all('Set-Cookie' not in response[1] for response in responses))
+
+    def test_unavailable_verification_routes_do_not_disclose_account_existence(self):
+        # The real verification/resend flow belongs to #35. Until then both
+        # reserved paths must deny anonymous requests without account details.
+        before = app.rows('SELECT * FROM users ORDER BY id')
+        for path in ('/api/verification/verify', '/api/verification/resend'):
+            responses = [self.request('POST', path, {'email':email, 'code':'123456'})
+                         for email in ('jan@cityreport.local', 'unknown@example.com')]
+            self.assertEqual([response[0] for response in responses], [401, 401])
+            self.assertEqual(responses[0][2], responses[1][2])
+            self.assertTrue(all('Set-Cookie' not in response[1] for response in responses))
+        self.assertEqual(app.rows('SELECT * FROM users ORDER BY id'), before)
 
     def test_dev_delete_reports_updates_overview_and_preserves_accounts(self):
         with patch.object(app, "DB_PATH", Path(self.temp.name) / "dev-delete.db"), \
@@ -308,7 +617,9 @@ class AuthenticationTests(unittest.TestCase):
             admin = self.login(admin=True)
             status, _, body = self.request("GET", "/api/overview", cookie=admin)
             self.assertEqual(status, 200, body)
-            self.assertEqual(len(json.loads(body)["reports"]), len(reports))
+            overview=json.loads(body)
+            self.assertEqual(len(overview['reports']),50)
+            self.assertEqual(overview['pagination']['total'],len(reports))
             with closing(app.db()) as connection, connection:
                 connection.execute("""UPDATE reports SET title=title || ' (sprawdzone)',
                     priority='high',priority_source='manual',status='W toku' WHERE id=?""", (fixtures[0]["id"],))
@@ -1028,7 +1339,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(result["reports"][0]["similar_to"], [101])
         self.assertEqual(result["reports"][0]["category"], "Droga i chodnik")
         self.assertEqual(result["reports"][0]["evidence"], "Uszkodzona jezdnia z dziurami.")
-        context.assert_called_once_with(question, [], similar=True)
+        context.assert_called_once_with(question, [], similar=True, language='pl',context_limit=100)
         schema = llm.call_args.kwargs["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["properties"]["reports"]["minItems"], 0)
 
@@ -1040,7 +1351,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(json.loads(body)["mode"], "prioritize")
         self.assertEqual(json.loads(body)["reports"], [])
-        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True)
+        context.assert_called_once_with("Zaproponuj priorytety", [], prioritize=True, language='pl',context_limit=100)
 
     def test_similarity_rejects_unknown_missing_one_sided_or_unsupported_matches(self):
         reports = self.similarity_fixture()
@@ -1135,5 +1446,659 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(passwords, [tuple(row) for row in connection.execute("SELECT id,password_hash FROM users ORDER BY id")])
 
 
+class GeminiAvailabilityTests(unittest.TestCase):
+    setUpClass = classmethod(AuthenticationTests.setUpClass.__func__)
+    tearDownClass = classmethod(AuthenticationTests.tearDownClass.__func__)
+    request = AuthenticationTests.request
+    login = AuthenticationTests.login
+
+    def setUp(self):
+        AuthenticationTests.setUp(self)
+        config = patch.dict(app.os.environ, {'GEMINI_API_KEY':'status-only-private-key'})
+        config.start()
+        self.addCleanup(config.stop)
+        cache = patch.object(app, '_gemini_status', {})
+        cache.start()
+        self.addCleanup(cache.stop)
+        self.admin = self.login(admin=True)
+
+    @staticmethod
+    def provider_reply(content='OK'):
+        return io.BytesIO(json.dumps({'choices':[{'message':{'content':content},'finish_reason':'stop'}]}).encode())
+
+    def status(self):
+        status, _, body = self.request('GET','/api/ai/status',cookie=self.admin)
+        self.assertEqual(status,200)
+        return json.loads(body)
+
+    def check(self):
+        status, _, body = self.request('POST','/api/ai/check',{},self.admin)
+        self.assertEqual(status,200,body)
+        self.assertNotIn(b'status-only-private-key',body)
+        self.assertNotIn(b'private provider body',body)
+        self.assertNotIn(b'Authorization',body)
+        return json.loads(body)
+
+    def test_configuration_read_is_unchecked_and_absent_key_never_calls_provider(self):
+        with patch.object(app.urllib.request,'urlopen') as provider:
+            for _ in range(3):
+                result = self.status()
+                self.assertTrue(result['configured'])
+                self.assertEqual(result['availability'],'unchecked')
+                self.assertIsNone(result['checked_at'])
+            with patch.dict(app.os.environ,{'GEMINI_API_KEY':'   '}):
+                for result in (self.status(),self.check()):
+                    self.assertFalse(result['configured'])
+                    self.assertEqual(result['availability'],'unconfigured')
+                    self.assertIsNone(result['checked_at'])
+            provider.assert_not_called()
+
+    def test_explicit_success_is_bounded_cached_and_reset_after_configuration_changes(self):
+        with patch.object(app.urllib.request,'urlopen',return_value=self.provider_reply()) as provider:
+            result = self.check()
+            self.assertEqual(result['availability'],'available')
+            self.assertIsNone(result['reason'])
+            self.assertEqual(datetime.fromisoformat(result['checked_at']).utcoffset().total_seconds(),0)
+            self.assertEqual(provider.call_args.kwargs['timeout'],10)
+            payload = json.loads(provider.call_args.args[0].data)
+            self.assertEqual(payload['messages'],[{'role':'user','content':'Reply with OK.'}])
+            self.assertEqual(payload['max_tokens'],32)
+            for _ in range(3):
+                self.assertEqual(self.status(),result)
+            provider.assert_called_once()
+        with patch.dict(app.os.environ,{'GEMINI_API_KEY':'different-private-key'}):
+            self.assertEqual(self.status()['availability'],'unchecked')
+            self.assertIsNone(self.status()['checked_at'])
+        with patch.object(app,'GEMINI_MODEL','different-model'):
+            self.assertEqual(self.status()['availability'],'unchecked')
+
+    def test_http_failures_are_safe_actionable_and_allow_a_successful_retry(self):
+        for code, reason in ((400,'invalid_credentials'),(401,'invalid_credentials'),(403,'invalid_credentials'),
+                             (404,'model'),(429,'quota'),(500,'provider')):
+            with self.subTest(code=code):
+                body = json.dumps({'error':{'message':'private provider body',
+                    'details':[{'reason':'API_KEY_INVALID'}]}}).encode()
+                error = urllib.error.HTTPError(app.GEMINI_BASE_URL,code,'private provider body',{},io.BytesIO(body))
+                with patch.object(app.urllib.request,'urlopen',side_effect=error):
+                    result = self.check()
+                self.assertEqual(result['availability'],'unavailable')
+                self.assertEqual(result['reason'],reason)
+                self.assertTrue(result['message'])
+                self.assertEqual(self.status(),result)
+        with patch.object(app.urllib.request,'urlopen',return_value=self.provider_reply()):
+            result = self.check()
+        self.assertEqual(result['availability'],'available')
+        self.assertIsNone(result['reason'])
+        self.assertIsNone(result['message'])
+
+    def test_timeout_network_empty_malformed_and_oversized_replies_are_safe(self):
+        for error, reason in ((TimeoutError('private provider body'),'timeout'),
+                             (urllib.error.URLError(TimeoutError('private provider body')),'timeout'),
+                             (urllib.error.URLError('private provider body'),'network')):
+            with self.subTest(reason=reason), patch.object(app.urllib.request,'urlopen',side_effect=error):
+                self.assertEqual(self.check()['reason'],reason)
+        for body in (b'private provider body',b'{}',b'[]',b'null',
+                     b'{"choices":[{"message":{"content":""}}]}',b'x'*(2*1024*1024+1)):
+            with self.subTest(body_size=len(body)), patch.object(app.urllib.request,'urlopen',return_value=io.BytesIO(body)):
+                self.assertEqual(self.check()['reason'],'malformed_response')
+
+    def test_check_denies_anonymous_resident_and_cross_origin_before_provider_work(self):
+        resident = self.login()
+        before = self.status()
+        with patch.object(app.urllib.request,'urlopen') as provider:
+            self.assertEqual(self.request('POST','/api/ai/check',{})[0],401)
+            self.assertEqual(self.request('POST','/api/ai/check',{},resident)[0],403)
+            connection = http.client.HTTPConnection(*self.server.server_address,timeout=10)
+            try:
+                connection.request('POST','/api/ai/check','{}',{'Content-Type':'application/json',
+                    'Cookie':self.admin,'Origin':'https://other.invalid'})
+                response = connection.getresponse()
+                response.read()
+                self.assertEqual(response.status,403)
+            finally:
+                connection.close()
+            self.assertEqual(self.status(),before)
+            provider.assert_not_called()
+
+    def test_check_has_a_separate_persistent_rate_budget(self):
+        with patch.dict(app.os.environ,{'CITYREPORT_RATE_VERIFY':'1'}), patch.object(
+                app.urllib.request,'urlopen',return_value=self.provider_reply()) as provider:
+            result = self.check()
+            for _ in range(2):
+                status, headers, body = self.request('POST','/api/ai/check',{},self.admin)
+                self.assertEqual(status,429,body)
+                self.assertGreater(int(headers['Retry-After']),0)
+            self.assertEqual(self.status(),result)
+            provider.assert_called_once()
+
+    def test_simultaneous_diagnostic_is_rejected_and_leases_release_after_completion(self):
+        entered, release = threading.Event(), threading.Event()
+        def provider(*args,**kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError('Fixture diagnostic was not released')
+            return self.provider_reply()
+        with patch.object(app.urllib.request,'urlopen',side_effect=provider) as upstream:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(self.check)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    status, headers, body = self.request('POST','/api/ai/check',{},self.admin)
+                    self.assertEqual(status,429,body)
+                    self.assertIn('Retry-After',headers)
+                    self.assertEqual(self.status()['availability'],'unchecked')
+                finally:
+                    release.set()
+                self.assertEqual(future.result(timeout=10)['availability'],'available')
+            upstream.assert_called_once()
+        self.assertEqual(app.rows('SELECT * FROM security_leases'),[])
+
+
+class ReportHistoryTests(unittest.TestCase):
+    close_server = AuditIdentityTests.close_server
+    request = AuditIdentityTests.request
+    login = AuditIdentityTests.login
+
+    def setUp(self):
+        AuditIdentityTests.setUp(self)
+        self.admin = self.login()
+        self.resident = self.login('jan@cityreport.local','CityReport123!')
+        with closing(app.db()) as connection, connection:
+            self.other_id = connection.execute("""INSERT INTO users(name,email,role,password_hash)
+                SELECT 'Other resident','other@example.invalid','Mieszkaniec',password_hash FROM users WHERE id=2""").lastrowid
+        self.other = self.login('other@example.invalid','CityReport123!')
+
+    def message(self, cookie=None, **changes):
+        return self.request('POST','/api/reports/1/messages',
+            {'body':'Synthetic reply','request_id':str(uuid.uuid4()),**changes},cookie or self.admin)
+
+    def history(self, query='', cookie=None, report_id=1):
+        status, _, result = self.request('GET',f'/api/reports/{report_id}/history'+query,cookie=cookie or self.resident)
+        self.assertEqual(status,200,result)
+        return result
+
+    def snapshot(self):
+        return {name:app.rows('SELECT * FROM '+name+' ORDER BY id')
+                for name in ('reports','report_events','audit_log','city_cases','city_messages')}
+
+    def test_owner_other_admin_anonymous_matrix_and_server_attribution(self):
+        self.assertEqual(self.request('GET','/api/reports/1/history')[0],401)
+        self.assertEqual(self.request('POST','/api/reports/1/messages',{})[0],401)
+        for path in ('/api/reports/1/history','/api/reports/999999/history'):
+            self.assertEqual(self.request('GET',path,cookie=self.other)[0],404)
+        self.assertEqual(self.message(self.other)[0],404)
+        before = datetime.fromisoformat(app.now())
+        literal = '<img src=x onerror=alert(1)> & private reply'
+        for cookie, actor, role in ((self.resident,2,'resident'),(self.admin,1,'administrator')):
+            status, _, result = self.message(cookie,body=literal,author_id=self.other_id,
+                actor_ref=self.other_id,role='Administrator',created_at='1900-01-01T00:00:00Z')
+            self.assertEqual(status,201,result)
+            event = next(event for event in self.history()['events'] if event['id']==result['id'])
+            self.assertEqual(event['actor_ref'],actor)
+            self.assertEqual(event['actor_role'],role)
+            self.assertEqual(event['body'],literal)
+            self.assertEqual(event['attachments'],[])
+            self.assertNotIn('payload_hash',event)
+            self.assertNotIn('request_id',event)
+            timestamp = datetime.fromisoformat(event['created_at'])
+            self.assertEqual(timestamp.utcoffset().total_seconds(),0)
+            self.assertGreaterEqual(timestamp,before)
+        self.assertEqual(self.history(cookie=self.admin),self.history())
+        self.assertNotIn('private reply',json.dumps(app.rows('SELECT * FROM audit_log')))
+        self.assertEqual(self.request('GET','/api/city/cases',cookie=self.resident)[0],403)
+
+    def test_plain_message_and_combined_status_are_atomic_and_city_case_stays_consistent(self):
+        case = AuditIdentityTests.create_case(self,self.admin)
+        before = app.rows('SELECT status FROM reports WHERE id=1')[0]['status']
+        self.assertEqual(self.message(body='Plain message')[0],201)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],before)
+        status, _, result = self.message(body='Repair completed',type='repair_confirmed',status='resolved')
+        self.assertEqual(status,201,result)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],'Rozwiązane')
+        self.assertEqual(app.rows('SELECT status FROM city_cases WHERE id=?',(case['id'],))[0]['status'],'resolved')
+        events = self.history()['events']
+        changed = [event for event in events if event['event_type']=='status_changed']
+        self.assertEqual(len(changed),1)
+        self.assertEqual(changed[0]['old_status'],'in_progress')
+        self.assertEqual(changed[0]['new_status'],'resolved')
+        self.assertEqual(changed[0]['related_event_id'],result['id'])
+        self.assertEqual(changed[0]['actor_ref'],1)
+        self.assertEqual(self.message(body='Confirmation repeated',status='resolved')[0],201)
+        self.assertEqual(len([event for event in self.history()['events'] if event['event_type']=='status_changed']),1)
+
+    def test_all_message_semantics_are_explicit_and_residents_cannot_elevate(self):
+        initial = app.rows('SELECT status FROM reports WHERE id=1')[0]['status']
+        for kind in database.MESSAGE_TYPES:
+            self.assertEqual(self.message(type=kind)[0],201)
+        self.assertEqual(app.rows('SELECT status FROM reports WHERE id=1')[0]['status'],initial)
+        before = self.snapshot()
+        for changes in ({'status':'resolved'},{'status':None},{'type':'progress'},{'type':'information_request'}):
+            self.assertEqual(self.message(self.resident,**changes)[0],403)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_validation_is_bounded_and_no_attachment_transport_is_implied(self):
+        before = self.snapshot()
+        for changes in ({'body':''},{'body':' '},{'body':[]},{'body':'x'*4001},
+                        {'request_id':None},{'request_id':'private string'},{'type':'unknown'},
+                        {'type':[]},{'status':'Rozwiązane'},{'status':True},{'status':'rejected'},
+                        {'attachments':['data:video/mp4;base64,private']}):
+            self.assertEqual(self.message(**changes)[0],400,changes)
+        self.assertEqual(self.snapshot(),before)
+        self.assertEqual(self.message(self.resident,body='x'*4000,attachments=[])[0],201)
+
+    def test_idempotent_retry_reuses_original_event_and_conflicts_on_changed_payload(self):
+        key = str(uuid.uuid4())
+        status, _, first = self.message(request_id=key,body='Exact reply',status='resolved')
+        self.assertEqual(status,201)
+        before = self.snapshot()
+        status, _, retry = self.message(request_id=key.upper(),body=' Exact reply ',status='resolved')
+        self.assertEqual(status,200)
+        self.assertEqual(retry['id'],first['id'])
+        self.assertTrue(retry['replayed'])
+        self.assertEqual(self.snapshot(),before)
+        for changes in ({'body':'Changed reply'},{'status':'new'},{'type':'progress'}):
+            payload = {'request_id':key,'body':'Exact reply','status':'resolved',**changes}
+            self.assertEqual(self.message(**payload)[0],409)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_concurrent_retries_and_independent_messages_have_no_duplicates(self):
+        key = str(uuid.uuid4())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _:self.message(request_id=key),range(4)))
+        self.assertEqual(sorted(result[0] for result in results),[200,200,200,201])
+        self.assertEqual(len({result[2]['id'] for result in results}),1)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda index:self.message(body=f'Concurrent {index}'),range(4)))
+        self.assertTrue(all(result[0]==201 for result in results),results)
+        events = [event for event in self.history()['events'] if event['event_type']=='message']
+        self.assertEqual(len(events),5)
+        self.assertEqual(len(app.rows("SELECT id FROM audit_log WHERE event_code='report.message_created'")),5)
+
+    def test_history_orders_by_time_then_id_and_paginates_without_cross_report_cursors(self):
+        for index in range(5):
+            self.assertEqual(self.message(body=f'Page message {index}')[0],201)
+        with closing(app.db()) as connection, connection:
+            ids = [row['id'] for row in connection.execute('SELECT id FROM report_events WHERE report_id=1 ORDER BY id')]
+            for index, event_id in enumerate(ids):
+                connection.execute('UPDATE report_events SET created_at=? WHERE id=?',
+                    ('2026-01-01T00:00:0'+str(index%2)+'+00:00',event_id))
+        expected = [row['id'] for row in app.rows('SELECT id FROM report_events WHERE report_id=1 ORDER BY created_at,id')]
+        collected, cursor = [], None
+        while True:
+            page = self.history('?limit=2'+('&after='+str(cursor) if cursor else ''))
+            collected += [event['id'] for event in page['events']]
+            cursor = page['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual(collected,expected)
+        foreign = app.rows('SELECT id FROM report_events WHERE report_id=2')[0]['id']
+        for query in ('?limit=0','?limit=101','?limit=x','?limit=1&limit=2','?other=1',
+                      '?after=0','?after=999999','?after='+str(foreign)):
+            self.assertEqual(self.request('GET','/api/reports/1/history'+query,cookie=self.resident)[0],400)
+
+    def test_audit_and_late_status_history_failures_rollback_the_whole_operation(self):
+        AuditIdentityTests.create_case(self,self.admin)
+        before = self.snapshot()
+        for table, condition in (('audit_log',''),('report_events',"WHEN NEW.event_type='status_changed'")):
+            with self.subTest(table=table):
+                with closing(app.db()) as connection, connection:
+                    connection.execute(f"CREATE TRIGGER reject_history BEFORE INSERT ON {table} {condition} BEGIN SELECT RAISE(ABORT,'history fixture'); END")
+                try:
+                    self.assertEqual(self.message(status='resolved')[0],400)
+                    self.assertEqual(self.snapshot(),before)
+                finally:
+                    with closing(app.db()) as connection, connection:
+                        connection.execute('DROP TRIGGER reject_history')
+
+    def test_existing_status_and_city_paths_record_report_history(self):
+        case = AuditIdentityTests.create_case(self,self.admin)
+        self.assertEqual(self.request('POST','/api/reports/1/status',{'status':'Nowe'},self.admin)[0],200)
+        self.assertEqual(self.request('POST',f"/api/city/cases/{case['id']}/settings",
+            {'department':'roads','status':'resolved'},self.admin)[0],200)
+        changes = [event for event in self.history()['events'] if event['event_type']=='status_changed']
+        self.assertEqual([(event['old_status'],event['new_status']) for event in changes],
+                         [('in_progress','new'),('new','resolved')])
+        self.assertTrue(all(event['actor_ref']==1 and event['actor_role']=='administrator' for event in changes))
+
+    def test_role_attribution_survives_role_change_account_deletion_and_audit_cleanup(self):
+        status, _, result = self.message()
+        self.assertEqual(status,201)
+        with closing(app.db()) as connection, connection:
+            connection.execute("UPDATE users SET role='Mieszkaniec' WHERE id=1")
+            connection.execute('DELETE FROM sessions WHERE user_id=1')
+            connection.execute('DELETE FROM users WHERE id=1')
+            connection.execute('DELETE FROM audit_log')
+        app.init_db()
+        event = next(event for event in self.history()['events'] if event['id']==result['id'])
+        self.assertEqual(event['actor_role'],'administrator')
+        self.assertEqual(event['actor_ref'],1)
+        self.assertIsNone(event['actor_name'])
+        self.assertEqual(event['body'],'Synthetic reply')
+        with closing(app.db()) as connection:
+            self.assertEqual(list(connection.execute('PRAGMA foreign_key_check')),[])
+
+    def test_upgrade_preserves_legacy_rows_and_marks_current_snapshot_without_invented_authors(self):
+        with patch.object(app,'DB_PATH',Path(self.temp.name)/'legacy-history.db'):
+            with closing(app.db()) as connection:
+                database.migrate(connection,app.migration_registry()[:2],initialize=app._initialize_data)
+                connection.execute("UPDATE reports SET status='Unknown legacy status',photo_data=? WHERE id=1",(PHOTO_FIXTURE,))
+                connection.commit()
+            before = {name:app.rows('SELECT * FROM '+name+' ORDER BY id') for name in ('users','reports','audit_log')}
+            self.assertEqual(app.init_db()['applied'],[migration.version for migration in app.migration_registry() if migration.version>2])
+            after = {name:[{key:row[key] for key in before[name][0]} for row in app.rows('SELECT * FROM '+name+' ORDER BY id')]
+                     for name in before}
+            self.assertEqual(after,before)
+            self.assertTrue(all(row['locale']=='pl' and row['locale_explicit']==0
+                                for row in app.rows('SELECT locale,locale_explicit FROM users')))
+            self.assertIsNone(app.rows('SELECT status_code FROM reports WHERE id=1')[0]['status_code'])
+            events = app.rows('SELECT * FROM report_events ORDER BY id')
+            self.assertEqual(len(events),2)
+            self.assertTrue(all(event['event_type']=='baseline' and event['actor_role']=='legacy'
+                                and event['actor_ref'] is None for event in events))
+            self.assertEqual(events[0]['new_status'],'legacy')
+            self.assertEqual(events[0]['legacy_status'],'Unknown legacy status')
+            app.init_db()
+            self.assertEqual(app.rows('SELECT * FROM report_events ORDER BY id'),events)
+            with closing(app.db()) as connection:
+                with self.assertRaises(database.MigrationError):
+                    database.migration_status(connection,app.migration_registry()[:2])
+
+
+class MigrationFoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)/'migration.db'
+        environment = patch.dict(app.os.environ, {'DATABASE_URL':'',
+            'CITYREPORT_ADMIN_PASSWORD':'CityReportAdmin123!', 'CITYREPORT_RESIDENT_PASSWORD':'CityReport123!'})
+        environment.start()
+        self.addCleanup(environment.stop)
+        location = patch.object(app,'DB_PATH',self.path)
+        location.start()
+        self.addCleanup(location.stop)
+
+    @staticmethod
+    def first(connection):
+        connection.execute('CREATE TABLE fixture(id INTEGER PRIMARY KEY, value TEXT NOT NULL)')
+        connection.execute("INSERT INTO fixture VALUES(1,'keeper')")
+
+    @staticmethod
+    def expanded(connection):
+        connection.execute('CREATE TABLE extra(id INTEGER PRIMARY KEY, value TEXT)')
+        connection.execute("INSERT INTO extra VALUES(1,'additional data')")
+
+    @staticmethod
+    def failed(connection):
+        connection.execute('CREATE TABLE partial(id INTEGER PRIMARY KEY)')
+        connection.execute("UPDATE fixture SET value='uncommitted change'")
+        raise ValueError('private database or provider detail')
+
+    def plan(self):
+        return (database.Migration(1,'fixture',self.first,1),)
+
+    def application_versions(self):
+        return [migration.version for migration in app.migration_registry()]
+
+    def snapshot(self, connection):
+        tables = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        return {name:sorted((tuple(row) for row in connection.execute('SELECT * FROM '+name)),key=repr)
+                for name in tables}
+
+    def legacy(self):
+        app.init_db()
+        with closing(app.db()) as connection, connection:
+            connection.execute('DROP TABLE schema_migrations')
+            connection.execute('UPDATE reports SET photo_data=?,photo_name=? WHERE id=1',(PHOTO_FIXTURE,'synthetic.png'))
+            connection.execute("INSERT INTO sessions VALUES('synthetic-session',2,2000000000)")
+            connection.execute("INSERT INTO categories(name,color) VALUES('Własna kategoria','#123456')")
+            user = dict(connection.execute('SELECT * FROM users WHERE id=1').fetchone())
+            case = app.city.create_case(connection,user,{'report_id':1,'department':'roads',
+                'subject':'Synthetic legacy case','body':'Synthetic saved correspondence'},app.now())
+            app.city.add_message(connection,case['id'],user,{'direction':'incoming','body':'Synthetic reply'},app.now())
+
+    def test_fresh_and_repeated_startup_records_one_immutable_migration(self):
+        result = app.init_db()
+        self.assertEqual(result['applied'],self.application_versions())
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        result = app.init_db()
+        self.assertEqual(result['applied'],[])
+        self.assertEqual(result['pending'],[])
+        self.assertEqual(result['version'],len(self.application_versions()))
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),before)
+
+    def test_legacy_adoption_preserves_accounts_sessions_photos_and_city_correspondence(self):
+        self.legacy()
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        self.assertEqual(app.init_db()['applied'],self.application_versions())
+        app.init_db()
+        with closing(app.db()) as connection:
+            after = self.snapshot(connection)
+        after.pop('schema_migrations')
+        self.assertEqual(after,before)
+
+    def test_failed_upgrade_rolls_back_schema_data_and_ledger_without_private_errors(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan())
+            before = self.snapshot(connection)
+            with self.assertRaises(database.MigrationError) as failure:
+                database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.failed,1),))
+            self.assertNotIn('private',str(failure.exception))
+            self.assertEqual(self.snapshot(connection),before)
+            self.assertFalse(connection.in_transaction)
+            result = database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.expanded,1),))
+            self.assertEqual(result['applied'],[2])
+
+    def test_failed_fresh_batch_leaves_no_partial_schema_and_can_retry(self):
+        with closing(app.db()) as connection:
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.failed,1),))
+            self.assertEqual(self.snapshot(connection),{})
+            result = database.migrate(connection,self.plan()+(database.Migration(2,'failed',self.expanded,1),))
+            self.assertEqual(result['applied'],[1,2])
+
+    def test_four_concurrent_startups_seed_and_upgrade_only_once(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _:app.init_db(),range(4)))
+        self.assertEqual(sum(result['applied'] == self.application_versions() for result in results),1)
+        self.assertEqual(len(app.rows('SELECT id FROM users')),2)
+        self.assertEqual(len(app.rows('SELECT id FROM reports')),2)
+        self.assertEqual(len(app.rows('SELECT version FROM schema_migrations')),len(self.application_versions()))
+
+    def test_failed_initializer_rolls_back_complete_startup_and_recovers(self):
+        with patch.object(app,'_initialize_data',side_effect=RuntimeError('private initialization detail')):
+            with self.assertRaises(database.MigrationError):
+                app.init_db()
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),{})
+        self.assertEqual(app.init_db()['applied'],self.application_versions())
+
+    def test_status_is_read_only_on_an_unversioned_database(self):
+        with closing(app.db()) as connection:
+            state = database.migration_status(connection,app.migration_registry())
+            self.assertEqual(state['version'],0)
+            self.assertEqual(state['pending'],self.application_versions())
+            self.assertEqual(self.snapshot(connection),{})
+
+    def test_invalid_registry_is_rejected_before_starting_a_transaction(self):
+        bad = ((), (database.Migration(2,'gap',self.first,1),),
+            self.plan()+(database.Migration(2,'fixture',self.expanded,1),),
+            (database.Migration(1,'bad-name',self.first,2),))
+        with closing(app.db()) as connection:
+            for plan in bad:
+                with self.subTest(plan=repr(plan)), self.assertRaises(database.MigrationError):
+                    database.migrate(connection,plan)
+                self.assertFalse(connection.in_transaction)
+                self.assertEqual(self.snapshot(connection),{})
+
+    def test_applied_definition_drift_is_rejected_without_changing_data(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan())
+            before = self.snapshot(connection)
+            for changed in (replace(self.plan()[0],apply=self.expanded),replace(self.plan()[0],name='renamed')):
+                with self.assertRaises(database.MigrationError):
+                    database.migrate(connection,(changed,))
+                self.assertEqual(self.snapshot(connection),before)
+
+    def test_expand_contract_allows_old_reader_until_a_breaking_migration(self):
+        with closing(app.db()) as connection:
+            expanded = self.plan()+(database.Migration(2,'expanded',self.expanded,1),)
+            database.migrate(connection,expanded)
+            before = self.snapshot(connection)
+            state = database.migrate(connection,self.plan())
+            self.assertEqual(state['version'],2)
+            self.assertEqual(state['applied'],[])
+            self.assertEqual(self.snapshot(connection),before)
+            def contract(session):
+                session.execute('ALTER TABLE extra ADD COLUMN newer TEXT')
+            database.migrate(connection,expanded+(database.Migration(3,'contract',contract,3),))
+            before = self.snapshot(connection)
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+            self.assertEqual(self.snapshot(connection),before)
+
+    def test_noncontiguous_history_is_rejected(self):
+        with closing(app.db()) as connection:
+            database.migrate(connection,self.plan()+(database.Migration(2,'expanded',self.expanded,1),))
+            connection.execute('DELETE FROM schema_migrations WHERE version=1')
+            connection.commit()
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+
+    def test_restore_contains_future_feature_tables_and_compatible_older_reader(self):
+        self.legacy()
+        app.init_db()
+        with closing(app.db()) as connection:
+            future_version = len(app.migration_registry())+1
+            plan = app.migration_registry()+(database.Migration(future_version,'expanded',self.expanded,1),)
+            database.migrate(connection,plan)
+            before = self.snapshot(connection)
+            restored_path = Path(self.temp.name)/'restored.db'
+            with closing(sqlite3.connect(restored_path)) as restored:
+                connection.backup(restored)
+        with patch.object(app,'DB_PATH',restored_path):
+            self.assertEqual(app.init_db()['version'],future_version)
+            with closing(app.db()) as restored:
+                self.assertEqual(self.snapshot(restored),before)
+
+    def test_callbacks_cannot_commit_or_use_implicitly_committing_scripts(self):
+        with closing(app.db()) as connection:
+            for operation in ('commit','rollback','executescript','sql','comment-sql','multiple'):
+                def invalid(session):
+                    session.execute('CREATE TABLE incomplete(id INTEGER)')
+                    if operation == 'sql':
+                        session.execute('COMMIT')
+                    elif operation == 'comment-sql':
+                        session.execute('/* legacy note */ -- another note\nCOMMIT')
+                    elif operation == 'multiple':
+                        session.execute('SELECT 1; COMMIT')
+                    elif operation == 'executescript':
+                        session.executescript('SELECT 1;')
+                    else:
+                        getattr(session,operation)()
+                with self.subTest(operation=operation), self.assertRaises(database.MigrationError):
+                    database.migrate(connection,(database.Migration(1,'invalid',invalid,1),))
+                self.assertEqual(self.snapshot(connection),{})
+
+    def test_caller_transaction_is_not_committed_or_rolled_back(self):
+        with closing(app.db()) as connection:
+            connection.execute('CREATE TABLE caller(value TEXT)')
+            connection.execute("INSERT INTO caller VALUES('pending')")
+            with self.assertRaises(database.MigrationError):
+                database.migrate(connection,self.plan())
+            self.assertTrue(connection.in_transaction)
+            self.assertEqual(connection.execute('SELECT value FROM caller').fetchone()[0],'pending')
+            connection.rollback()
+
+    def test_developer_status_does_not_change_rows_and_migrate_is_repeatable(self):
+        app.init_db()
+        with closing(app.db()) as connection:
+            before = self.snapshot(connection)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(dev.main(['db-status']),0)
+        self.assertEqual(json.loads(output.getvalue())['version'],len(self.application_versions()))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(dev.main(['db-migrate']),0)
+        with closing(app.db()) as connection:
+            self.assertEqual(self.snapshot(connection),before)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppearancePreferenceTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_account_enum_persistence_and_isolation(self):
+        resident=self.login('jan@cityreport.local','CityReport123!');admin=self.login()
+        for mode in ('light','dark','system'):
+            result=self.request('POST','/api/preferences/theme',{'theme':mode},resident)
+            self.assertEqual(result[0],200,result[2])
+            self.assertEqual(self.request('GET','/api/preferences',cookie=resident)[2]['theme'],mode)
+        self.assertEqual(self.request('GET','/api/preferences',cookie=admin)[2]['theme'],'system')
+        self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'dark','user_id':1},resident)[0],400)
+        self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'invalid'},resident)[0],400)
+        self.assertEqual(self.request('GET','/api/preferences')[0],401)
+
+
+class PasswordChangeTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_proof_validation_and_atomic_session_rotation(self):
+        first=self.login('jan@cityreport.local','CityReport123!');second=self.login('jan@cityreport.local','CityReport123!')
+        for data in ({'current_password':'wrong','new_password':'ChangedPassword123!'}, {'current_password':'CityReport123!','new_password':'weak'}, {'current_password':'CityReport123!','new_password':'ChangedPassword123!','user_id':1}):
+            self.assertIn(self.request('POST','/api/account/password',data,first)[0],(400,401))
+            self.assertEqual(self.request('GET','/api/session',cookie=second)[0],200)
+        status,headers,body=self.request('POST','/api/account/password',{'current_password':'CityReport123!','new_password':'ChangedPassword123!'},first)
+        self.assertEqual(status,200,body);rotated=headers['Set-Cookie'].split(';',1)[0]
+        for cookie in (first,second):self.assertEqual(self.request('GET','/api/session',cookie=cookie)[0],401)
+        self.assertEqual(self.request('GET','/api/session',cookie=rotated)[0],200)
+        self.assertEqual(self.request('POST','/api/login',{'email':'jan@cityreport.local','password':'CityReport123!'})[0],401)
+        self.assertEqual(self.request('POST','/api/login',{'email':'jan@cityreport.local','password':'ChangedPassword123!'})[0],200)
+    def test_concurrent_old_session_cannot_change_twice(self):
+        from concurrent.futures import ThreadPoolExecutor
+        cookie=self.login('jan@cityreport.local','CityReport123!')
+        def change(number):return self.request('POST','/api/account/password',{'current_password':'CityReport123!','new_password':'ChangedPassword'+str(number)+'!'},cookie)[0]
+        with ThreadPoolExecutor(max_workers=2) as executor:results=list(executor.map(change,(1,2)))
+        self.assertEqual(results.count(200),1)
+        self.assertEqual(results.count(401),1)
+        self.assertEqual(app.rows('SELECT COUNT(*) count FROM sessions WHERE user_id=2')[0]['count'],1)
+
+
+class NotificationPreferenceTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_partial_boolean_updates_are_owned_and_persisted(self):
+        resident=self.login('jan@cityreport.local','CityReport123!');admin=self.login()
+        original=self.request('GET','/api/preferences',cookie=resident)[2]['report_emails']
+        self.assertTrue(all(original.values()))
+        self.assertEqual(self.request('POST','/api/preferences/report-emails',{'response':False},resident)[0],200)
+        changed=self.request('GET','/api/preferences',cookie=resident)[2]['report_emails'];self.assertFalse(changed['response']);self.assertTrue(changed['status'])
+        self.assertTrue(self.request('GET','/api/preferences',cookie=admin)[2]['report_emails']['response'])
+        for data in ({'response':0},{'security':False},{'user_id':1},{}, {'response':'false'}):
+            self.assertEqual(self.request('POST','/api/preferences/report-emails',data,resident)[0],400)
+
+
+class AccountSettingsTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_account_projection_is_owned_and_has_no_credential_material(self):
+        cookie=self.login('jan@cityreport.local','CityReport123!')
+        result=self.request('GET','/api/account?user_id=1',cookie=cookie)
+        self.assertEqual(result[0],200)
+        self.assertEqual(result[2]['email'],'jan@cityreport.local')
+        self.assertTrue(result[2]['email_verified']);self.assertTrue(result[2]['password_available'])
+        self.assertEqual(set(result[2]),{'name','email','role','email_verified','password_available'})
+        self.assertEqual(self.request('GET','/api/account')[0],401)

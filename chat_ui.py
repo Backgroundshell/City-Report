@@ -2,13 +2,13 @@
 
 import re
 import uuid
+import localization
 
 
-def map_reply(reports):
+def map_reply(reports, language='pl'):
     """Use saved locations, without asking the model to invent map data."""
     return {
-        "answer": ("Otwórz mapę poniżej, aby zobaczyć lokalizacje wybranych zgłoszeń."
-                   if reports else "Brak zgłoszeń do pokazania na mapie."),
+        "answer": localization.translate('admin.map_intro' if reports else 'admin.map_empty_intro',language),
         "map_reports": [{field: report.get(field) for field in
                          ("id", "title", "address", "latitude", "longitude", "status", "priority")}
                         for report in reports],
@@ -23,11 +23,12 @@ def reply_surface(result, reports):
         components = [{"id": "root", "component": "Column", "children": children},
                       {"id": "answer", "component": "Markdown", "text": answer}]
         if "map_reports" in result:
+            components[1]['translationKey'] = 'admin.map_intro' if result['map_reports'] else 'admin.map_empty_intro'
             children.append("report-map")
             components.append({"id": "report-map", "component": "ReportMap",
                                "reports": result["map_reports"]})
         by_id = {str(report["id"]): report for report in reports}
-        for number in dict.fromkeys(re.findall(r"#\s*([0-9]+)\b", answer)):
+        for number in dict.fromkeys(re.findall(r"[#№]\s*([0-9]+)\b", answer)):
             report = by_id.get(number)
             if report is None:
                 continue

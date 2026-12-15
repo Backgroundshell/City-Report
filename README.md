@@ -1,10 +1,122 @@
 # CityReport
 
+New-report photos and administrator/resident evidence composers offer separate
+camera and gallery actions. The camera requests rear-facing video only after
+an explicit click, supports review/retake/confirm/cancel, and falls back to gallery
+selection when unavailable or denied. Nothing uploads before confirmation and
+the normal submission flow. Confirmed photos are orientation-aware JPEGs without
+EXIF metadata, bounded to 8 MiB/25 megapixels so both initial and message paths
+accept them. Camera tracks and object URLs are released on review, cancellation,
+dialog closure and navigation. Camera access needs HTTPS or localhost.
+Automated checks use synthetic streams; real Android Chrome/iOS Safari camera,
+rotation and permission acceptance still requires physical-device verification.
+
+**Moje zgłoszenia** shows the total number of unread administrator messages
+(not the number of reports). Its **Unread** checkbox uses shareable
+`#/my-reports?unread=1` state. A visible, online resident tab polls the small
+`/api/resident/unread` aggregate once per 60 seconds, with one request at a time
+and a ten-second request timeout. Changed summaries refresh the current cards
+or dashboard without downloading conversations. Read acknowledgements refresh
+immediately; background/offline tabs pause and resume on visibility/connectivity.
+Failures back off up to five minutes. Logout/page exit clears timers and requests.
+Polling never marks messages read. Each active visible tab has its own budget.
+
+The resident **Pulpit** is an independent dashboard at `#/home`. Five linked
+statistics open the corresponding **Moje zgłoszenia** filter: all, new, in
+progress, resolved and rejected. The dashboard shows at most six recent reports,
+eight recent conversation/status activities and six unread-response summaries,
+with links into the authorized report history. `GET /api/resident/dashboard`
+returns only the authenticated resident's counts and bounded summaries, without
+message bodies, photographs, administrator priorities or global audit data.
+Refresh, direct links and browser history keep the dashboard and report list
+separate. Loading/error feedback and manual refresh are provided in pl/en/uk.
+
+Resident report cards show persisted unread administrator-message counts and an
+attachment indicator. Their history links open the conversation directly.
+Only administrator messages actually intersecting the visible viewport after
+successful loading are acknowledged; list loads, hidden tabs, failed requests
+and aborted navigation do not acknowledge unseen messages. Receipts store exact
+displayed IDs, so concurrent new replies and later pages remain unread. Self
+replies do not increment counts. `POST /api/reports/{id}/read` accepts up to 100
+distinct `event_ids` and always uses the authenticated owner. Refreshing another
+device loads the same persisted state. Migration 7 adds indexed receipts without
+changing report/message content; older reader 6 remains compatible.
+
+Administrator responses and resident replies share a multiple-file picker with
+size/count checks, filenames, progress, cancel, remove and retry controls.
+Sending stages files sequentially before the atomic message request. Failed
+uploads or sends preserve text, selected Files and confirmed staging IDs in
+memory while the page remains open; refresh/sign-out requires reselection.
+Images and supported videos have explicit, lazy previews; documents and missing
+codecs have authorized download fallbacks. Videos use `preload=none`. Local
+object URLs/media are released when previews are replaced or navigation ends.
+Removing confirmed staging requests cancellation; interrupted or abandoned
+uploads remain subject to the existing staging cleanup. All controls use the
+shared pl/en/uk catalogs. A caption is required before sending evidence.
+
+Message attachments use staged binary uploads: `POST /api/reports/{id}/attachments`
+with a matching `Content-Type`, percent-encoded `X-Filename` and exact
+`Content-Length`; include returned IDs in the message's `attachments` array.
+Only the uploader can link staging to their own message, atomically with its
+status/history/audit. Linked files are available to the report owner and admins
+at `GET`/`HEAD /api/attachments/{id}`, with single byte ranges and private caching.
+`POST /api/attachments/{id}/cancel` cancels owned staging. Unlinked files cannot
+be downloaded. Expired staging is reclaimed by the existing bounded cleanup.
+
+Limits use decimal bytes: 10,000,000/image, 20,000,000/document,
+100,000,000/video, 150,000,000/message, at most ten files. Override backend
+`CITYREPORT_ATTACHMENT_IMAGE_BYTES`, `DOCUMENT_BYTES`, `VIDEO_BYTES`, or
+`MESSAGE_BYTES` (same prefix) with positive values up to 150,000,000; the proxy
+upload ceiling remains 100,000,000 bytes. General JSON requests retain 12 MiB.
+JPEG/PNG/WebP are verified still images up to 25 megapixels; documents are
+PDF, UTF-8 TXT or bounded nonmacro DOCX; videos are MP4, MOV or WebM, validated
+with FFmpeg/ffprobe. Docker includes it; native installations need it on PATH.
+Linux video probing runs with memory/CPU/file-descriptor limits, no network
+protocols and a ten-second timeout. Downloads use attachment disposition and
+nosniff; validation is not an antivirus service. Existing initial-report photos
+retain their original limits and bytes. Multi-file controls follow separately.
+
 **Language / Język:** [English](README.md) | [Polski](README.pl.md)
 
-CityReport is a web application for reporting urban infrastructure problems, including potholes, broken streetlights, damaged pavements, overflowing bins, and maintenance issues. Residents submit reports with locations and optional photos; administrators manage repairs, priorities, city-service correspondence, and a Gemini-powered AI assistant. The interface uses Polish labels.
+Issue #13 adds persistent request limits and bounded resource use. Defaults per 60-second fixed window are 30 logins, 10 registrations, 40 AI requests, 20 photo uploads, 120 other writes and 300 API reads. Authentication is limited by both client address and normalized account; authenticated writes/AI/uploads also have per-user limits across sessions/devices. Automatic photo descriptions share the AI quota. HTTP 429 includes `Retry-After`; throttled work does not call Gemini or hash another login password.
+
+Configure positive integer limits with `CITYREPORT_RATE_LOGIN`, `CITYREPORT_RATE_REGISTER`, `CITYREPORT_RATE_AI`, `CITYREPORT_RATE_UPLOAD`, `CITYREPORT_RATE_WRITE`, `CITYREPORT_RATE_READ` and `CITYREPORT_RATE_WINDOW` (seconds, default 60). Local and production Compose forward these settings from their environment file; `.env.production.example` lists the defaults. Counters persist in PostgreSQL/SQLite, have a 10,000-key admission cap and bounded expired-entry cleanup. Database-backed leases allow two concurrent Gemini calls and two image validations; `CITYREPORT_AI_CONCURRENCY` changes the Gemini limit. Provider leases expire after 240 seconds if a process crashes; provider requests retain their 180-second timeout and responses are capped at 2 MiB. `CITYREPORT_HTTP_THREADS` bounds request threads (default 16, range 2–64); excess connections receive HTTP 503 with `Retry-After: 1`. Request sockets have a 30-second idle timeout.
+
+Forwarded client addresses are ignored unless the socket peer belongs to an explicitly configured `CITYREPORT_TRUSTED_PROXIES` CIDR list. Configure only verified reverse-proxy networks. The first untrusted address from the right of `X-Forwarded-For` is used, preventing arbitrary leftmost-header spoofing. Without trusted-proxy configuration, clients behind one proxy share its address budget; per-user/account limits still apply. Existing sessions, reports and photographs are preserved. Run focused synthetic checks with `python -m unittest discover -s tests -p test_rate_limits.py -v`, and run the complete suite with `python -m unittest discover -s tests -v`. Existing shared test fixtures clear counters between independent cases; rate-limit tests exercise the real configured controls.
+
+CityReport is a web application for reporting urban infrastructure problems, including potholes, broken streetlights, damaged pavements, overflowing bins, and maintenance issues. Residents submit reports with locations and optional photos; administrators manage repairs, priorities, city-service correspondence, and a Gemini-powered AI assistant. Resident, administrator and authentication screens support Polish, English and Ukrainian.
+
+The administrator's **Gemini AI** panel separates key configuration from verified availability: unconfigured, configured/unchecked, available or unavailable. **Sprawdź dostępność** sends one minimal test prompt, uses a 10-second network timeout and shows the UTC check time in local display. Safe feedback distinguishes rejected credentials, inaccessible model, quota limits, timeout, network/provider errors and malformed replies. Checks can consume provider quota; no reports, photos or conversation are included. Missing configuration makes no provider request.
+
+`GET /api/ai/status` only reads the last result; `POST /api/ai/check` initiates a diagnostic. Both are administrator-only. Navigation never polls Google. Diagnostics use the shared Gemini concurrency budget, allow one diagnostic at a time across processes, and have a separate fixed-window limit of 10 per minute per client/user (`CITYREPORT_RATE_VERIFY`, read from the backend environment). Rejected/busy requests return 429 with `Retry-After` and keep the last verified result. Results describe the latest explicit check, remain in server-process memory, and reset to unchecked after a backend restart or key/model configuration change. Ordinary photo/chat requests keep their existing behavior and do not update this explicit-check result. Credentials and raw provider bodies never appear in status responses.
+
+## Rejection and status explanations
+
+Administrators can select `new`, `in_progress`, `resolved` or `rejected` (localized labels in the editor). Rejection requires a reason of 1–2000 characters after trimming; other transitions may include an optional explanation. Status, explanation, authenticated author, UTC time, history and audit commit together. Residents see explanations as literal text only in their own report history. Global audit records contain identifiers without reason text.
+
+All transitions between these four statuses are allowed for administrators. `POST /api/reports/{id}/status` accepts `status`, optional `reason` and `expected_status_version`; overview/detail responses expose `status_version`. Editors send that version and receive 409 after a concurrent change. Writes without it serialize on the report. An unchanged status is a no-op retaining the original explanation; rejection still requires a valid reason. Additional explanations belong in messages. Combined message/status requests use the same validation and preserve UUID retry semantics.
+
+Rejecting a report preserves linked city-case status and correspondence. Department changes and correspondence remain available, but changing the city-case stage or creating a new city case requires reopening the report first. Migration 5 preserves existing data and requires schema reader 5 so older writers cannot bypass this policy. Focused checks: `python -B -m unittest discover -s tests -p test_report_status.py -v`.
+
+## Language preferences
+
+The language selector is available on sign-in and application pages. A new browser starts in Polish, regardless of its browser language. An explicit guest choice survives refresh and sign-out in local storage. After sign-in, an explicitly saved account preference wins across devices; a guest choice can configure an account that has no explicit preference yet. Failed saves show retryable feedback and preserve the previous selection; optional sign-in synchronization cannot block authentication. Switching language preserves unsent report drafts.
+
+Shared catalogs cover resident navigation, dashboard, report search/submission/details/history, authentication, validation, attachments and camera controls in Polish, English and Ukrainian. The account preferences bar includes a language selector without logout. Switching language also preserves registration passwords and their visibility. Status/category labels, plural forms and dates/numbers use the same language; Gemini photo suggestions receive the selected-language prompt. Resident provider failures give safe, localized feedback without configuration details. Original report/message text, custom category names, stored account roles and legacy API fields remain unchanged. Administrator navigation, reports, priority review, audit, city correspondence and Gemini controls also use these catalogs. Runtime switching preserves priority selections, AI answers and unsent city drafts. Chat receives a selected-language output instruction; Ukrainian map commands are handled locally. The broader account settings page remains separate work. Migration 4 adds account preferences and stable domain identifiers; generated report status codes also follow compatible older writers. See [localization contracts and verification](LOCALIZATION.md).
+
+The focused checks include catalog parity and missing frontend/API keys, localized validation and private provider failures, and a browser matrix at 320, 390, 768 and 1440 px for all three languages. Use `python -B -m unittest discover -s tests -p test_localization.py -v` and `python -B tests/browser_checks.py InterfaceChecks.test_resident_and_auth_locale_matrix` with the documented browser-test dependencies. These checks use synthetic data and mocked providers.
+
+## Resident report management
+
+Residents have separate **Pulpit** (`#/home`) and **Moje zgłoszenia** (`#/my-reports`) pages. The report list supports search, stable status filters and sorting by creation time, latest activity or status. Search/filter/sort/page choices stay in the URL through refresh, login and browser back/forward. Cards retain mouse, touch and keyboard activation, with report history inside report details. Loading failures offer a retry; empty results keep the filters available.
+
+Authenticated `GET /api/reports?q=...&status=all&sort=created&page=1` returns only the current account's reports, 50 per page. Sort identifiers are `created`, `activity` and `status`; latest activity includes report creation, messages and status events, excluding migration snapshots. Responses include no full photo data. Authorized `/api/reports/{id}/thumbnail` provides a JPEG preview bounded to 320 × 240 with metadata removed, without changing the original. Other residents receive 404; expired sessions cannot preview images. Focused API checks: `python -B -m unittest discover -s tests -p test_resident_reports.py -v`. Browser routing/card regressions cover 320, 390, 768 and 1440 px.
 
 ## Run locally
+
+Private attachment storage uses a separate `attachments_data` named volume mounted at `/var/lib/cityreport/attachments`; the PostgreSQL volume retains its identity. Defaults are 256 MiB per uploader, 4 GiB application-wide, 10 GiB of physical disk reserve and a one-hour staging lifetime. Quota reservations include pending, staged and linked files across concurrent uploads. Files use generated opaque names, private permissions and streaming I/O. Existing base64 report photos remain unchanged. Set `CITYREPORT_ATTACHMENT_USER_QUOTA_BYTES`, `CITYREPORT_ATTACHMENT_APP_QUOTA_BYTES`, `CITYREPORT_ATTACHMENT_MIN_FREE_BYTES` and `CITYREPORT_ATTACHMENT_STAGING_TTL` as needed. Native development defaults to `.private/attachments` beside its database; `CITYREPORT_ATTACHMENTS_DIR` may point outside source/public directories.
+
+`python dev.py attachments-cleanup --limit 100` reclaims expired staging and orphaned references with bounded work, retaining linked files. Deployment now stops application writers and validates a coordinated database dump, attachment manifest and file archive before replacing containers; backup failures restart the previous backend. Retention and restore use complete matched sets. See [attachment capacity, backups and recovery](ATTACHMENTS.md). Migration 6 requires schema reader 6 and preserves existing reports, photos and history.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -14,6 +126,8 @@ python app.py
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000/). Restart the Python process after backend updates, then refresh the browser. Startup adds missing database tables and columns without deleting existing reports or accounts. On Windows, startup logs use UTF-8, including when redirected to a file.
 
 ## Run with Docker
+
+Database startup now uses ordered, checksummed migrations with a persistent `schema_migrations` ledger. All pending schema/data upgrades and startup initialization share one transaction and database lock; failed upgrades roll back without replacing accounts, reports, photos or city correspondence. Existing legacy repair and default-category initialization remain repeatable. `python dev.py db-status` performs read-only compatibility preflight, and `python dev.py db-migrate` applies the normal startup upgrade explicitly. Future feature migrations declare their oldest compatible schema reader; incompatible older releases refuse startup. The [migration and restore runbook](MIGRATIONS.md) covers authoring, preflight, full backups, verified restore drills and image rollback limits. The production PostgreSQL volume identity is unchanged. Regression checks use synthetic SQLite/PostgreSQL data, including concurrent startup and controlled failure; no live migration or deployment is part of development verification.
 
 Docker Compose starts three services, each with its own Dockerfile.
 
@@ -59,7 +173,7 @@ Rebuild after source or configuration changes using the startup command above. T
 docker compose run --rm --no-deps -e DATABASE_URL= -e CITYREPORT_FRONTEND= -e GEMINI_API_KEY= -v "${PWD}:/workspace:ro" -w /workspace backend python -B -m unittest discover -s tests
 ```
 
-The SQLite suite has 101 tests. Use Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
+Run the complete SQLite regression suite with Python 3.13, matching CI; Python 3.9 is not supported by the image-validation dependency. Check PostgreSQL integration separately through the running frontend. This check creates a temporary report and city case, verifies transactions and logout, then removes its report and case.
 
 ```powershell
 Get-Content -Raw docker/verify.py | docker compose exec -T backend python -
@@ -71,7 +185,7 @@ Direct `python app.py` startup continues to use SQLite by default. `CITYREPORT_H
 
 GitHub Actions workflows are in `.github/workflows/ci.yml` and `.github/workflows/cd.yml`.
 
-**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the 101 SQLite regression tests and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs 15 Playwright browser regressions against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
+**CI** runs on pushes, pull requests, and manual dispatch. It uses Python 3.13 for the SQLite regression suite and Node.js 24 to check application JavaScript syntax. A pinned pip-audit check rejects known vulnerabilities in the Python requirements. The first job also runs the Playwright browser regression suite against a temporary database and mocked Gemini, including desktop/mobile routing, report cards, and photo submission. A second job builds all three Docker images, starts an isolated PostgreSQL stack, waits for health checks, and runs `docker/verify.py` through Nginx. Integration covers authentication, registration, resident permissions, report creation, priority changes, city correspondence, transaction rollback, and logout. It uses test credentials and does not require a Gemini key. Container logs are retained as workflow artifacts for seven days, and the test stack and volume are removed after the job.
 
 `compose.ci.yaml` replaces the frontend port with a random localhost port. The CI project is `cityreport-ci`, separate from the local application and its database. It requires a Compose version supporting `!override`. To reproduce the container checks in PowerShell, run these commands from the repository directory.
 
@@ -122,13 +236,13 @@ After the images have been published and the environment file is configured, run
 bash deploy/deploy.sh sha-<full-commit-SHA>
 ```
 
-Replace the example tag with the exact `sha-` tag from CD. An optional second argument selects another environment file. The script acquires a server-side deployment lock, pulls the three release images, backs up an already running database into `backups/`, starts the release, waits for health checks, and records the successful tag in `.deployed-image-tag`. Database backup failure stops the update. A stopped database, or a missing database container when a previous release is recorded, blocks deployment. Empty or unreadable archives also block replacement; the script checks the custom-format archive with `pg_restore --list` before starting containers. Backups remain on the host and require separate off-host protection and retention management.
+Replace the example tag with the exact `sha-` tag from CD. An optional second argument selects another environment file. The script locks deployment, pulls the three images, stops application writers and backs up the running database and file volume into `backups/`. It validates the custom dump, file manifest and archive before starting the release, waiting for health checks and recording `.deployed-image-tag`. Backup failures restart the previous backend and stop replacement. A stopped database, or a missing database container for an existing release, blocks deployment. Backups require separate off-host protection and complete-set retention.
 
 Automatic deployment transfers only `compose.production.yaml` and `deploy/deploy.sh` into `.releases/sha-<SHA>/` on the server. It uses that tested manifest while `CITYREPORT_DEPLOY_ROOT` keeps the environment file, backups, lock and successful-release marker in the existing application directory. Automatic updates set `CITYREPORT_REQUIRE_EXISTING=1`: if the production database container is missing, they stop instead of creating a fresh empty deployment. The existing `cityreport-production_postgres_data` volume and server-side Gemini configuration are preserved. No environment file, database or application secrets are uploaded from the runner. Versioned deployment bundles are retained for review; a failed health check retains the previous successful marker but does not restore database contents automatically.
 
-A first deployment uses a new `cityreport-production_postgres_data` volume and demo records. Existing local databases are not uploaded or migrated automatically. Changing release images preserves the production volume. Running the script with an earlier release tag can roll back application images, but does not reverse database schema or data changes. Keep database backups when making an upgrade.
+A first deployment uses a new `cityreport-production_postgres_data` volume and demo records, plus the separate `cityreport-production_attachments_data` file volume. Existing local databases are not uploaded or migrated automatically. Changing release images preserves both volumes. An earlier image can run only when its schema reader is compatible; an incompatible rollback requires the matching pre-upgrade database and attachment backup set. Image tags do not reverse data changes.
 
-The production manifest, application integration, and PostgreSQL backup format were checked locally with disposable data. Deployment script syntax and production Compose validation are also checked in CI. SSH authentication, server architecture, Compose availability, existing container health and the production volume were checked on the actual Lightsail host. The first automatic GitHub-hosted deployment remains to be verified after merging this workflow into main. Deployment scripts retain Linux line endings through `.gitattributes`. The existing `cityreport.db` and `projektflow.db` files are already tracked in Git. Ignore rules do not remove tracked files or their history. They remain untouched and are excluded from Docker images.
+The production manifest, application integration and coordinated PostgreSQL/file restore were checked locally with disposable data. CI also checks deployment syntax and Compose configuration. Target-host access, registry permissions, public HTTPS and hosted CD require verification in their environment; local implementation does not deploy to AWS. Scripts retain Linux line endings through `.gitattributes`. Local `cityreport.db` and `projektflow.db` files remain unchanged ignored runtime data, excluded from tracked source and images. Published historical versions require separate coordinated review.
 
 ## Dashboard appearance and navigation
 
@@ -137,6 +251,10 @@ The page structure follows the [Themesberg Figma Admin Dashboard template](https
 The desktop shell has a fixed sidebar with section icons, a report count, and links to the dashboard, reports, map, city correspondence, assistant, and audit history. The sticky header contains the 32 × 32 px **CR** logo, report search, account profile, and logout. Search covers only reports visible to the signed-in user and opens report details. It is hidden on phones. Administrator report search and status filtering remain available in the report workspace on phones.
 
 Administrator navigation opens four independent views. **Pulpit** uses `#/admin` and shows the 14-day activity chart, recent reports, status summaries, and an administrator-only Gemini configuration indicator. **Zgłoszenia** uses `#/admin/reports` and contains the report table, filters, sorting, status and priority editors, and categories. **Mapa miasta** uses `#/admin/map` and contains the map and its controls. **Dziennik operacji** uses `#/admin/audit` and displays the latest 50 audit records returned by the backend. Only the selected view is visible. These links change routes and never navigate by scrolling.
+
+The operations log identifies the authenticated actor by name and stable account number, or explicitly labels system actions and historical records with unknown authors. Deleted accounts retain their numeric attribution. Events store stable codes, UTC timestamps and bounded context such as report/case IDs, status, priority, department and message direction; the view translates labels, displays local time with the UTC value available, and links to related reports. New entries omit message bodies, report titles, email addresses, credentials and AI prompts. Historical details remain unchanged. Residents receive no global audit entries and cannot choose an audit author. Report/status/priority/category and city-message mutations commit together with their audit entries; an audit failure rolls back the mutation.
+
+Audit migration 2 preserves existing rows and adds actor references and indexes. It requires schema reader 2: stop older writers before upgrading, and do not roll back to reader 1 against the upgraded database. Use the [migration runbook](MIGRATIONS.md) and a verified pre-upgrade backup if that older release is required. Regression checks cover two administrators, spoofed fields, resident denial, system/legacy attribution, deleted accounts, failed audit inserts, PostgreSQL persistence and the audit route at 320, 390 and 1440 px.
 
 The resident page puts status summaries and the report list first, with a guide and submission button alongside. Each entire report card is a native link to its details, supporting mouse, touchscreen, keyboard Enter, and normal link behavior. Independent buttons, inputs, and other links inside a card retain their own actions. Report details separate the description and photo documentation from a case information sidebar. Submission forms group problem details, location, and photo upload with a separate action footer. City correspondence uses a combined inbox and conversation panel. The assistant has a prompt sidebar and a conversation area with its own composer. Sign-in uses a centered card.
 
@@ -215,6 +333,20 @@ Save follow-up messages or manually record an **Odpowiedź służb (demo)**. Cas
 
 This is a local demonstration: messages are not delivered to a city office, and replies do not come from an external service. Only administrators can access the view or `/api/city/` endpoints. Message authors, service history, and repair-stage changes are recorded. Deleting a report also removes its city case and messages.
 
+## Report conversation and status history
+
+Residents can reply from their own report details reached through **Moje zgłoszenia**. The reply form uses the shared private history and UUID retry contract; it exposes no administrative status/type controls. Drafts survive in-page navigation and failed sends, and the list return link retains its filters. Administrators see resident replies in the same chronological history with distinct author roles. Communication stays inside reports. The composer provides a private attachment/camera integration point for the attachment features; it currently sends written replies.
+
+Administrators can respond from report details using a translated composer for messages, progress, planned/performed work, repair confirmations, problem explanations and explicit information requests. Sending text alone preserves status; an optional status change uses the same atomic history/audit and rejection-reason policy. Drafts remain in page memory when navigating between reports or retrying a failed send. Retries reuse the exact UUID and payload, including after a lost response, so a saved message is not duplicated. No draft text is stored in browser local storage. All four administrator pages remain independent.
+
+Report details include a separate, authorized timeline of resident/administrator messages and status events. It uses chronological UTC time/ID ordering, local date display, escaped text, 50-entry pages and retryable loading feedback. Municipal-service demo correspondence remains separate and private to administrators. Existing reports receive an explicit snapshot of their state when history is enabled; it does not invent an original author or an earlier status change. Unknown legacy status text is retained. Roles are captured when writing each event and numeric authors remain attributable after account deletion. Clearing the global operations log does not erase report history.
+
+`GET /api/reports/{id}/history?limit=50&after={event_id}` returns `events` and `next_cursor`. The default limit is 50, maximum 100; use the last returned cursor until it is null. Each read, cursor and write is scoped to the report owner or an administrator; other residents receive 404. Responses include an `attachments` metadata list, currently empty, and never embed videos/base64 evidence in this conversation API.
+
+`POST /api/reports/{id}/messages` accepts `body` (1–4000 trimmed characters), UUID `request_id`, optional `type` and administrator-only `status` (`new`, `in_progress`, `resolved`). Retain the same request ID when retrying: the same effective payload returns the original event with `replayed: true`; a changed payload conflicts with 409. Concurrent retries are serialized per report. Residents can send only ordinary `message` entries and cannot choose an author, role, time or administrative status. Administrator types are `message`, `progress`, `work_planned`, `work_completed`, `repair_confirmed`, `rejection_explanation` and `information_request`. Types describe the written statement; they never change status implicitly. Formal rejected status/reason rules and the message composer interfaces are separate follow-up features. Nonempty attachment payloads require the later authorized-upload API.
+
+Messages update report activity. A combined message/status operation, city-case synchronization, history and actor-aware audit commit atomically; failures roll back all changes. The global audit stores IDs and event metadata without message bodies. Existing status editors and city settings also append report history. Migration 3 preserves existing report/photo/account data and requires schema reader 3; stop older writers before upgrading and use a verified pre-upgrade backup for an incompatible older release. Tests use synthetic SQLite/PostgreSQL data for permissions, spoofed fields, pagination, simultaneous retries, rollback, migration/restart preservation and the timeline at 320, 390, 768 and 1440 px.
+
 ## AI chatbot test reports
 
 To add a repeatable set of 150 fictional reports to the existing database:
@@ -246,13 +378,15 @@ Replace the example ID with the report number from the dashboard or the entry nu
 
 On the sign-in page, choose **Utwórz konto** (Create account) to register with a name, email address, password, and repeated password. New passwords must contain 8–128 characters, an uppercase letter, a lowercase letter, a decimal digit, and a punctuation character or symbol such as `%`, `@`, or `!`. Spaces alone do not satisfy the special-character requirement. A live checklist shows the requirements, and the backend enforces them even when the form is bypassed. Existing accounts can continue signing in with their saved passwords.
 
-Names must contain 1–100 characters and email addresses at most 254 characters. Successful registration signs you in automatically. New accounts always receive the resident role and initially have no reports.
+Names must contain 1–100 characters and email addresses at most 254 characters. After submitting registration, both new and existing addresses receive the same neutral confirmation and return to the sign-in form with the entered email. Enter your password to sign in; if you already have an account, use its existing password. New accounts always receive the resident role and initially have no reports. The form clears password fields after an accepted request and preserves report deep links through explicit sign-in.
 
 Both registration password fields have independent **Pokaż** / **Ukryj** (Show / Hide) buttons, usable by mouse, touch or keyboard. Passwords start hidden; switching between sign-in and registration clears and hides them again. Showing a password preserves its value, validation and password-manager autocomplete.
 
-The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed. Emails are trimmed and converted to lowercase. Duplicate emails are rejected regardless of capitalization, including simultaneous registration attempts. Submitted role fields cannot grant administrator access. The endpoint returns HTTP 201 and a session cookie on success, HTTP 400 for invalid fields, and HTTP 409 for an existing email.
+The public `POST /api/register` endpoint accepts `name`, `email`, and `password`. Names are trimmed and repeated whitespace is collapsed; emails are trimmed and converted to lowercase. Valid requests for a new or existing email both return HTTP 202 with the same `message` body, content length and cache policy, without an identity, redirect or session cookie. Invalid fields return HTTP 400 independently of whether the address exists. Registration neither replaces existing credentials/roles nor switches an active session. Submitted role fields cannot grant administrator access.
 
-Verify registration on desktop and at 320–390 px. Check both password visibility controls using touch on phones and mouse plus Tab, Enter and Space on desktop. Verify keyboard focus before activation. Check passwords missing each required character type, the live checklist, mismatched passwords, a duplicate email with different capitalization, automatic resident sign-in, an empty personal report list, logout, and subsequent sign-in with the new credentials.
+Every valid registration performs the same PBKDF2 hashing work before the database decision. The normalized existence check and insert share the database admission lock introduced in #13, preventing concurrent case-variant duplicates while preserving legacy mixed-case account records. Only a genuinely new account is created/audited. These controls protect the public registration response; normal sign-in still succeeds for valid credentials and returns a generic error for invalid credentials. Email ownership verification and its verification/resend flow remain tracked separately in #35. That verification gate is also needed to close indirect signup-then-login probing: this intermediate version still creates usable password accounts. No email delivery is claimed by this registration confirmation.
+
+Verify registration on desktop and at 320–390 px. Check password visibility with touch, mouse and Tab/Enter/Space, password requirements and confirmation, identical new/duplicate-email feedback, cleared passwords after acceptance, explicit sign-in, an empty personal report list, logout and subsequent sign-in. Check report deep-link preservation and that submission errors retain the draft for retry. API tests compare response bodies/headers and hashing work, preserve existing credentials/sessions, and exercise normalized duplicate races; `docker/verify.py` repeats the registration contract and race checks through Nginx against PostgreSQL. The verification/resend routes remain unavailable and return the same anonymous denial for known and unknown addresses until #35 implements that flow.
 
 Local development seeds these demo accounts. Public login HTML and JavaScript do not display or prefill their email addresses or passwords. The email field uses a generic example. Removing these hints does not remove or disable the accounts.
 
@@ -309,7 +443,9 @@ Ask “Czego dotyczy zgłoszenie #1?” using an existing report number. When a 
 
 The browser sends `"ui": "a2ui"` to `POST /api/ai/chat`. Each successful response contains an `a2ui` array with one complete surface from the CityReport catalog (`urn:cityreport:chat:v1`). The backend builds Markdown replies, report links, report maps and interactive priority reviews from the model answer and the current report snapshot. API clients can omit `ui` to receive the original text or analysis response. [A2UI v0.9.1 protocol](https://a2ui.org/specification/v0.9.1-a2ui/)
 
-Select **Pokaż mapę zgłoszeń**, type “Pokaż mapę zgłoszeń” / “Show reports on the map”, or request specific reports, for example “Pokaż zgłoszenie #1 na mapie”. The assistant returns a `ReportMap` A2UI component. **Otwórz mapę zgłoszeń** opens an interactive map inside the conversation; closing it releases the map and reopening it restores the view. Markers at the same coordinates are grouped, with links to report details in their popups. **Dopasuj widok** fits all selected locations, and **Mapa miasta** opens the full city map. An accessible report list remains available alongside the map, including reports without valid coordinates. Empty selections and tile-loading failures have explicit messages. Maps use only saved coordinates; the assistant does not infer locations from addresses. Map requests use a fresh database snapshot without calling Gemini, so they also work without its API key. They still require an administrator session and internet access for OpenStreetMap tiles.
+Select **Pokaż mapę zgłoszeń**, type “Pokaż mapę zgłoszeń” / “Show reports on the map”, or request specific reports, for example “Pokaż zgłoszenie #1 na mapie”. The assistant returns a `ReportMap` A2UI component with the interactive map and report list displayed immediately inside the conversation. The map and conversation panel have additional vertical space. Report cards below the map show titles, addresses, statuses and priorities, with links to details; reports without valid coordinates appear in their own visible list. Markers at the same coordinates are grouped, with links to report details in their popups. **Dopasuj widok** fits all selected locations, and **Mapa miasta** opens the full city map. Empty selections and tile-loading failures have explicit messages. Maps use only saved coordinates; the assistant does not infer locations from addresses. Map requests use a fresh database snapshot without calling Gemini, so they also work without its API key. They still require an administrator session and internet access for OpenStreetMap tiles.
+
+The assistant map adapts to the available height inside the scrollable conversation, including when the mobile heading or composer wraps. It keeps a minimum height of 340 px and a maximum of 420 px. At 320 px width, the map fits within the conversation without clipping its controls; the report lists remain scrollable below it. The existing 320/390/1440 px containment, marker, popup-link, navigation and cleanup regressions remain unchanged.
 
 API clients can explicitly send `mode: "map"` with `message` and an optional `report_ids` list of 1–100 unique existing positive IDs. Without an explicit selection, map requests include all reports, including resolved ones. Unknown or invalid IDs return HTTP 400. Without `ui: "a2ui"`, map responses contain `answer` and a `map_reports` array with only map display fields. Map responses return `mode: "map"` and `model: null`; resetting the conversation disposes its maps.
 
@@ -331,7 +467,7 @@ Ordinary questions and prompts return text without a required JSON Schema. The b
 
 ## Verification
 
-The complete regression set contains 101 Python tests and 15 browser tests. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, photo description success/failure, and assistant maps with grouped markers, missing locations, tile failures and cleanup.
+The complete regression suite covers Python API/unit tests and browser checks. The browser cases run the application against a temporary database with synthetic photos, mocked Gemini responses, and mocked map tiles. They do not use production accounts, production data, or a real API key. Browser checks cover independent administrator routes at 320, 390, and 1440 px, history and refresh, login deep links, role restrictions, mouse/touch/keyboard card activation, independent card buttons, photo description success/failure, and assistant maps with grouped markers, missing locations, tile failures and cleanup.
 
 In a Python 3.13 environment, install and run the browser checks separately.
 
@@ -358,7 +494,7 @@ Browser checks:
 5. Ask an ordinary question such as “Co opisano w zgłoszeniu #1?” and then ask about the previous analysis. Both replies should be conversational.
 6. Check report cards, map popups, AI cards, and the city conversation view at a narrow viewport such as 390 px.
 7. In the report form, add a photo and select **Zaproponuj opis ze zdjęcia**. Check the photo suggestion from Gemini, then ask a chat question and check the Gemini model name beside the answer.
-8. In **Asystent AI**, select **Pokaż mapę zgłoszeń** and open the inline map. Check mouse, touch and keyboard controls, grouped markers, report-detail links and return navigation at 320, 390 and 1440 px. Request one existing report by number. Check missing coordinates, unavailable tiles, an empty database and map cleanup after **Nowa rozmowa**. Map requests should also work without a Gemini key.
+8. In **Asystent AI**, select **Pokaż mapę zgłoszeń** and verify that the taller map and report lists appear automatically without expanding anything. Check mouse, touch and keyboard controls, grouped markers, report-detail links and return navigation at 320, 390 and 1440 px. Request one existing report by number. Check missing coordinates, unavailable tiles, an empty database and map cleanup after **Nowa rozmowa**. Map requests should also work without a Gemini key.
 8. Start the backend without a Gemini key and verify the chat setup message. Restart with the key and retry the analysis.
 9. Type “give me only simular reports and add priorityes for them”. Check that each matched report shows its priority, related IDs and quoted evidence. When the descriptions provide insufficient evidence, expect an explanation and an empty list.
 10. In **Wszystkie zgłoszenia**, check both directions for each sort field. Change a status or priority while sorting by that field and confirm the correct report is updated and moves to its new position. Check the sorting control at 390 px and verify that report links still open the correct details.
@@ -384,9 +520,11 @@ Residents submit reports and track their repair status. Administrators have acce
 
 The audit findings and complete changed-file inventory are in [AUDIT.md](AUDIT.md). Only local files and isolated test services were changed. Git and GitHub writes, production deployment, and live AWS changes remain under the user's control.
 
-Read-only inspection confirmed that the public main tree includes `cityreport.db` and `projektflow.db`. New SQLite snapshots and sidecar files are ignored, but ignore rules do not remove already tracked or published files. The owner must review those snapshots and manage any repository/history cleanup while retaining private copies of needed data.
+Published versions of `cityreport.db` and `projektflow.db` were inventoried privately for issue #15. Both database files are removed from tracked source; existing local working copies remain intact. Historical cleanup remains a separate owner action. Application startup and synthetic source fixtures replace the need to ship these runtime files. See [database source safeguards and owner steps](SECURITY_DATA.md). The clean-checkout CI guard (`python scripts/check_source_tree.py`) rejects database/backup filenames, recognized database content hidden under another extension, common compressed exports and local `codex.md` coordination files. It does not read Git metadata or change inspected files. Ignoring a file does not remove existing tracking or old published copies.
 
-Docker contexts explicitly exclude database snapshots, sidecars and dumps even inside permitted source directories. Run `python docker/verify_context.py` with Docker available to test those exclusions using synthetic files; CI runs the same check.
+For a development checkout containing legitimate ignored databases, use the owner-exported NUL-separated path manifest described in that guide instead of scanning the whole working directory. `python -m unittest discover -s tests -p test_source_guard.py -v` checks the guard with synthetic fixtures. An optional owner-enabled `.githooks/pre-commit` blocks local commits of these paths; CI independently checks clean committed source before installing dependencies. `codex.md` stays local and is excluded from Docker and validation snapshots. Private review files and snapshots must stay outside committed/published artifacts.
+
+Docker contexts explicitly exclude database snapshots, sidecars, compressed backups and local coordination files even inside permitted source directories. Run `python docker/verify_context.py` with Docker available to test those exclusions using synthetic files; CI runs the same check. Local validation snapshots omit these runtime filenames and `codex.md`, then run the same source guard. Signature inspection is bounded and is not a complete detector for arbitrary encodings, encrypted archives or personal data written into ordinary source text.
 
 New photographs must be valid JPEG, PNG, WebP or GIF images, at most 8 MiB and 25 megapixels. Pillow verifies actual content and declared MIME type before storage or Gemini forwarding. Existing photographs and database rows are preserved. The frontend rejects unsupported or oversized files while keeping the description draft. Reports require a title of 1–160 characters, a description of 1–6000 characters (or a photo for Gemini generation), an address of 1–250 characters, and an existing category. Category names are limited to 80 characters and colors to `#RRGGBB`. Status updates require an existing report and a supported status.
 
@@ -394,7 +532,9 @@ JSON bodies are limited to 12 MiB. Browser POST requests with a different Origin
 
 CD accepts only successful, same-repository push runs on main. Existing SHA tags are compared to the tested image IDs before any publication: matching tags are reused and conflicting tags stop the job. A successful old run cannot move the main convenience tags backwards after main changes. Non-main/PR image-export skips are intentional. Historical missing-artifact failures must be distinguished from the current main-only configuration.
 
-Container builds install available OS security updates. The backend runtime omits pip and unused build tools after installing requirements; rebuild the image to change dependencies. PostgreSQL remains version 17 and retains the same storage path and volume identity; its entrypoint drops privileges with Alpine su-exec instead of the vulnerable bundled Go helper. The local Trivy scan found no advisories in the final frontend/database images and no Python package advisories, but 11 high backend OS advisories (47 package findings) still have no fixed vendor version listed. Full scanner output is retained under `.artifacts/audit/`; this does not establish that production is patched.
+Container builds install available OS security updates. The backend uses Python 3.13 on Alpine 3.25 and removes pip and unused build tools after installing requirements. PostgreSQL stays on major version 17 with the same production project, storage path and volume identity. The fresh 14 December 2026 review found no known OS or Python findings in all three candidate images; the Debian backend baseline still had 47 high package findings across 11 advisories. This local result does not establish that production is patched. See [current image assessment and verification](IMAGE_SECURITY.md).
+
+Hosted and local CI scan the exact tested image IDs before exporting release images. The checksum-verified Trivy 0.77.0 scanner checks OS and Python packages without ignoring unfixed findings. High/critical findings, missing inventories, stale databases, unreviewed/expired Alpine branches and scan errors block release. Full reports and a digest-linked summary retain all severities; hosted artifacts are retained for 14 days. The separate pip-audit check remains enabled.
 
 The custom-format PostgreSQL archive was restored into a separate disposable database and compared with its source. A rollback to a previous SHA changes application images only and cannot undo schema or data changes. Keep verified backups outside the server using existing storage and retain the previous SHA. The active AWS volume, Caddy configuration, firewall, live Gemini credentials and backup retention still require owner review. Never use volume-removal commands against the production project.
 
@@ -410,7 +550,7 @@ The default validation runs two fresh Ubuntu 24.04 environments. It uses Python 
 
 The launcher copies an allowlisted snapshot without `.git`, private environments, keys, existing databases, Python caches, virtual environments or other local artifacts. It checks source credential patterns and fingerprints any existing local SQLite databases. The test engines use unique isolated networks, mount no host Docker socket or application volumes, and publish no host ports. Docker must support privileged Linux containers for these temporary engines. The command downloads public tooling/dependencies and stores sizeable image archives and browser traces locally; it does not deploy, publish images or perform Git/GitHub operations.
 
-Each pipeline checks dependency advisories, all 101 Python tests, JavaScript and Bash syntax, all 15 browser cases, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
+Each pipeline checks dependency advisories, all Python tests, JavaScript and Bash syntax, the complete browser suite, workflow linting, Compose configurations, build-context exclusions, fresh image builds, health checks and PostgreSQL/Nginx integration. It exports and imports the exact three-image release archive, checks 48 release-condition combinations, validates both legacy and OCI image identity, and creates only local SHA-format test tags. The test SHA comes from the snapshot manifest; it is not represented as a real commit or published release.
 
 Clean run 1 additionally executes ten consecutive complete browser suites as separate Python processes, with no automatic retries. Each test has its own temporary database, server and provider state. Browser requests permit only the fixture server and mocked map tiles; Gemini/location responses are mocked. Unexpected external traffic, JavaScript errors, unhandled rejections, server exceptions and leaked database connections fail the tests. Report-card interactions wait for fonts and use normal locator actionability for scrolling, mouse and touch; no forced clicks or CSP bypass are used.
 
@@ -419,3 +559,39 @@ Browser diagnostics contain screenshots, Playwright traces, console/error JSON a
 `-CleanRuns` and `-BrowserRuns` can change the number of repeated environments/suites; their defaults are 2 and 10. `-SnapshotOnly` creates just the sanitized source snapshot. These options do not skip any cases inside the normal full browser suite. The current CI repair report is [CI_VALIDATION.md](CI_VALIDATION.md).
 
 Verified on 14 December 2026: both clean pipelines passed (109 Python tests and 12 browser tests each), plus ten consecutive additional 12-test browser suites. The exact results, preservation checks and remaining verification limits are in [CI_VALIDATION.md](CI_VALIDATION.md).
+
+## Email delivery
+
+An encrypted, persistent outbox supports bounded asynchronous SMTP delivery, TLS, retries, event deduplication and restart recovery. Delivery stays disabled until an approved existing/free sender and private credentials are configured; no paid service is assumed. The operator must supply the SMTP host, authorized sender and encryption key. See [email configuration and queue semantics](EMAIL.md). `python dev.py mail-status` reports safe configuration/counts; `python dev.py mail-drain --limit 10` processes a bounded configured batch. Migration 8 preserves existing data. Automated tests use synthetic recipients and mocked transports only.
+
+New resident accounts require email confirmation before login. Existing accounts and sessions are explicitly grandfathered by migration 9. Six-digit single-use codes expire after 600 seconds, allow five failed attempts and have a 60-second resend cooldown (`CITYREPORT_VERIFY_TTL`, `CITYREPORT_VERIFY_ATTEMPTS`, `CITYREPORT_VERIFY_COOLDOWN`). Challenges store account-bound HMAC digests; queued emails are encrypted and cleared after delivery/expiry. Login and registration provide a pl/en/uk code form. Delivery remains unavailable until SMTP and the encryption key are configured as documented in [EMAIL.md](EMAIL.md).
+
+Administrator responses, status changes, resolutions, rejections and information requests queue one localized owner email. Combined message/status changes share one event key. Emails contain the report title/number, status and an authenticated history link from `CITYREPORT_PUBLIC_URL`; they never grant access or contain session tokens. HTML titles are escaped; private message bodies remain in the application. Notifications honor the owner language, verification state and report-email preference when configured. Delivery uses the encrypted outbox; an action rollback queues nothing. Set a trusted HTTPS public origin before enabling SMTP.
+
+Operator recovery reconstructs a committed notification with `python dev.py mail-requeue-event --event 123 --key recovery-1`; repeating the same key is idempotent. See [EMAIL.md](EMAIL.md).
+
+Releases now require the trusted HTTPS `CITYREPORT_PUBLIC_URL`: login HTML, backend `/api/ready` and the anonymous session boundary must pass before the success marker advances. `/health` remains Nginx liveness only. All three SHA images and coordinated database/attachment backups are checked before replacement. Failure freezes writers and attempts only a compatible previous application release using its saved Compose manifest; it never restores database contents or removes volumes. Failure and rollback outcomes are recorded in `.deploy-audit.log`. See [recovery procedures](RECOVERY.md).
+
+Deployment now keeps a private atomic stage/outcome ledger, quarantines failed SHAs and provides an optional bounded boot-recovery oneshot. Recovery uses the previous exact compatible application release under the same server lock. Explicit operator retries, retention and installation are described in [RECOVERY.md](RECOVERY.md); no boot service is installed automatically.
+
+Current validation policy batches local checks after feature groups: `powershell -NoProfile -File scripts/validate-local-ci.ps1` defaults to one clean pipeline and one complete browser suite. Add `-BrowserRuns 1` for the two complete runs required in hosted CI. CI also requires pinned workflow lint, FFmpeg media coverage, fresh images/PostgreSQL and exact archive import/identity gates. Historical test counts describe their dated snapshots, not the current backlog. See [CI_VALIDATION.md](CI_VALIDATION.md).
+
+Appearance supports light, dark and system modes on login and authenticated routes. Migration 10 stores the validated account preference; a local enum mirror is applied by a blocking CSP-compatible head script before styles. The signed-in account wins over the guest mirror; system mode follows OS changes. Semantic tokens cover app controls, previews and map controls while preserving uploaded media. Preferences use the own-account `/api/preferences` and `/api/preferences/theme` endpoints. Theme/browser contrast verification is part of the final interface group.
+
+Password changes require the verified signed-in account and its current local password. `/api/account/password` validates the existing 8-128 character policy, rejects target IDs, atomically updates the hash, revokes every old session and rotates the current session cookie. Incorrect proof leaves credentials/sessions unchanged. Dedicated IP/account security limits default to five requests/minute (`CITYREPORT_RATE_SECURITY`). Localized password controls are available from the account toolbar and settings. External-only accounts cannot create a password using an email address as proof; password reset by email is outside this feature.
+
+Five independent report-email switches default on: responses, status changes, resolutions, rejections and information requests. Migration 11 requires reader 11 so old writers cannot ignore opt-outs. Partial Boolean updates use `/api/preferences/report-emails` and affect only the authenticated account. Combined-event precedence is information request, resolution, rejection, status, response; exactly one class is evaluated at enqueue time. Preference changes affect future events; existing queued emails retain their eligibility. Verification/security mail bypasses optional switches. Localized controls preserve changes after save errors.
+
+A dedicated `#/settings` destination is available in both role-aware navigations and supports direct links, refresh and browser history. The own-account `/api/account` endpoint exposes only existing name/email/role, verification and local-password availability. Settings compose the persisted password, five email switches, appearance and language APIs, plus server-side logout. Report conversations and list query state remain under My reports. No address, date of birth or phone number is collected.
+
+Google sign-in and explicit linking use server-side authorization code, state/nonce, PKCE and signature/issuer/audience/time checks. A separate five-minute Lax browser-binding cookie handles the callback; normal sessions remain Strict. Existing email collisions require password sign-in and deliberate reauthenticated linking. No identity/password/role is overwritten from an email match. Backend-only client credentials and an independent OAuth encryption key are required; live provider configuration remains pending. See [GOOGLE_AUTH.md](GOOGLE_AUTH.md). The original issue 3 passkey request remains tracked in [FOLLOW_UPS.md](FOLLOW_UPS.md) and is not claimed complete.
+
+[ACCESSIBILITY.md](ACCESSIBILITY.md) records the automated language/theme/viewport matrix and the remaining screen-reader and physical-device acceptance checks. Legacy surfaces and status colors follow the active palette; mobile buttons have a 44-pixel minimum height.
+Release authorization expectations and required regression suites are recorded in [RELEASE_SECURITY.md](RELEASE_SECURITY.md). Operational checks remain pending until supported by release-specific evidence.
+[PERFORMANCE.md](PERFORMANCE.md) documents bounded report pages, revision-aware pagination, global dashboard/search queries, AI context limits, Docker memory budgets and synthetic PostgreSQL measurements. Stored report content remains unchanged.
+
+Photo validation, analysis and submission errors remain visible inside the report form and are announced as alerts. PostgreSQL mail-worker polling uses the driver transaction boundary without a duplicate BEGIN. Keep CITYREPORT_MAIL_KEY stable and set CITYREPORT_PUBLIC_URL to the trusted origin before enabling report mail. Email password recovery is available from the login screen. See PASSWORD_RECOVERY.md.
+
+Password recovery uses 256-bit single-use tokens, a 15-minute expiry, encrypted security mail, neutral request responses, IP/account limits (CITYREPORT_RATE_RECOVERY, default 5 per minute), and session revocation. Migration 14 adds a recovery table without changing existing accounts. Repeated registration now queues verification for existing unverified accounts after the resend cooldown, preserving their passwords. Successful prod CI pushes retain tested image archives; CD remains unchanged and does not deploy prod pushes.
+
+Google callbacks use a token-free completion document to establish same-origin navigation before using the Strict session cookie. Exact configured callback origins are checked before sign-in/linking; localhost and 127.0.0.1 are distinct cookie scopes. Safe diagnostics log only allowlisted failure stages/results. Issued-at/not-before checks allow two seconds of clock skew; expiration remains strict. New verified Google identities create verified residents without local passwords or email codes; existing email matches require explicit password-authenticated linking. See [GOOGLE_AUTH.md](GOOGLE_AUTH.md).

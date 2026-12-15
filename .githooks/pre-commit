@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs only when the owner enables this hook and invokes a Git commit.
+set -eu
+root=$(git rev-parse --show-toplevel)
+paths=$(mktemp "${TMPDIR:-/tmp}/cityreport-source-paths.XXXXXX")
+trap 'rm -f -- "$paths"' EXIT HUP INT TERM
+git ls-files --cached -z > "$paths"
+python "$root/scripts/check_source_tree.py" --root "$root" --paths-file "$paths"

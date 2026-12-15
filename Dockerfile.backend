@@ -1,13 +1,23 @@
-FROM python:3.13-slim
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-ENV CITYREPORT_HOST=0.0.0.0 CITYREPORT_FRONTEND=1
+FROM python:3.13-alpine3.25
+RUN apk upgrade --no-cache && apk add --no-cache ffmpeg
+ENV CITYREPORT_HOST=0.0.0.0 CITYREPORT_FRONTEND=1 CITYREPORT_ATTACHMENTS_DIR=/var/lib/cityreport/attachments
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && python -m pip uninstall --yes pip setuptools wheel
-COPY app.py database.py chat_ui.py city.py locations.py priorities.py validation.py dev.py chat_report_fixtures.py ./
+COPY app.py database.py chat_ui.py city.py locations.py priorities.py validation.py security.py localization.py reports.py attachment_store.py dev.py chat_report_fixtures.py ./
+COPY attachment_api.py media_probe.py mail_delivery.py verification.py ./
+COPY report_notifications.py ./
+COPY release_ops.py ./
+COPY preferences.py ./
+COPY credentials.py ./
+COPY google_auth.py ./
+COPY static/locales/ ./locales/
+RUN mkdir -p /var/lib/cityreport/attachments/objects /var/lib/cityreport/attachments/staging \
+    && chown -R 10001:10001 /var/lib/cityreport/attachments \
+    && chmod 700 /var/lib/cityreport/attachments /var/lib/cityreport/attachments/objects /var/lib/cityreport/attachments/staging
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=4s --start-period=5s \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=3).close()"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=3).close()"]
 CMD ["python", "-u", "-B", "app.py"]

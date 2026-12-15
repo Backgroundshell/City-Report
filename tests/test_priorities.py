@@ -54,6 +54,7 @@ class ReportPriorityTests(unittest.TestCase):
 
     def setUp(self):
         with closing(app.db()) as connection, connection:
+            connection.execute('DELETE FROM security_counters')
             connection.execute("DELETE FROM reports")
             connection.execute("DELETE FROM priority_proposals")
             connection.execute("DELETE FROM audit_log")
@@ -137,6 +138,10 @@ class ReportPriorityTests(unittest.TestCase):
         reports = self.snapshot()
         self.assertEqual([report["priority"] for report in reports], ["critical", "high"])
         self.assertTrue(all(report["priority_source"] == "ai" and report["priority_reason"] for report in reports))
+        events = app.rows("SELECT * FROM audit_log WHERE event_code='report.priority_changed' ORDER BY id")
+        self.assertEqual(len(events), 2)
+        self.assertTrue(all(event['actor_id'] == 1 and event['actor_kind'] == 'user' for event in events))
+        self.assertTrue(all(json.loads(event['context_json'])['source'] == 'ai' for event in events))
         self.assertEqual([report["status"] for report in reports], [report["status"] for report in before])
         self.request("POST", f"/api/reports/{self.ids[0]}/priority", {"priority": "low"}, self.admin)
         manual = self.snapshot()

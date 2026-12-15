@@ -1,6 +1,10 @@
 # CityReport — CI repair and validation
 
-Status: local acceptance completed on 14 December 2026 (Europe/Warsaw). Both clean pipelines and all ten consecutive additional browser suites passed against the final executable source.
+Status: the evidence below records the 14 December 2026 baseline only. Backlog changes on 15 December require fresh grouped verification; historical counts are not current coverage.
+
+Current policy: hosted CI runs two complete browser processes without retry masking; local development defaults to one clean pipeline and one browser process (`-CleanRuns 1 -BrowserRuns 0`). Use `-BrowserRuns 1` for the hosted-equivalent two-process acceptance gate. Larger repetitions are opt-in. Feature-group checks are batched at the owner request. Both paths retain strict assertions, failure diagnostics and isolated synthetic storage.
+
+Hosted gates now include pinned actionlint, FFmpeg-backed media checks, fresh three-image builds, PostgreSQL/Nginx integration, exact archive/identity and publication guard checks on every event. Only successful current-main push releases can publish. SMTP remains disabled; provider tests inject fakes. The two jobs are bounded at 25 minutes each. No hosted run, publication or deployment has been triggered by this implementation.
 
 ## Reproduced causes and corrections
 

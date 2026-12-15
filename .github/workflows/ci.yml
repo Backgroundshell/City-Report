@@ -16,15 +16,20 @@ jobs:
   unit:
     name: Python tests and JavaScript syntax
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       DATABASE_URL: ""
       CITYREPORT_FRONTEND: ""
       GEMINI_API_KEY: ""
+      CITYREPORT_MAIL_TRANSPORT: disabled
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Reject database snapshots and local coordination files in source
+        run: |
+          python3 scripts/check_source_tree.py
+          bash -n .githooks/pre-commit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: ".python-version"
@@ -39,7 +44,14 @@ jobs:
           python -m pip install pip-audit==2.10.1
           python -m pip_audit -r requirements.txt
       - name: Run SQLite regression tests
-        run: python -m unittest discover -s tests -v
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          python -B -m unittest discover -s tests -v
+      - name: Lint both pinned workflows
+        run: |
+          docker build --target lint --file docker/ci/Dockerfile --tag cityreport-workflow-lint .
+          docker run --rm --network none --mount "type=bind,source=$PWD,target=/workspace,readonly" --workdir /workspace cityreport-workflow-lint /go/bin/actionlint .github/workflows/ci.yml .github/workflows/cd.yml
       - name: Check application JavaScript
         run: find static -name '*.js' -not -path 'static/vendor/*' -print0 | xargs -0 -n 1 node --check
       - name: Validate deployment script syntax
@@ -53,8 +65,11 @@ jobs:
           CITYREPORT_BROWSER_ARTIFACTS: ${{ runner.temp }}/cityreport-browser-checks
         run: |
           set -o pipefail
-          mkdir -p "$CITYREPORT_BROWSER_ARTIFACTS"
-          python tests/browser_checks.py 2>&1 | tee "$CITYREPORT_BROWSER_ARTIFACTS/test-output.log"
+          for run in 1 2; do
+            export CITYREPORT_BROWSER_ARTIFACTS="${RUNNER_TEMP}/cityreport-browser-checks/run-${run}"
+            mkdir -p "$CITYREPORT_BROWSER_ARTIFACTS"
+            python -B tests/browser_checks.py 2>&1 | tee "$CITYREPORT_BROWSER_ARTIFACTS/test-output.log"
+          done
       - name: Verify browser failure diagnostics and cleanup
         env:
           CITYREPORT_BROWSER_ARTIFACTS: ${{ runner.temp }}/cityreport-browser-checks
@@ -72,11 +87,12 @@ jobs:
     name: Three-container integration
     needs: unit
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       COMPOSE_PROJECT_NAME: cityreport-ci
       COMPOSE_FILE: compose.yaml:compose.ci.yaml
       GEMINI_API_KEY: ""
+      CITYREPORT_MAIL_TRANSPORT: disabled
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,18 +109,49 @@ jobs:
           CITYREPORT_RESIDENT_PASSWORD: CI-validation-resident-123!
         run: docker compose -f compose.production.yaml config --quiet
       - name: Build and start the application
-        run: docker compose up --build --wait --wait-timeout 180
+        run: |
+          docker compose build --pull --no-cache
+          docker compose up --no-build --wait --wait-timeout 180
       - name: Verify the running PostgreSQL application through Nginx
         run: docker compose exec -T backend python - < docker/verify.py
+      - name: Verify coordinated synthetic database and attachment restore
+        run: python3 docker/verify_restore.py
+      - name: Install checksum-verified image scanner
+        run: bash scripts/install-trivy.sh "$RUNNER_TEMP/cityreport-tools"
+      - name: Assess the exact tested images before release export
+        run: |
+          python3 scripts/scan_images.py \
+            --trivy "$RUNNER_TEMP/cityreport-tools/trivy" \
+            --cache-dir "$RUNNER_TEMP/cityreport-trivy-cache" \
+            --output-dir "$RUNNER_TEMP/cityreport-image-security" \
+            --source-revision "${{ github.sha }}" \
+            --image backend=cityreport-ci-backend:latest \
+            --image frontend=cityreport-ci-frontend:latest \
+            --image database=cityreport-ci-database:latest
+      - name: Retain image security evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-security-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cityreport-image-security
+          if-no-files-found: warn
+          retention-days: 14
       - name: Save tested release images
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           docker image save --output docker-images.tar \
             cityreport-ci-frontend:latest \
             cityreport-ci-backend:latest \
             cityreport-ci-database:latest
+          python3 docker/ci/verify_release.py docker-images.tar "${{ github.sha }}" --inspect
+      - name: Verify the exact archive can be imported
+        run: |
+          docker compose logs --no-color --timestamps > docker-compose.log 2>&1
+          docker compose down --volumes --remove-orphans
+          docker image rm cityreport-ci-frontend:latest cityreport-ci-backend:latest cityreport-ci-database:latest
+          docker image load --input docker-images.tar
+          python3 docker/ci/verify_release.py docker-images.tar "${{ github.sha }}" --inspect
       - name: Upload tested release images
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prod')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docker-images-${{ github.sha }}
@@ -115,7 +162,7 @@ jobs:
           overwrite: true
       - name: Collect container logs
         if: always()
-        run: docker compose logs --no-color --timestamps > docker-compose.log 2>&1
+        run: docker compose logs --no-color --timestamps >> docker-compose.log 2>&1
       - name: Upload container logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

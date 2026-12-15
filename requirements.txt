@@ -1,2 +1,4 @@
 psycopg[binary]==3.2.13
 Pillow==13.0.0
+cryptography==51.0.1
+PyJWT[crypto]==2.15.1

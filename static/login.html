@@ -1,52 +1,56 @@
 <!doctype html>
-<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Zaloguj się — CityReport</title>
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=3"></head>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script src="/theme.js?v=42"></script><title>Zaloguj się — CityReport</title>
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/dashboard.css?v=4"><link rel="stylesheet" href="/localization.css?v=33"><link rel="stylesheet" href="/theme.css?v=46"><link rel="stylesheet" href="/accessibility.css?v=47"></head>
 <body class="login-page">
   <main class="signin-layout">
     <a class="brand signin-brand" href="/login"><b>CR</b><strong>CityReport</strong></a>
     <section class="signin-card" aria-labelledby="login-title">
-      <div class="signin-heading"><span class="signin-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4 M7 11h10 M7 15h7"/></svg></span><h1 id="login-title">Zaloguj się do CityReport</h1><p>Twoje zgłoszenia i sprawy miasta w jednym miejscu.</p></div>
+      <div class="signin-language"><label class="language-control"><span data-i18n="language.label">Język</span><select data-language-select aria-label="Język" data-i18n-label="language.label"><option value="pl">Polski</option><option value="en">English</option><option value="uk">Українська</option></select></label><span data-language-error role="status" hidden></span></div>
+      <div class="signin-heading"><span class="signin-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4 M7 11h10 M7 15h7"/></svg></span><h1 id="login-title"><span data-i18n="resident.sign_in_to_cityreport">Zaloguj się do CityReport</span></h1><p><span data-i18n="resident.your_reports_and_city_matters_in_one_place">Twoje zgłoszenia i sprawy miasta w jednym miejscu.</span></p></div>
+      <p id="registration-feedback" class="auth-hint" role="status" aria-live="polite" hidden></p>
 <form id="login-form">
-          <label for="email">Adres e-mail</label>
+          <label for="email"><span data-i18n="resident.email_address">Adres e-mail</span></label>
           <input type="email" id="email" name="email" placeholder="twoj@email.pl" autocomplete="username" required autofocus>
-          <label for="password">Hasło</label>
+          <label for="password"><span data-i18n="resident.password">Hasło</span></label>
           <div class="password-field">
-            <input type="password" id="password" name="password" placeholder="Wpisz swoje hasło" autocomplete="current-password" required>
-            <button type="button" id="toggle-password" data-password-toggle aria-controls="password" aria-label="Pokaż hasło" aria-pressed="false">Pokaż</button>
+            <input type="password" id="password" name="password" placeholder="Wpisz swoje hasło" autocomplete="current-password" required data-i18n-placeholder="resident.enter_your_password">
+            <button type="button" id="toggle-password" data-password-toggle aria-controls="password" aria-label="Pokaż hasło" aria-pressed="false" data-i18n-label="resident.show_password"><span data-i18n="resident.show">Pokaż</span></button>
           </div>
           <p id="login-error" class="login-error" role="alert" hidden></p>
-          <button type="submit" class="primary login-submit" id="login-submit">Zaloguj się <span aria-hidden="true">→</span></button>
+          <button type="submit" class="primary login-submit" id="login-submit"><span data-i18n="resident.sign_in">Zaloguj się</span> <span aria-hidden="true">→</span></button>
         </form>
         <form id="register-form" hidden>
-          <label for="register-name">Imię i nazwisko</label>
-          <input type="text" id="register-name" name="name" autocomplete="name" maxlength="100" required placeholder="np. Jan Kowalski">
-          <label for="register-email">Adres e-mail</label>
+          <label for="register-name"><span data-i18n="resident.full_name">Imię i nazwisko</span></label>
+          <input type="text" id="register-name" name="name" autocomplete="name" maxlength="100" required placeholder="np. Jan Kowalski" data-i18n-placeholder="resident.e_g_alex_smith">
+          <label for="register-email"><span data-i18n="resident.email_address">Adres e-mail</span></label>
           <input type="email" id="register-email" name="email" autocomplete="email" maxlength="254" required placeholder="twoj@email.pl">
-          <label for="register-password">Hasło</label>
+          <label for="register-password"><span data-i18n="resident.password">Hasło</span></label>
           <div class="password-field">
             <input type="password" id="register-password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="register-password-hint register-password-rules">
-            <button type="button" id="toggle-register-password" data-password-toggle aria-controls="register-password" aria-label="Pokaż hasło" aria-pressed="false">Pokaż</button>
+            <button type="button" id="toggle-register-password" data-password-toggle aria-controls="register-password" aria-label="Pokaż hasło" aria-pressed="false" data-i18n-label="resident.show_password"><span data-i18n="resident.show">Pokaż</span></button>
           </div>
-          <p id="register-password-hint" class="auth-hint">Hasło musi spełniać wszystkie poniższe wymagania.</p>
-          <ul id="register-password-rules" class="password-rules" aria-label="Wymagania hasła">
-            <li data-password-rule="length">Od 8 do 128 znaków</li>
-            <li data-password-rule="upper">Wielka litera</li>
-            <li data-password-rule="lower">Mała litera</li>
-            <li data-password-rule="number">Cyfra</li>
-            <li data-password-rule="special">Znak specjalny, np. %, @ lub !</li>
+          <p id="register-password-hint" class="auth-hint"><span data-i18n="resident.your_password_must_meet_every_requirement_below">Hasło musi spełniać wszystkie poniższe wymagania.</span></p>
+          <ul id="register-password-rules" class="password-rules" aria-label="Wymagania hasła" data-i18n-label="resident.password_requirements">
+            <li data-password-rule="length"><span data-i18n="resident.8_to_128_characters">Od 8 do 128 znaków</span></li>
+            <li data-password-rule="upper"><span data-i18n="resident.uppercase_letter">Wielka litera</span></li>
+            <li data-password-rule="lower"><span data-i18n="resident.lowercase_letter">Mała litera</span></li>
+            <li data-password-rule="number"><span data-i18n="resident.number">Cyfra</span></li>
+            <li data-password-rule="special"><span data-i18n="resident.special_character_e_g_or">Znak specjalny, np. %, @ lub !</span></li>
           </ul>
-          <label for="register-confirm">Powtórz hasło</label>
+          <label for="register-confirm"><span data-i18n="resident.repeat_password">Powtórz hasło</span></label>
           <div class="password-field">
             <input type="password" id="register-confirm" name="confirm" autocomplete="new-password" minlength="8" maxlength="128" required>
-            <button type="button" id="toggle-register-confirm" data-password-toggle data-password-label="powtórzone hasło" aria-controls="register-confirm" aria-label="Pokaż powtórzone hasło" aria-pressed="false">Pokaż</button>
+            <button type="button" id="toggle-register-confirm" data-password-toggle data-password-label="powtórzone hasło" aria-controls="register-confirm" aria-label="Pokaż powtórzone hasło" aria-pressed="false" data-i18n-label="resident.show_repeated_password"><span data-i18n="resident.show">Pokaż</span></button>
           </div>
           <p id="register-error" class="login-error" role="alert" hidden></p>
-          <button type="submit" class="primary login-submit" id="register-submit">Utwórz konto <span aria-hidden="true">→</span></button>
-          <p class="auth-hint">Nowe konto umożliwia zgłaszanie problemów jako mieszkaniec.</p>
+          <button type="submit" class="primary login-submit" id="register-submit"><span data-i18n="resident.create_account">Utwórz konto</span> <span aria-hidden="true">→</span></button>
+          <p class="auth-hint"><span data-i18n="resident.a_new_account_lets_you_submit_reports_as_a_resident">Nowe konto umożliwia zgłaszanie problemów jako mieszkaniec.</span></p>
         </form>
-        <p class="auth-switch"><span id="auth-switch-description">Nie masz jeszcze konta?</span> <button type="button" class="link" id="auth-switch" aria-controls="login-form register-form">Utwórz konto</button></p>
-        <p class="signin-note">Dostęp dla mieszkańców i administratorów.</p>
+        <button type="button" class="link" id="recovery-open" data-i18n="recovery.title"></button>
+        <button type="button" class="ghost" id="google-signin" data-i18n="google.continue" disabled>Continue with Google</button><p id="google-feedback" role="status" aria-live="polite"></p>
+<p class="auth-switch"><span id="auth-switch-description"><span data-i18n="resident.new_to_cityreport">Nie masz jeszcze konta?</span></span> <button type="button" class="link" id="auth-switch" aria-controls="login-form register-form"><span data-i18n="resident.create_account">Utwórz konto</span></button></p>
+        <p class="signin-note"><span data-i18n="resident.access_for_residents_and_administrators">Dostęp dla mieszkańców i administratorów.</span></p>
     </section>
-    <p class="signin-footer">Twoje miasto. Wspólna sprawa.</p>
-  </main><script src="/login.js?v=2"></script>
-</body></html>
+    <p class="signin-footer"><span data-i18n="resident.your_city_our_shared_responsibility">Twoje miasto. Wspólna sprawa.</span></p>
+  </main><script src="/localization.js?v=46"></script><script src="/google-auth.js?v=3"></script><script src="/login.js?v=35"></script>
+<script src="/recovery.js?v=1"></script></body></html>

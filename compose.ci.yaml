@@ -1,5 +1,9 @@
 # CI uses its own project and volume. A random loopback port avoids local conflicts.
 services:
+  backend:
+    environment:
+      CITYREPORT_MAIL_TRANSPORT: disabled
+      CITYREPORT_ATTACHMENT_MIN_FREE_BYTES: "16777216"
   frontend:
     ports: !override
       - "127.0.0.1::80"
