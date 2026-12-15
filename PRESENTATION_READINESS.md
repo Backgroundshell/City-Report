@@ -21,4 +21,4 @@ The local three-container application is healthy. Existing users (5), reports (2
 - SHA images, hosted CI/security scan, target-host rollback and coordinated restore require release-specific evidence. Local Compose validation does not establish these results.
 - Confirm real mailbox receipt; exercise Android Chrome/iOS Safari camera and screen-reader behavior on actual devices.
 
-Automated suite results are recorded after completion in the GitHub issue update and final report. Private logs are in `.private/readiness-*.log` and are excluded from Git.
+Automated validation: 277 Python tests in 358 seconds, OK with 29 skips; 45 complete browser tests in 321 seconds, OK; one additional submission-error browser regression, OK. Focused mail (8), verification (5), and report-notification (5) suites also passed. Skipped platform/provider-dependent checks are not claimed verified. Private logs are in `.private/readiness-*.log` and are excluded from Git.
