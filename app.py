@@ -33,6 +33,7 @@ import attachment_store
 import attachment_api
 import mail_delivery
 import preferences
+import credentials
 import verification
 
 ThreadingHTTPServer = security.BoundedHTTPServer
@@ -858,6 +859,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
+                    'SECURITY' if path=='/api/account/password' else
                     'VERIFY' if path in ('/api/ai/check','/api/verification/request','/api/verification/confirm') else
                     'AI' if path in ('/api/ai/chat','/api/ai/describe') else 'WRITE')
             client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
@@ -933,6 +935,11 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            if path=='/api/account/password':
+                with closing(db()) as connection,connection:
+                    token=credentials.change(connection,user,data,self.session_token(),verify=verify_password,
+                        hash_password=hash_password,valid=valid_registration_password,session_seconds=SESSION_SECONDS,language=self.request_locale(user))
+                return self.send_json({'ok':True},cookie=self.session_cookie(token,SESSION_SECONDS))
             if path=='/api/preferences/theme':
                 with closing(db()) as connection,connection:result=preferences.set_theme(connection,user,data)
                 return self.send_json(result)
@@ -1117,7 +1124,7 @@ class Handler(BaseHTTPRequestHandler):
                                          context={'category_id': cur.lastrowid})
                     return self.send_json({'ok':True})
         except security.RateLimited as error: return self.rate_limited(error)
-        except (city.CityError, priorities.PriorityError, database.HistoryError, attachment_store.StorageError) as error: return self.send_json({"error":str(error)},error.status)
+        except (city.CityError, priorities.PriorityError, database.HistoryError, attachment_store.StorageError,credentials.CredentialError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
         except OverflowError as error: return self.send_json({'error':str(error)},413)
         except (ValueError, UnicodeError) as error: return self.send_json({"error":str(error)},400)

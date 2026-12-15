@@ -128,6 +128,7 @@ AUDIT_EVENTS = {
     'system.fixtures_created': ('SYSTEM', 'database', 'Dodano zgłoszenia testowe AI'),
     'system.reports_deleted': ('DELETE', 'report', 'Usunięto zgłoszenia'),
     'account.registered': ('CREATE', 'user', 'Utworzono konto mieszkańca'),
+    'account.password_changed':('UPDATE','user','Zmieniono hasło konta'),
     'account.language_changed': ('UPDATE', 'user', 'Zmieniono język konta'),
     'report.created': ('CREATE', 'report', 'Utworzono zgłoszenie'),
     'report.status_changed': ('UPDATE', 'report', 'Zmieniono status zgłoszenia'),

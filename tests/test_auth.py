@@ -2043,3 +2043,29 @@ class AppearancePreferenceTests(unittest.TestCase):
         self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'dark','user_id':1},resident)[0],400)
         self.assertEqual(self.request('POST','/api/preferences/theme',{'theme':'invalid'},resident)[0],400)
         self.assertEqual(self.request('GET','/api/preferences')[0],401)
+
+
+class PasswordChangeTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_proof_validation_and_atomic_session_rotation(self):
+        first=self.login('jan@cityreport.local','CityReport123!');second=self.login('jan@cityreport.local','CityReport123!')
+        for data in ({'current_password':'wrong','new_password':'ChangedPassword123!'}, {'current_password':'CityReport123!','new_password':'weak'}, {'current_password':'CityReport123!','new_password':'ChangedPassword123!','user_id':1}):
+            self.assertIn(self.request('POST','/api/account/password',data,first)[0],(400,401))
+            self.assertEqual(self.request('GET','/api/session',cookie=second)[0],200)
+        status,headers,body=self.request('POST','/api/account/password',{'current_password':'CityReport123!','new_password':'ChangedPassword123!'},first)
+        self.assertEqual(status,200,body);rotated=headers['Set-Cookie'].split(';',1)[0]
+        for cookie in (first,second):self.assertEqual(self.request('GET','/api/session',cookie=cookie)[0],401)
+        self.assertEqual(self.request('GET','/api/session',cookie=rotated)[0],200)
+        self.assertEqual(self.request('POST','/api/login',{'email':'jan@cityreport.local','password':'CityReport123!'})[0],401)
+        self.assertEqual(self.request('POST','/api/login',{'email':'jan@cityreport.local','password':'ChangedPassword123!'})[0],200)
+    def test_concurrent_old_session_cannot_change_twice(self):
+        from concurrent.futures import ThreadPoolExecutor
+        cookie=self.login('jan@cityreport.local','CityReport123!')
+        def change(number):return self.request('POST','/api/account/password',{'current_password':'CityReport123!','new_password':'ChangedPassword'+str(number)+'!'},cookie)[0]
+        with ThreadPoolExecutor(max_workers=2) as executor:results=list(executor.map(change,(1,2)))
+        self.assertEqual(results.count(200),1)
+        self.assertEqual(results.count(401),1)
+        self.assertEqual(app.rows('SELECT COUNT(*) count FROM sessions WHERE user_id=2')[0]['count'],1)

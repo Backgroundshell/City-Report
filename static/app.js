@@ -52,7 +52,7 @@ const auditLabels = {
     'report.priority_changed':'admin.report_priority_changed', 'category.created':'admin.category_added',
     'city.case_created':'admin.city_case_created_demo', 'city.message_created':'admin.city_case_message_saved_demo',
     'city.case_updated':'admin.city_case_updated_demo', 'ai.chat_completed':'admin.assistant_request_completed',
-    'account.language_changed':'admin.account_language_changed', 'report.message_created':'admin.audit_message_created',
+    'account.password_changed':'password.audit', 'account.language_changed':'admin.account_language_changed', 'report.message_created':'admin.audit_message_created',
     'ai.photo_described':'admin.photo_description_suggested',
 };
 function renderAudit() {

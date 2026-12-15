@@ -687,5 +687,18 @@
   "theme.dark": "Ciemny",
   "theme.system": "Zgodnie z systemem",
   "theme.saved": "Zapisano wygląd.",
-  "theme.error": "Nie udało się zapisać wyglądu. Spróbuj ponownie."
+  "theme.error": "Nie udało się zapisać wyglądu. Spróbuj ponownie.",
+  "password.title": "Zmień hasło",
+  "password.current_password": "Obecne hasło",
+  "password.new_password": "Nowe hasło",
+  "password.confirm_password": "Powtórz nowe hasło",
+  "password.save": "Zapisz hasło",
+  "password.policy": "Użyj 8-128 znaków, dużej i małej litery, cyfry oraz znaku interpunkcyjnego lub symbolu.",
+  "password.invalid": "Sprawdź pola i wymagania dotyczące hasła.",
+  "password.different": "Wybierz inne hasło niż obecne.",
+  "password.proof_failed": "Nie udało się potwierdzić bieżącego uwierzytelnienia.",
+  "password.mismatch": "Nowe hasła nie są zgodne.",
+  "password.success": "Zmieniono hasło. Pozostałe sesje zostały wylogowane.",
+  "password.error": "Nie udało się zmienić hasła. Spróbuj ponownie.",
+  "password.audit": "Zmieniono hasło"
 }

@@ -687,5 +687,18 @@
   "theme.dark": "Dark",
   "theme.system": "Follow system",
   "theme.saved": "Appearance saved.",
-  "theme.error": "Could not save appearance. Try again."
+  "theme.error": "Could not save appearance. Try again.",
+  "password.title": "Change password",
+  "password.current_password": "Current password",
+  "password.new_password": "New password",
+  "password.confirm_password": "Confirm new password",
+  "password.save": "Save password",
+  "password.policy": "Use 8-128 characters with uppercase, lowercase, a number and punctuation or a symbol.",
+  "password.invalid": "Check the password fields and password policy.",
+  "password.different": "Choose a password different from your current password.",
+  "password.proof_failed": "Current authentication could not be confirmed.",
+  "password.mismatch": "The new passwords do not match.",
+  "password.success": "Password changed. Other sessions were signed out.",
+  "password.error": "Could not change the password. Try again.",
+  "password.audit": "Password changed"
 }

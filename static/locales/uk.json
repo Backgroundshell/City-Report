@@ -687,5 +687,18 @@
   "theme.dark": "Темний",
   "theme.system": "Як у системі",
   "theme.saved": "Вигляд збережено.",
-  "theme.error": "Не вдалося зберегти вигляд. Спробуйте ще раз."
+  "theme.error": "Не вдалося зберегти вигляд. Спробуйте ще раз.",
+  "password.title": "Змінити пароль",
+  "password.current_password": "Поточний пароль",
+  "password.new_password": "Новий пароль",
+  "password.confirm_password": "Повторіть новий пароль",
+  "password.save": "Зберегти пароль",
+  "password.policy": "8-128 символів: велика й мала літера, цифра та знак пунктуації або символ.",
+  "password.invalid": "Перевірте поля та вимоги до пароля.",
+  "password.different": "Оберіть інший пароль.",
+  "password.proof_failed": "Не вдалося підтвердити поточну автентифікацію.",
+  "password.mismatch": "Нові паролі не збігаються.",
+  "password.success": "Пароль змінено. Інші сеанси завершено.",
+  "password.error": "Не вдалося змінити пароль. Спробуйте ще раз.",
+  "password.audit": "Пароль змінено"
 }
