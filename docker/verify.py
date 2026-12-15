@@ -225,7 +225,9 @@ def verify_migrations():
             with closing(connect()) as connection:
                 after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
-                assert set(after)==set(before)|{'report_events'}, 'Unexpected table inventory after feature migration'
+                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity'}, 'Unexpected table inventory after feature migration'
+                assert connection.execute('SELECT COUNT(*) FROM attachments').fetchone()[0]==0
+                assert connection.execute('SELECT COUNT(*) FROM attachment_capacity').fetchone()[0]==1
                 assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'
                 assert all(row['locale']=='pl' and row['locale_explicit']==0
                            for row in connection.execute('SELECT locale,locale_explicit FROM users'))
@@ -509,6 +511,32 @@ def verify_audit_identity():
                     try:database.migration_status(connection,app.migration_registry()[:4])
                     except database.MigrationError:pass
                     else:raise AssertionError('An older writer bypassed rejection-policy preflight')
+                import attachment_store
+                import tempfile
+                from pathlib import Path
+                with tempfile.TemporaryDirectory() as directory:
+                    clock=[100]
+                    store=attachment_store.Store(Path(directory)/'objects',app_quota=100,user_quota=100,
+                        max_file=100,min_free=0,free_space=lambda:10000,ttl=10,clock=lambda:clock[0])
+                    actor={'id':2,'role':'Mieszkaniec'}
+                    blob=b'private synthetic evidence'
+                    staged=store.stage(connect,actor,1,io.BytesIO(blob),len(blob),'fixture.txt','text/plain',validator=lambda *args:None)
+                    message=request('POST',message_path,{'body':'Synthetic evidence message','request_id':str(uuid.uuid4())},resident)
+                    assert message[0]==201
+                    with closing(connect()) as connection,connection:
+                        store.link(connection,[staged['id']],actor,1,message[2]['id'])
+                    def reserve(actor_id):
+                        try:
+                            with closing(connect()) as connection,connection:
+                                return store.reserve(connection,{'id':actor_id,'role':'Administrator' if actor_id==1 else 'Mieszkaniec'},1,70,'quota.txt','text/plain')
+                        except attachment_store.StorageError as error:return error.status
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        reserved=list(pool.map(reserve,(1,2)))
+                    assert sum(isinstance(value,str) for value in reserved)==1 and 507 in reserved
+                    clock[0]=111
+                    assert store.cleanup(connect)==1
+                    assert store.metadata(connect,staged['id'])['status']=='linked'
+                    with store.open(staged['id']) as source:assert source.read()==blob
                 with closing(connect()) as connection:
                     try:
                         database.migration_status(connection,app.migration_registry()[:2])
@@ -532,6 +560,7 @@ def verify_audit_identity():
         print('PASS PostgreSQL generated status codes, owned cross-session languages, localized labels, content preservation and atomic preference rollback')
         print('PASS PostgreSQL owned resident list, activity sorting, private search, preview authorization and image-free payloads')
         print('PASS PostgreSQL rejection reasons, concurrent status versions, private history, city-policy guard and atomic rollback')
+        print('PASS PostgreSQL private blob staging, atomic ownership links, cross-user quota races, expiry and linked-file preservation')
     finally:
         with closing(database.Connection(os.environ['DATABASE_URL'])) as connection, connection:
             connection.execute('DROP SCHEMA '+schema+' CASCADE')

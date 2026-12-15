@@ -29,6 +29,7 @@ import security
 import database
 import localization
 import reports as resident_reports
+import attachment_store
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -410,13 +411,28 @@ def migration_registry():
                            dependencies=(database.initialize_report_history,)),
         database.Migration(4, "localization-foundation", localization.migrate, 3,
                            dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)),
-        database.Migration(5, "report-status-policy", database.migrate_status_policy, 5))
+        database.Migration(5, "report-status-policy", database.migrate_status_policy, 5),
+        database.Migration(6, "private-attachments", attachment_store.migrate, 6))
 
 
 def init_db():
     localization.validate_catalogs()
     with closing(db()) as connection:
         return database.migrate(connection, migration_registry(), initialize=_initialize_data)
+
+
+def attachment_storage():
+    root=Path(os.getenv('CITYREPORT_ATTACHMENTS_DIR',DB_PATH.parent/'.private/attachments'))
+    absolute=Path(os.path.abspath(root));source=ROOT.resolve()
+    if absolute==source or source in absolute.parents and absolute.relative_to(source).parts[0]!='.private':
+        raise attachment_store.StorageError('Attachment storage must be outside public/source directories.',503)
+    def setting(name,default):
+        value=int(os.getenv('CITYREPORT_ATTACHMENT_'+name,str(default)))
+        if value<=0:raise ValueError('Attachment settings must be positive integers.')
+        return value
+    return attachment_store.Store(root,user_quota=setting('USER_QUOTA_BYTES',256*1024**2),
+        app_quota=setting('APP_QUOTA_BYTES',4*1024**3),min_free=setting('MIN_FREE_BYTES',10*1024**3),
+        ttl=setting('STAGING_TTL',3600),max_file=setting('MAX_BYTES',100_000_000))
 
 
 def rows(query, args=()):

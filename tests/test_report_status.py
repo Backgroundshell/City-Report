@@ -110,7 +110,7 @@ class ReportStatusTests(unittest.TestCase):
             with patch.object(app,'migration_registry',return_value=plan[:4]):app.init_db()
             before=self.snapshot()
             checksums=app.rows('SELECT version,checksum FROM schema_migrations ORDER BY version')
-            self.assertEqual(app.init_db()['applied'],[5])
+            self.assertEqual(app.init_db()['applied'],[migration.version for migration in plan if migration.version>4])
             after=self.snapshot()
             for name in before:
                 self.assertEqual([{key:row[key] for key in before[name][0]} for row in after[name]] if before[name] else after[name],before[name])

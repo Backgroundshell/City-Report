@@ -101,11 +101,15 @@ class DeploymentScriptTests(unittest.TestCase):
             if args[0] == 'inspect':
                 print('false' if mode == 'stopped' else 'true')
             if 'ps' in args and '--quiet' in args and mode != 'missing':
-                print('synthetic-database')
+                print('synthetic-'+args[-1])
             if 'pg_dump' in args:
                 if mode == 'backup-failed': sys.exit(1)
                 if mode != 'empty-backup': print('synthetic-dump')
             if 'pg_restore' in args and mode == 'invalid-backup': sys.exit(1)
+            if 'preflight' in args and mode == 'backup-full-disk': sys.exit(1)
+            if 'manifest' in args and mode != 'empty-file-manifest': print('{"version":1,"metadata":[],"files":[]}')
+            if '-cf' in args and mode != 'empty-file-archive': print('synthetic-file-archive')
+            if 'verify-archive' in args and mode == 'invalid-file-archive': sys.exit(1)
             if 'up' in args and mode == 'unhealthy': sys.exit(1)
         '''))
         mock.chmod(0o755)
@@ -138,12 +142,27 @@ class DeploymentScriptTests(unittest.TestCase):
     def test_unreadable_backup_blocks_replacement(self):
         self.assert_stopped_before_up('invalid-backup')
 
+    def test_attachment_failures_preserve_release_and_restart_previous_backend(self):
+        for mode in ('backup-full-disk','empty-file-manifest','empty-file-archive','invalid-file-archive'):
+            with self.subTest(mode=mode):
+                self.log.unlink(missing_ok=True)
+                result,calls=self.run_script(mode)
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse(any('up' in call for call in calls))
+                self.assertTrue(any(call==['start','synthetic-backend'] for call in calls))
+                self.assertEqual((self.root/'.deployed-image-tag').read_text(),'sha-'+'a'*40+'\n')
+
     def test_valid_backup_precedes_up_and_records_healthy_tag(self):
         result, calls = self.run_script('success')
         self.assertEqual(result.returncode,0,result.stderr)
         operations = ['pg_dump' if 'pg_dump' in call else 'pg_restore' if 'pg_restore' in call
                       else 'up' for call in calls if any(value in call for value in ('pg_dump','pg_restore','up'))]
         self.assertEqual(operations,['pg_dump','pg_restore','up'])
+        stopped=next(index for index,call in enumerate(calls) if 'stop' in call)
+        dumped=next(index for index,call in enumerate(calls) if 'pg_dump' in call)
+        verified=next(index for index,call in enumerate(calls) if 'verify-archive' in call)
+        started=next(index for index,call in enumerate(calls) if 'up' in call)
+        self.assertLess(stopped,dumped);self.assertLess(dumped,verified);self.assertLess(verified,started)
         backup = next((self.root/'backups').glob('*.dump'))
         self.assertEqual(stat.S_IMODE(backup.stat().st_mode),0o600)
         self.assertEqual((self.root/'.deployed-image-tag').read_text(),'sha-'+'b'*40+'\n')

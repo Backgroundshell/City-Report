@@ -13,6 +13,8 @@
 !/tests/test_resident_reports.py
 !/tests/test_report_status.py
 !/tests/test_conversation_controls.py
+!/tests/test_attachment_storage.py
+.private/
 !/tests/browser_checks.py
 __pycache__/
 *.pyc

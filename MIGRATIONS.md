@@ -1,5 +1,10 @@
 # Migration and restore contract
 
+Migration 6 adds private attachment ownership/quota metadata and requires reader
+6. Blob files live in a separate persistent volume. From this release onward,
+database-only backups cannot represent a complete application restore; preserve
+the matching attachment manifest and file archive described in [ATTACHMENTS.md](ATTACHMENTS.md).
+
 Migration 5 adds `reports.status_version` without rewriting report/history/photo
 data. It requires schema reader 5: older applications do not enforce rejection
 reasons or optimistic status versions and must not run as writers after this

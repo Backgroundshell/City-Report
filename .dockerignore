@@ -35,4 +35,6 @@
 **/*.sql.zip
 **/.git
 **/.git/**
+**/.private
+**/.private/**
 **/[Cc][Oo][Dd][Ee][Xx].[Mm][Dd]

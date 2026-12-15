@@ -30,13 +30,29 @@ compose=(docker compose --project-name cityreport-production
 "${compose[@]}" config --quiet
 "${compose[@]}" pull
 
-# Back up an existing database before restarting the application.
+# Stop writers before taking a coordinated database/files backup.
+restart_backend=''
+replacement_started=0
+restore_previous_backend() {
+  if [[ -n "$restart_backend" && "$replacement_started" == 0 ]]; then
+    if ! docker start "$restart_backend" >/dev/null; then
+      echo "The previous backend could not restart after backup failure. Operator recovery is required." >&2
+    fi
+  fi
+}
+trap restore_previous_backend EXIT
 database_id="$("${compose[@]}" ps --all --quiet database)"
 if [[ -n "$database_id" ]]; then
   if [[ "$(docker inspect --format '{{.State.Running}}' "$database_id")" != true ]]; then
     echo "The existing database is stopped. Start it and make a verified backup before deploying." >&2
     exit 1
   fi
+  backend_id="$("${compose[@]}" ps --all --quiet backend)"
+  if [[ -n "$backend_id" && "$(docker inspect --format '{{.State.Running}}' "$backend_id")" == true ]]; then
+    restart_backend="$backend_id"
+    "${compose[@]}" stop --timeout 30 backend
+  fi
+  "${compose[@]}" run --rm --no-deps -T --entrypoint python backend -B attachment_store.py preflight --offline >/dev/null
   umask 077
   mkdir -p "$root/backups"
   backup="$root/backups/postgres-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM.dump"
@@ -48,12 +64,24 @@ if [[ -n "$database_id" ]]; then
     echo "Database backup validation failed. Deployment was stopped before replacing containers." >&2
     exit 1
   fi
+  manifest="${backup%.dump}.attachments.json"
+  files="${backup%.dump}.attachments.tar"
+  "${compose[@]}" run --rm --no-deps -T --entrypoint python backend -B attachment_store.py manifest --offline > "$manifest"
+  "${compose[@]}" run --rm --no-deps -T --entrypoint tar backend -C /var/lib/cityreport/attachments -cf - . > "$files"
+  if [[ ! -s "$manifest" || ! -s "$files" ]] || ! "${compose[@]}" run --rm --no-deps -T --user 0:0 \
+      --volume "$manifest:/backup/manifest.json:ro" --entrypoint python backend -B attachment_store.py \
+      verify-archive --offline --manifest /backup/manifest.json < "$files"; then
+    echo "Attachment backup validation failed. Deployment was stopped before replacing containers." >&2
+    exit 1
+  fi
 elif [[ -f "$root/.deployed-image-tag" || "${CITYREPORT_REQUIRE_EXISTING:-0}" == 1 ]]; then
   echo "A previous release is recorded but its database container is missing. Verify the existing volume and make a backup before deploying." >&2
   exit 1
 fi
 
+replacement_started=1
 "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180
+trap - EXIT
 umask 077
 printf '%s\n' "$tag" > "$root/.deployed-image-tag"
 echo "Deployment is healthy."
