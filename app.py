@@ -34,6 +34,7 @@ import attachment_api
 import mail_delivery
 import preferences
 import credentials
+import google_auth
 import verification
 
 ThreadingHTTPServer = security.BoundedHTTPServer
@@ -426,7 +427,8 @@ def migration_registry():
         database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8),
         database.Migration(9, "verified-email-accounts", verification.migrate, 9),
         database.Migration(10, "account-appearance", preferences.migrate_theme, 9),
-        database.Migration(11, "report-email-preferences", preferences.migrate_report_emails, 11))
+        database.Migration(11, "report-email-preferences", preferences.migrate_report_emails, 11),
+        database.Migration(12, "google-identity-linking", google_auth.migrate, 12))
 
 
 def init_db():
@@ -643,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
-        self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
+        self.send_header('Referrer-Policy', 'no-referrer' if urlparse(self.path).path=='/api/auth/google/callback' else 'strict-origin-when-cross-origin')
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; media-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
         super().end_headers()
 
@@ -710,6 +712,7 @@ class Handler(BaseHTTPRequestHandler):
                               cookie=self.session_cookie(token, SESSION_SECONDS))
     def do_GET(self):
         path=urlparse(self.path).path
+        if path=='/api/auth/google/callback':return self.google_callback()
         if path=='/api/ready':
             try:
                 with closing(db()) as connection:
@@ -729,6 +732,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.rate_limited(error)
         if path.startswith("/api/") or path in ("/", "/index.html", "/login", "/login.html"):
             user = self.current_user()
+            if path=='/api/auth/google/status':
+                linked=bool(user and rows("SELECT 1 FROM external_identities WHERE provider='google' AND user_id=?",(user['id'],)))
+                return self.send_json({'available':google_auth.available(),'linked':linked})
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
@@ -850,6 +856,32 @@ class Handler(BaseHTTPRequestHandler):
         if match:return attachment_api.download(self,match[1],head=True)
         return self.send_json({'error':'Not found.'},404)
 
+    def oauth_cookie(self,token,max_age=300):
+        secure='; Secure' if os.getenv('CITYREPORT_SECURE_COOKIES')=='1' or os.getenv('CITYREPORT_GOOGLE_REDIRECT_URI','').startswith('https:') else ''
+        return f'cityreport_oauth={token}; HttpOnly; SameSite=Lax; Path=/api/auth/google; Max-Age={max_age}{secure}'
+    def google_callback(self):
+        target='/login?google=failed';cookies=[self.oauth_cookie('',0)]
+        try:
+            self.consume_limit('OAUTH','client:'+security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For')))
+            if len(self.path)>8192:raise google_auth.OAuthError()
+            query=parse_qs(urlparse(self.path).query,keep_blank_values=True)
+            if any(len(values)!=1 for values in query.values()):raise google_auth.OAuthError()
+            browser=SimpleCookie();browser.load(self.headers.get('Cookie',''))
+            binding=browser['cityreport_oauth'].value if 'cityreport_oauth' in browser else ''
+            with closing(db()) as connection,connection:
+                pending=google_auth.consume(connection,query.get('state',[''])[0],binding)
+            if 'error' in query:raise google_auth.OAuthError()
+            with security.expensive_operation(db,'google',maximum=2):claims=google_auth.exchange(query.get('code',[''])[0],pending)
+            with closing(db()) as connection,connection:token=google_auth.finish(connection,claims,pending,session_seconds=SESSION_SECONDS)
+            cookies.append(self.session_cookie(token,SESSION_SECONDS));target='/#/settings' if pending.get('user_id') else '/'
+        except google_auth.OAuthError as error:
+            code=str(error).removeprefix('google.')
+            if code in ('failed','unavailable','proof','link_required'):target='/login?google='+code
+        except Exception:
+            pass  # Never include authorization codes, tokens or provider exceptions in logs/UI.
+        self.send_response(303);self.send_header('Location',target);self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0')
+        for cookie in cookies:self.send_header('Set-Cookie',cookie)
+        self.end_headers()
     def do_POST(self):
         path=urlparse(self.path).path
         upload_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/attachments',path)
@@ -865,7 +897,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
-                    'SECURITY' if path=='/api/account/password' else
+                    'OAUTH' if path=='/api/auth/google/start' else
+                    'SECURITY' if path in ('/api/account/password','/api/auth/google/unlink') else
                     'VERIFY' if path in ('/api/ai/check','/api/verification/request','/api/verification/confirm') else
                     'AI' if path in ('/api/ai/chat','/api/ai/describe') else 'WRITE')
             client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
@@ -874,6 +907,12 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
             if policy in ('LOGIN','REGISTER','VERIFY') and isinstance(data.get('email'),str):
                 self.consume_limit(policy,'account:'+data['email'][:254].strip().casefold())
+            if path=='/api/auth/google/start':
+                user=self.current_user()
+                if user:self.consume_limit(policy,'user:'+str(user['id']))
+                with closing(db()) as connection,connection:
+                    location,binding=google_auth.start(connection,user,data,self.session_token(),verify=verify_password,language=self.request_locale(user))
+                return self.send_json({'authorization_url':location},cookie=self.oauth_cookie(binding))
             if path in ('/api/verification/request','/api/verification/confirm'):
                 email=data.get('email','')
                 if not isinstance(email,str) or len(email)>254:
@@ -941,6 +980,10 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            if path=='/api/auth/google/unlink':
+                with closing(db()) as connection,connection:
+                    token=google_auth.unlink(connection,user,data,self.session_token(),verify=verify_password,session_seconds=SESSION_SECONDS)
+                return self.send_json({'ok':True},cookie=self.session_cookie(token,SESSION_SECONDS))
             if path=='/api/account/password':
                 with closing(db()) as connection,connection:
                     token=credentials.change(connection,user,data,self.session_token(),verify=verify_password,
@@ -1133,7 +1176,7 @@ class Handler(BaseHTTPRequestHandler):
                                          context={'category_id': cur.lastrowid})
                     return self.send_json({'ok':True})
         except security.RateLimited as error: return self.rate_limited(error)
-        except (city.CityError, priorities.PriorityError, database.HistoryError, attachment_store.StorageError,credentials.CredentialError) as error: return self.send_json({"error":str(error)},error.status)
+        except (city.CityError, priorities.PriorityError, database.HistoryError, attachment_store.StorageError,credentials.CredentialError,google_auth.OAuthError) as error: return self.send_json({"error":str(error)},error.status)
         except RuntimeError as error: return self.send_json({"error":str(error)},503)
         except OverflowError as error: return self.send_json({'error':str(error)},413)
         except (ValueError, UnicodeError) as error: return self.send_json({"error":str(error)},400)

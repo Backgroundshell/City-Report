@@ -17,7 +17,7 @@ class RateLimited(Exception):
 
 
 POLICIES = {'LOGIN': (30, 60), 'REGISTER': (10, 60), 'AI': (40, 60),
-            'UPLOAD': (20, 60), 'WRITE': (120, 60), 'READ': (300, 60), 'VERIFY': (10, 60),'SECURITY':(5,60)}
+            'UPLOAD': (20, 60), 'WRITE': (120, 60), 'READ': (300, 60), 'VERIFY': (10, 60),'SECURITY':(5,60),'OAUTH':(10,60)}
 
 
 def initialize(connection):

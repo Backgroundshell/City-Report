@@ -724,5 +724,17 @@
   "settings.external_password": "To konto korzysta z logowania zewnętrznego i nie ma lokalnego hasła.",
   "settings.loading": "Wczytywanie ustawień konta...",
   "settings.error": "Nie udało się wczytać ustawień konta. Spróbuj ponownie.",
-  "settings.reload": "Wczytaj konto ponownie"
+  "settings.reload": "Wczytaj konto ponownie",
+  "google.continue": "Kontynuuj z Google",
+  "google.account": "Logowanie Google",
+  "google.failed": "Nie udało się zalogować przez Google. Spróbuj ponownie lub użyj hasła.",
+  "google.unavailable": "Logowanie Google nie jest skonfigurowane. Możesz użyć e-maila i hasła.",
+  "google.proof": "Potwierdź obecne lokalne hasło przed połączeniem lub odłączeniem.",
+  "google.link_required": "Jeśli masz konto CityReport, zaloguj się hasłem i połącz Google w ustawieniach konta.",
+  "google.linked": "Konto Google jest połączone.",
+  "google.not_linked": "Konto Google nie jest połączone.",
+  "google.link": "Połącz konto Google",
+  "google.unlink": "Odłącz konto Google",
+  "google.unlinked": "Odłączono konto Google.",
+  "google.last_method": "Zachowaj logowanie Google: konto nie ma lokalnego hasła i nie może usunąć jedynej metody logowania."
 }

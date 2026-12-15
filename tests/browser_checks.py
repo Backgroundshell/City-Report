@@ -1462,6 +1462,22 @@ class InterfaceChecks(unittest.TestCase):
         page.go_back();expect(page.locator('body')).to_have_attribute('data-view','settings')
         panel.locator('#settings-logout').click();expect(page.locator('#login-form')).to_be_visible()
 
+    def test_mocked_google_login_callback_uses_browser_binding(self):
+        from cryptography.fernet import Fernet
+        from urllib.parse import parse_qs
+        config={'CITYREPORT_GOOGLE_CLIENT_ID':'fixture.apps.googleusercontent.com','CITYREPORT_GOOGLE_CLIENT_SECRET':'synthetic-only','CITYREPORT_GOOGLE_REDIRECT_URI':self.base+'/api/auth/google/callback','CITYREPORT_OAUTH_KEY':Fernet.generate_key().decode()}
+        claims={'sub':'browser-google-subject','email':'browser-google@example.invalid','email_verified':True,'name':'Browser Google Resident'}
+        with patch.dict(os.environ,config),patch.object(app.google_auth,'exchange',return_value=claims):
+            page=self.open_page(width=390)
+            def consent(route):
+                state=parse_qs(urlsplit(route.request.url).query)['state'][0]
+                route.fulfill(status=302,headers={'Location':self.base+'/api/auth/google/callback?state='+state+'&code=synthetic-code'})
+            page.route('https://accounts.google.com/o/oauth2/v2/auth?*',consent)
+            expect(page.locator('#google-signin')).to_be_enabled();page.locator('#google-signin').click()
+            expect(page.locator('body')).to_have_attribute('data-view','home')
+            expect(page.locator('#profile-name')).to_have_text('Browser Google Resident')
+            self.assertTrue(page.request.get(self.base+'/api/session').json()['user']['email_verified'])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

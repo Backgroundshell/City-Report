@@ -18,6 +18,7 @@
             if(activeUser!==user.id){
                 root.querySelector('#settings-password').replaceChildren(CityReportCredentials.form());
                 root.querySelector('#settings-notifications').replaceChildren(CityReportEmailPreferences.form());
+                root.querySelector('#settings-google').replaceChildren(CityReportGoogle.form(account));
                 activeUser=user.id;
             }
             root.querySelector('#settings-password').hidden=!account.password_available;

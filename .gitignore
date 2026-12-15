@@ -16,6 +16,7 @@
 !/tests/test_attachment_storage.py
 !/tests/test_mail_delivery.py
 !/tests/test_verification.py
+!/tests/test_google_auth.py
 !/tests/test_report_notifications.py
 !/tests/test_attachment_api.py
 !/tests/test_read_receipts.py

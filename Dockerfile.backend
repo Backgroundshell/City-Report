@@ -11,6 +11,7 @@ COPY report_notifications.py ./
 COPY release_ops.py ./
 COPY preferences.py ./
 COPY credentials.py ./
+COPY google_auth.py ./
 COPY static/locales/ ./locales/
 RUN mkdir -p /var/lib/cityreport/attachments/objects /var/lib/cityreport/attachments/staging \
     && chown -R 10001:10001 /var/lib/cityreport/attachments \

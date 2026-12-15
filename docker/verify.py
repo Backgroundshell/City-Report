@@ -240,7 +240,7 @@ def verify_migrations():
             with closing(connect()) as connection:
                 after = snapshot(connection,original_columns)
                 assert len(after.pop('schema_migrations')) == len(plan)
-                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts','mail_state','mail_outbox','email_verifications'}, 'Unexpected table inventory after feature migration'
+                assert set(after)==set(before)|{'report_events','attachments','attachment_capacity','report_read_receipts','mail_state','mail_outbox','email_verifications','external_identities','oauth_states'}, 'Unexpected table inventory after feature migration'
                 assert connection.execute('SELECT COUNT(*) FROM attachments').fetchone()[0]==0
                 assert connection.execute('SELECT COUNT(*) FROM attachment_capacity').fetchone()[0]==1
                 assert {name:after[name] for name in before} == before, 'Legacy rows changed during the PostgreSQL upgrade'

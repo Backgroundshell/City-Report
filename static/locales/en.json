@@ -724,5 +724,17 @@
   "settings.external_password": "This account uses external sign-in and has no local password.",
   "settings.loading": "Loading account settings...",
   "settings.error": "Could not load account settings. Try again.",
-  "settings.reload": "Reload account"
+  "settings.reload": "Reload account",
+  "google.continue": "Continue with Google",
+  "google.account": "Google sign-in",
+  "google.failed": "Google sign-in could not be completed. Try again or use your password.",
+  "google.unavailable": "Google sign-in is not configured. You can use email and password.",
+  "google.proof": "Confirm your current local password before linking or unlinking.",
+  "google.link_required": "If you already have a CityReport account, sign in with your password and link Google in account settings.",
+  "google.linked": "Google account linked.",
+  "google.not_linked": "Google account is not linked.",
+  "google.link": "Link Google account",
+  "google.unlink": "Unlink Google account",
+  "google.unlinked": "Google account unlinked.",
+  "google.last_method": "Keep Google sign-in: this account has no local password and cannot remove its only sign-in method."
 }
