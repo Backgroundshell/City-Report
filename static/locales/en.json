@@ -70,5 +70,11 @@
   "attachments.cancelled": "Upload cancelled. Retry when ready.",
   "attachments.quota": "Storage quota is full. Remove unused files or retry later.",
   "attachments.large": "Unsupported file or size limit exceeded.",
-  "attachments.download": "Download"
+  "attachments.download": "Download",
+  "unread.count": {
+    "one": "{count} unread message",
+    "few": "{count} unread messages",
+    "many": "{count} unread messages",
+    "other": "{count} unread messages"
+  }
 }

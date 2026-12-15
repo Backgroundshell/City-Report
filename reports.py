@@ -43,7 +43,9 @@ def list_reports(connection, user, query, language='pl'):
         items.sort(key=lambda item:item['created_at'] if order=='created' else item['latest_activity'],reverse=True)
     total = len(items)
     items = items[(page-1)*size:page*size]
+    unread=database.unread_messages(connection,user,[item['id'] for item in items])
     for item in items:
+        item.update(unread.get(item['id'],{'unread_count':0,'unread_attachments':False}))
         item['thumbnail_url'] = '/api/reports/'+str(item['id'])+'/thumbnail' if item.pop('has_photo') else None
         item['status_label'] = localization.status_label(item['status'],language)
         item['category_label'] = localization.category_label({'name':item['category_name'],'translation_key':item['category_key']},language)

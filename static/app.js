@@ -364,10 +364,10 @@ function renderRoute() {
     if (!residentRoute) window.ResidentReports?.cancel();
     const cityRoute = /^\/city(?:\/([1-9]\d{0,18}))?$/.exec(route);
     if (!cityRoute) cancelCityView();
-    const match = /^\/reports\/([1-9]\d{0,18})$/.exec(route);
+    const match = /^\/reports\/([1-9]\d{0,18})(?:\/(history))?$/.exec(route);
     if (match) {
         detailRequest = new AbortController();
-        showReport(match[1], detailRequest.signal);
+        showReport(match[1], detailRequest.signal,!!match[2]);
         return;
     }
     const admin = state.user.role === 'Administrator';
@@ -387,7 +387,7 @@ function renderRoute() {
     if (previousSection === 'city') renderCityView(cityRoute[1] || null);
     document.title = viewNames[previousSection] + ' — CityReport';
 }
-async function showReport(id, signal) {
+async function showReport(id, signal, focusHistory=false) {
     view('detail');
     window.scrollTo(0, 0);
     const label = 'Zgłoszenie #' + id;
@@ -465,7 +465,7 @@ async function showReport(id, signal) {
             image.hidden = false;
             photoMessage.hidden = true;
         }
-        openReportHistory(id, signal);
+        openReportHistory(id, signal, focusHistory);
         window.ReportConversation.open(report,state.user,signal,load);
         feedback.textContent = '';
         body.hidden = false;
@@ -474,11 +474,12 @@ async function showReport(id, signal) {
     }
 }
 window.addEventListener('hashchange', renderRoute);
-function openReportHistory(id, signal) {
+function openReportHistory(id, signal, focusHistory=false) {
     const list = $('#report-history-list');
     const feedback = $('#report-history-feedback');
     const more = $('#report-history-more');
     list.replaceChildren();
+    const receipts=ReportReadReceipts.observe(id,signal,state.user);
     more.hidden = true;
     let cursor = null, loading = false;
     const statusLabels = Object.fromEntries(['new','in_progress','resolved','rejected'].map(code=>[code,I18n.t('status.'+code)]));
@@ -530,11 +531,13 @@ function openReportHistory(id, signal) {
                 }
                 AttachmentControls.render(item,event.attachments,signal);
                 list.append(item);
+                receipts.add(item,event);
             }
             cursor = result.next_cursor;
             more.hidden = cursor === null;
             more.textContent = 'Wczytaj kolejne wpisy';
             feedback.textContent = list.children.length ? '' : 'Brak wpisów w historii zgłoszenia.';
+            if(focusHistory){list.parentElement.scrollIntoView({block:'start'});focusHistory=false;}
         } catch (error) {
             if (!signal.aborted) {
                 feedback.textContent = error instanceof TypeError ? 'Nie można połączyć się z aplikacją. Spróbuj ponownie.' : error.message;

@@ -1,5 +1,16 @@
 # CityReport
 
+Resident report cards show persisted unread administrator-message counts and an
+attachment indicator. Their history links open the conversation directly.
+Only administrator messages actually intersecting the visible viewport after
+successful loading are acknowledged; list loads, hidden tabs, failed requests
+and aborted navigation do not acknowledge unseen messages. Receipts store exact
+displayed IDs, so concurrent new replies and later pages remain unread. Self
+replies do not increment counts. `POST /api/reports/{id}/read` accepts up to 100
+distinct `event_ids` and always uses the authenticated owner. Refreshing another
+device loads the same persisted state. Migration 7 adds indexed receipts without
+changing report/message content; older reader 6 remains compatible.
+
 Administrator responses and resident replies share a multiple-file picker with
 size/count checks, filenames, progress, cancel, remove and retry controls.
 Sending stages files sequentially before the atomic message request. Failed

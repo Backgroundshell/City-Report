@@ -41,7 +41,11 @@
                 const activity=document.createElement('time');activity.dateTime=report.latest_activity;
                 activity.textContent='Ostatnia aktywność: '+CityReportI18n.date(report.latest_activity,{dateStyle:'short',timeStyle:'short'});
                 const unread=document.createElement('span');unread.className='report-unread';unread.dataset.reportId=report.id;unread.hidden=true;
-                const history=document.createElement('a');history.className='report-history-link';history.href='#/reports/'+report.id;history.textContent='Historia zgłoszenia';
+                unread.hidden=!report.unread_count;
+                unread.textContent='✉ '+CityReportI18n.t('unread.count',{},report.unread_count||0)+(report.unread_attachments?' · 📎':'');
+                item.classList.toggle('has-unread',!!report.unread_count);
+                if(report.unread_count)item.querySelector('.report-card-link').href='#/reports/'+report.id+'/history';
+                const history=document.createElement('a');history.className='report-history-link';history.href='#/reports/'+report.id+'/history';history.textContent='Historia zgłoszenia';
                 item.append(activity,unread,history);results.append(item);
             }
             for(const [label,page,disabled] of [['Poprzednia',data.page-1,data.page===1],['Następna',data.page+1,!data.has_more]]) {

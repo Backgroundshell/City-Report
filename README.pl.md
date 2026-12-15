@@ -1,5 +1,16 @@
 # CityReport
 
+Karty zgłoszeń mieszkańca pokazują trwałą liczbę nieprzeczytanych wiadomości
+administratora i wskaźnik załączników. Link historii otwiera od razu rozmowę.
+Potwierdzane są tylko wiadomości administratora faktycznie widoczne w obszarze
+ekranu po poprawnym odczycie; lista, ukryta karta, błędy i przerwana nawigacja nie
+potwierdzają niewidzianych wpisów. Zapisywane są dokładne numery wyświetlonych
+wiadomości, więc nowe równoczesne odpowiedzi i kolejne strony pozostają nieprzeczytane.
+Własne odpowiedzi nie zwiększają licznika. `POST /api/reports/{id}/read` przyjmuje
+do 100 różnych `event_ids` i korzysta wyłącznie z zalogowanego właściciela.
+Odświeżenie drugiego urządzenia pobiera ten sam zapisany stan. Migracja 7 dodaje
+indeksowane potwierdzenia bez zmiany treści; czytnik schematu 6 pozostaje zgodny.
+
 Odpowiedzi administratora i mieszkańca mają wspólny wybór wielu plików z kontrolą
 rozmiaru/liczby, nazwami, postępem, anulowaniem, usuwaniem i ponawianiem.
 Wysłanie najpierw przesyła pliki kolejno, potem zapisuje wiadomość atomowo.

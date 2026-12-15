@@ -413,7 +413,8 @@ def migration_registry():
         database.Migration(4, "localization-foundation", localization.migrate, 3,
                            dependencies=(localization.fill_domain_codes, localization._status_expression, localization._category_colors)),
         database.Migration(5, "report-status-policy", database.migrate_status_policy, 5),
-        database.Migration(6, "private-attachments", attachment_store.migrate, 6))
+        database.Migration(6, "private-attachments", attachment_store.migrate, 6),
+        database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6))
 
 
 def init_db():
@@ -868,6 +869,11 @@ class Handler(BaseHTTPRequestHandler):
             user=self.current_user()
             if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
             self.consume_limit(policy,'user:'+str(user['id']))
+            read_match=re.fullmatch(r'/api/reports/([0-9]{1,19})/read',path)
+            if read_match:
+                with closing(db()) as connection,connection:
+                    result=database.acknowledge_messages(connection,int(read_match[1]),user,data.get('event_ids'))
+                return self.send_json(result)
             cancel_match=re.fullmatch(r'/api/attachments/([0-9a-f]{32})/cancel',path)
             if cancel_match:return attachment_api.cancel(self,cancel_match[1])
             if path == '/api/preferences/language':

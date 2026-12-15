@@ -290,6 +290,45 @@ def authorized_report(connection, report_id, user, *, lock=False):
     return report
 
 
+def migrate_read_receipts(connection):
+    connection.execute('''CREATE TABLE IF NOT EXISTS report_read_receipts(
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        event_id INTEGER NOT NULL REFERENCES report_events(id) ON DELETE CASCADE,
+        viewed_at TEXT NOT NULL,PRIMARY KEY(user_id,event_id))''')
+    connection.execute('CREATE INDEX IF NOT EXISTS read_receipt_event ON report_read_receipts(event_id)')
+    connection.execute('CREATE INDEX IF NOT EXISTS report_admin_messages ON report_events(report_id,actor_role,event_type,id)')
+
+
+def unread_messages(connection,user,report_ids=None):
+    if user['role']!='Mieszkaniec':return {}
+    args=[user['id'],user['id']];clause=''
+    if report_ids is not None:
+        if not report_ids:return {}
+        clause=' AND r.id IN ('+','.join('?' for _ in report_ids)+')';args+=list(report_ids)
+    return {row['report_id']:{'unread_count':row['unread_count'],'unread_attachments':bool(row['attachment_count'])}
+        for row in connection.execute('''SELECT e.report_id,COUNT(*) unread_count,
+            SUM(CASE WHEN EXISTS(SELECT 1 FROM attachments a WHERE a.message_id=e.id AND a.status='linked')
+                THEN 1 ELSE 0 END) attachment_count
+            FROM report_events e JOIN reports r ON r.id=e.report_id
+            LEFT JOIN report_read_receipts seen ON seen.event_id=e.id AND seen.user_id=?
+            WHERE r.user_id=? AND e.actor_role='administrator' AND e.event_type='message'
+                AND seen.event_id IS NULL'''+clause+' GROUP BY e.report_id',tuple(args))}
+
+
+def acknowledge_messages(connection,report_id,user,event_ids):
+    if user['role']!='Mieszkaniec':raise HistoryError('Only residents acknowledge received messages.',403)
+    authorized_report(connection,report_id,user)
+    if not isinstance(event_ids,list) or not 1<=len(event_ids)<=100 or any(type(value) is not int or not 1<=value<=2**63-1 for value in event_ids) or len(set(event_ids))!=len(event_ids):
+        raise HistoryError('Choose up to 100 distinct displayed message IDs.')
+    placeholders=','.join('?' for _ in event_ids)
+    actual=[row['id'] for row in connection.execute("SELECT id FROM report_events WHERE report_id=? AND actor_role='administrator' AND event_type='message' AND id IN ("+placeholders+')',tuple([report_id]+event_ids))]
+    if set(actual)!=set(event_ids):raise HistoryError('Message not found.',404)
+    timestamp=datetime.now(timezone.utc).isoformat(timespec='seconds')
+    connection.executemany('INSERT INTO report_read_receipts(user_id,event_id,viewed_at) VALUES(?,?,?) ON CONFLICT(user_id,event_id) DO NOTHING',
+                           [(user['id'],event_id,timestamp) for event_id in actual])
+    return {'ok':True,'acknowledged':actual}
+
+
 def report_history(connection, report_id, user, *, after=None, limit=50):
     authorized_report(connection,report_id,user)
     if type(limit) is not int or not 1<=limit<=100:

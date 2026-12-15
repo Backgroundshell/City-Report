@@ -70,5 +70,11 @@
   "attachments.cancelled": "Przesyłanie anulowane. Możesz je ponowić.",
   "attachments.quota": "Brak miejsca w limicie. Usuń zbędne pliki lub spróbuj później.",
   "attachments.large": "Nieobsługiwany plik lub przekroczony limit rozmiaru.",
-  "attachments.download": "Pobierz"
+  "attachments.download": "Pobierz",
+  "unread.count": {
+    "one": "{count} nowa wiadomość",
+    "few": "{count} nowe wiadomości",
+    "many": "{count} nowych wiadomości",
+    "other": "{count} nowych wiadomości"
+  }
 }
