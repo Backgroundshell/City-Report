@@ -712,5 +712,17 @@
   "notifications.reload": "Wczytaj preferencje ponownie",
   "notifications.loading": "Zapisywanie lub wczytywanie preferencji...",
   "notifications.saved": "Zapisano preferencje poczty.",
-  "notifications.error": "Nie udało się zapisać lub wczytać preferencji. Spróbuj ponownie."
+  "notifications.error": "Nie udało się zapisać lub wczytać preferencji. Spróbuj ponownie.",
+  "settings.title": "Ustawienia konta",
+  "settings.description": "Zarządzaj kontem, bezpieczeństwem i preferencjami.",
+  "settings.account": "Konto",
+  "settings.name": "Nazwa",
+  "settings.verification": "Potwierdzenie poczty",
+  "settings.verified": "Potwierdzony",
+  "settings.unverified": "Niepotwierdzony",
+  "settings.display": "Język i wygląd",
+  "settings.external_password": "To konto korzysta z logowania zewnętrznego i nie ma lokalnego hasła.",
+  "settings.loading": "Wczytywanie ustawień konta...",
+  "settings.error": "Nie udało się wczytać ustawień konta. Spróbuj ponownie.",
+  "settings.reload": "Wczytaj konto ponownie"
 }

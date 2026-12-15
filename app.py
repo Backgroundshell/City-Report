@@ -732,6 +732,11 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/session": return self.send_json({"user":user},200 if user else 401)
             if path.startswith("/api/"):
                 if not user: return self.send_json({"error":"Zaloguj się, aby kontynuować"},401)
+                if path=='/api/account':
+                    with closing(db()) as connection:
+                        account=connection.execute('SELECT name,email,role,email_verified,password_hash FROM users WHERE id=?',(user['id'],)).fetchone()
+                    return self.send_json({key:account[key] for key in ('name','email','role')}|
+                        {'email_verified':bool(account['email_verified']),'password_available':bool(account['password_hash'])})
                 if path=='/api/preferences':
                     with closing(db()) as connection:return self.send_json(preferences.read(connection,user))
                 if path == "/api/ai/status":

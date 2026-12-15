@@ -2085,3 +2085,18 @@ class NotificationPreferenceTests(unittest.TestCase):
         self.assertTrue(self.request('GET','/api/preferences',cookie=admin)[2]['report_emails']['response'])
         for data in ({'response':0},{'security':False},{'user_id':1},{}, {'response':'false'}):
             self.assertEqual(self.request('POST','/api/preferences/report-emails',data,resident)[0],400)
+
+
+class AccountSettingsTests(unittest.TestCase):
+    setUp=AuditIdentityTests.setUp
+    close_server=AuditIdentityTests.close_server
+    login=AuditIdentityTests.login
+    request=AuditIdentityTests.request
+    def test_account_projection_is_owned_and_has_no_credential_material(self):
+        cookie=self.login('jan@cityreport.local','CityReport123!')
+        result=self.request('GET','/api/account?user_id=1',cookie=cookie)
+        self.assertEqual(result[0],200)
+        self.assertEqual(result[2]['email'],'jan@cityreport.local')
+        self.assertTrue(result[2]['email_verified']);self.assertTrue(result[2]['password_available'])
+        self.assertEqual(set(result[2]),{'name','email','role','email_verified','password_available'})
+        self.assertEqual(self.request('GET','/api/account')[0],401)

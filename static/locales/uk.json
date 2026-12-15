@@ -712,5 +712,17 @@
   "notifications.reload": "Перезавантажити налаштування",
   "notifications.loading": "Збереження або завантаження...",
   "notifications.saved": "Налаштування збережено.",
-  "notifications.error": "Не вдалося зберегти або завантажити налаштування."
+  "notifications.error": "Не вдалося зберегти або завантажити налаштування.",
+  "settings.title": "Налаштування облікового запису",
+  "settings.description": "Керуйте обліковим записом, безпекою та налаштуваннями.",
+  "settings.account": "Обліковий запис",
+  "settings.name": "Ім’я",
+  "settings.verification": "Підтвердження пошти",
+  "settings.verified": "Підтверджено",
+  "settings.unverified": "Не підтверджено",
+  "settings.display": "Мова та вигляд",
+  "settings.external_password": "Цей обліковий запис використовує зовнішній вхід і не має локального пароля.",
+  "settings.loading": "Завантаження налаштувань...",
+  "settings.error": "Не вдалося завантажити налаштування.",
+  "settings.reload": "Перезавантажити обліковий запис"
 }

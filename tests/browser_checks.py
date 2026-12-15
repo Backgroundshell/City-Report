@@ -1446,6 +1446,22 @@ class InterfaceChecks(unittest.TestCase):
         expect(card.locator('.chat-map-located .map-report-list a')).to_have_count(2)
         expect(card.locator('.chat-map-located .map-report-list a').first).to_be_visible()
 
+    def test_account_settings_direct_link_preferences_and_history(self):
+        page=self.login(role='resident',width=390,route='#/settings')
+        expect(page.locator('body')).to_have_attribute('data-view','settings')
+        panel=page.locator('#view-settings');expect(panel.locator('#settings-email')).to_have_text('jan@cityreport.local')
+        panel.locator('[data-theme-select]').select_option('dark')
+        expect(page.locator('html')).to_have_attribute('data-theme','dark')
+        panel.locator('[data-language-select]').select_option('en')
+        expect(page.locator('html')).to_have_attribute('lang','en')
+        checkbox=panel.locator('[name=response]');expect(checkbox).to_be_enabled();checkbox.uncheck()
+        panel.locator('.email-preferences-form [type=submit]').click()
+        expect(panel.locator('.email-preferences-form [role=status]')).to_have_text('Email preferences saved.')
+        page.reload();expect(panel.locator('#settings-email')).to_have_text('jan@cityreport.local');expect(checkbox).not_to_be_checked()
+        page.evaluate("location.hash='/my-reports?status=new'");expect(page.locator('body')).to_have_attribute('data-view','resident-reports')
+        page.go_back();expect(page.locator('body')).to_have_attribute('data-view','settings')
+        panel.locator('#settings-logout').click();expect(page.locator('#login-form')).to_be_visible()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

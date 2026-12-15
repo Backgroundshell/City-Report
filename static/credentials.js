@@ -30,9 +30,5 @@
         const close=document.createElement('button');close.type='button';close.dataset.i18n='resident.close';close.textContent=CityReportI18n.t('resident.close');close.onclick=()=>dialog.close();
         dialog.append(heading,form(),close);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();dialog.querySelector('input').focus();
     }
-    CityReportI18n.ready.then(()=>{
-        const parent=document.querySelector('.page-language-control');if(!parent)return;
-        const button=document.createElement('button');button.type='button';button.className='ghost';button.dataset.i18n='password.title';button.textContent=t('title');button.onclick=open;parent.append(button);
-    });
     window.CityReportCredentials={form};
 })();

@@ -251,10 +251,12 @@ function createPriorityEditor(report) {
 }
 function card(r){const priority=reportPriority(r.priority);return `<article class="report-card"><div class="card-top"><span class="category-dot" style="background:${safeColor(r.category_color)}"></span><small>${esc(categoryText(r))}</small><span class="${statusBadgeClass(r.status)}">${esc(statusText(r))}</span></div><h3><a class="report-link report-card-link" href="#/reports/${r.id}">${esc(r.title||I18n.t('resident.report_number',{id:r.id}))}</a></h3><p>${esc(r.description)}</p><footer><span>⌖ ${esc(r.address)}</span>${state.user.role==='Administrator'?`<span class="priority-badge priority-${priority}">${esc(reportPriorityLabel(priority))}</span>`:''}<span>#${r.id}</span></footer></article>`}
 const viewRoutes = {
+    settings:'/settings',
     home:'/home', 'resident-reports':'/my-reports', admin:'/admin', 'admin-reports':'/admin/reports',
     'admin-map':'/admin/map', 'admin-audit':'/admin/audit', city:'/city', ai:'/ai',
 };
 const viewNames = new Proxy({}, {get:(_,name)=>({
+    settings:I18n.t('settings.title'),
     home:I18n.t('resident.dashboard'), 'resident-reports':I18n.t('resident.my_reports'), admin:I18n.t('resident.dashboard'), 'admin-reports':I18n.t("admin.reports"),
     'admin-map':I18n.t("admin.city_map"), 'admin-audit':I18n.t("admin.activity_log"),
     ai:I18n.t("admin.ai_assistant"), city:I18n.t("admin.contact_city_services"), detail:I18n.t("resident.report"),
@@ -381,12 +383,13 @@ function renderRoute() {
     const admin = state.user.role === 'Administrator';
     previousSection = admin
         ? cityRoute ? 'city' : Object.keys(viewRoutes).find(name => name !== 'home' && viewRoutes[name] === route) || 'admin'
-        : residentRoute ? 'resident-reports' : 'home';
+        : route==='/settings' ? 'settings' : residentRoute ? 'resident-reports' : 'home';
     if ((!cityRoute || !admin) && !residentRoute) {
         const canonical = viewRoutes[previousSection];
         if (route !== canonical) history.replaceState(null, '', '#' + canonical);
     }
     view(previousSection);
+    if(previousSection==='settings')window.CityReportSettings?.render(state.user);
     if (residentRoute) {
         previousResidentRoute=location.hash;
         window.ResidentReports?.render();

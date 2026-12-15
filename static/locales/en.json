@@ -712,5 +712,17 @@
   "notifications.reload": "Reload preferences",
   "notifications.loading": "Saving or loading preferences...",
   "notifications.saved": "Email preferences saved.",
-  "notifications.error": "Could not save or load preferences. Try again."
+  "notifications.error": "Could not save or load preferences. Try again.",
+  "settings.title": "Account settings",
+  "settings.description": "Manage your account, security and preferences.",
+  "settings.account": "Account",
+  "settings.name": "Name",
+  "settings.verification": "Email verification",
+  "settings.verified": "Verified",
+  "settings.unverified": "Not verified",
+  "settings.display": "Language and appearance",
+  "settings.external_password": "This account uses external sign-in and has no local password.",
+  "settings.loading": "Loading account settings...",
+  "settings.error": "Could not load account settings. Try again.",
+  "settings.reload": "Reload account"
 }

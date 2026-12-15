@@ -4,6 +4,7 @@
     const search = document.querySelector('#workspace-search');
     const results = document.querySelector('#workspace-search-results');
     const descriptions = {
+        settings:'settings.description',
         admin: 'resident.everything_happening_in_your_city_in_one_place',
         'admin-reports': 'admin.browse_reports_filter_cases_and_update_statuses_and_priorities',
         'admin-map': 'admin.view_report_locations_and_problems_across_the_city',

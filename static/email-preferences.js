@@ -36,6 +36,5 @@
         const title=document.createElement('h2');title.id='notifications-dialog-title';title.dataset.i18n='notifications.title';title.textContent=t('title');dialog.setAttribute('aria-labelledby',title.id);
         const close=document.createElement('button');close.type='button';close.dataset.i18n='resident.close';close.textContent=CityReportI18n.t('resident.close');close.onclick=()=>dialog.close();dialog.append(title,form(),close);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();close.focus();
     }
-    CityReportI18n.ready.then(()=>{const parent=document.querySelector('.page-language-control');if(!parent)return;const button=document.createElement('button');button.type='button';button.className='ghost';button.dataset.i18n='notifications.title';button.textContent=t('title');button.onclick=open;parent.append(button);});
     window.CityReportEmailPreferences={form};
 })();
