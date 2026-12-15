@@ -1,0 +1,18 @@
+[Unit]
+Description=Recover an interrupted CityReport release
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Replace this path with the existing server root; install only after owner review.
+Environment=CITYREPORT_DEPLOY_ROOT=/home/ubuntu/cityreport
+ExecStart=/bin/bash /home/ubuntu/cityreport/deploy/recover.sh
+User=root
+UMask=0077
+TimeoutStartSec=420
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

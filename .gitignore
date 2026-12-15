@@ -58,5 +58,8 @@ backups/
 .deployed-image-tag
 .deployed-*
 .deploy-audit.log
+.deploy-audit.log.previous
+.deploy-state*
 .deploy.lock
 .releases/
+.release-manifests/

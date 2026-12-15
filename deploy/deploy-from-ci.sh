@@ -41,7 +41,7 @@ options=(-i "$temporary/key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes
   -o ConnectTimeout=15 -o ConnectionAttempts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 target="$AWS_USER@$AWS_HOST"
 release="$AWS_DEPLOY_PATH/.releases/sha-$RELEASE_SHA"
-tar -czf "$temporary/release.tar.gz" -C "$root" compose.production.yaml deploy/deploy.sh
+tar -czf "$temporary/release.tar.gz" -C "$root" compose.production.yaml deploy/deploy.sh deploy/state.py deploy/recover.sh
 # The server's existing secret file is checked before any directory is created.
 ssh "${options[@]}" "$target" \
   "set -eu; test -d '$AWS_DEPLOY_PATH'; test -f '$AWS_DEPLOY_PATH/.env.production'; umask 077; mkdir -p '$release'; tar -xzf - -C '$release'" \

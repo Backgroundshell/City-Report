@@ -87,10 +87,14 @@ class DeploymentScriptTests(unittest.TestCase):
         (self.root/'deploy').mkdir()
         self.script = self.root/'deploy/deploy.sh'
         self.script.write_bytes((Path(__file__).resolve().parents[1]/'deploy/deploy.sh').read_bytes())
+        for name in ('state.py','recover.sh'):
+            (self.root/'deploy'/name).write_bytes((Path(__file__).resolve().parents[1]/'deploy'/name).read_bytes())
         (self.root/'.env.production').write_text('Synthetic environment fixture\n')
         (self.root/'.deployed-image-tag').write_text('sha-'+'a'*40+'\n')
         (self.root/'compose.production.yaml').write_text('services: {}\n')
         (self.root/'.deployed-compose.yaml').write_text('services: {}\n')
+        (self.root/'.release-manifests').mkdir()
+        (self.root/'.release-manifests'/('sha-'+'a'*40+'.yaml')).write_text('services: {}\n')
         self.log = self.root/'calls.jsonl'
         mock = self.root/'docker'
         mock.write_text(textwrap.dedent('''\
@@ -174,6 +178,7 @@ class DeploymentScriptTests(unittest.TestCase):
         for mode in ('backup-full-disk','empty-file-manifest','empty-file-archive','invalid-file-archive'):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
+                (self.root/'.deploy-state.json').unlink(missing_ok=True)
                 result,calls=self.run_script(mode)
                 self.assertNotEqual(result.returncode,0)
                 self.assertFalse(any('up' in call for call in calls))
@@ -209,10 +214,11 @@ class DeploymentScriptTests(unittest.TestCase):
         self.assertFalse((self.root/'.deployed-image-tag').exists())
 
     def test_versioned_source_keeps_backups_and_marker_in_existing_project(self):
-        bundle = self.root/'.releases/tested'
+        bundle = self.root/'.releases'/('sha-'+'b'*40)
         (bundle/'deploy').mkdir(parents=True)
         source = bundle/'deploy/deploy.sh'
         source.write_bytes(self.script.read_bytes())
+        (bundle/'deploy/state.py').write_bytes((self.root/'deploy/state.py').read_bytes())
         (bundle/'compose.production.yaml').write_text('services: {}\n')
         self.script = source
         with patch.dict(os.environ, {'CITYREPORT_DEPLOY_ROOT':str(self.root)}):
@@ -340,7 +346,7 @@ class AutomaticDeploymentTests(unittest.TestCase):
             upload = 'tar -xzf' in args[-1]
             if upload:
                 with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()),mode='r:gz') as archive:
-                    assert set(archive.getnames()) == {'compose.production.yaml','deploy/deploy.sh'}
+                    assert set(archive.getnames()) == {'compose.production.yaml','deploy/deploy.sh','deploy/state.py','deploy/recover.sh'}
             with open(os.environ['MOCK_LOG'],'a') as log:
                 log.write(json.dumps(args)+'\\n')
             mode = os.environ.get('MOCK_MODE','success')
@@ -438,3 +444,35 @@ class PublicReadinessTests(unittest.TestCase):
         client.open.side_effect=lambda *a,**k:Response(b'ok')
         self.assertFalse(release_ops.check_public('https://example.invalid',opener=client,attempts=2,pause=lambda _:None))
         self.assertEqual(client.open.call_count,5)
+
+
+class DeploymentLedgerTests(unittest.TestCase):
+    def setUp(self):
+        spec=importlib.util.spec_from_file_location('release_state',Path(__file__).resolve().parents[1]/'deploy/state.py')
+        self.state=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.state)
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);self.root=Path(folder.name)
+        (self.root/'deploy').mkdir()
+        for name in ('deploy.sh','state.py'):(self.root/'deploy'/name).write_text('# synthetic')
+    def command(self,*args):
+        return self.state.main(['--root',str(self.root),*args])
+    def begin(self,sha='b',retry=False):
+        return self.command('begin','--sha','sha-'+sha*40,'--previous','sha-'+'a'*40,'--bundle',str(self.root),*(['--retry'] if retry else []))
+    def test_quarantine_explicit_retry_and_new_release(self):
+        self.assertEqual(self.begin(),0);self.assertEqual(self.command('finish','failed'),0)
+        self.assertEqual(self.begin(),2)
+        self.assertEqual(self.begin(retry=True),0);self.assertEqual(self.command('finish','succeeded'),0)
+        self.assertEqual(self.begin('c'),0)
+    def test_interruption_preserves_stage_and_blocks_overlapping_deployments(self):
+        for stage in ('selected','pulled','backing-up','backed-up','replacing','public-health'):
+            (self.root/'.deploy-state.json').unlink(missing_ok=True)
+            self.assertEqual(self.begin(),0);self.assertEqual(self.command('stage',stage),0)
+            self.assertEqual(self.state.load(self.root)['stage'],stage)
+            self.assertEqual(self.begin('c'),2)
+            self.assertEqual(self.command('finish','interrupted-recovered'),0)
+            self.assertIn('sha-'+'b'*40,self.state.load(self.root)['failed'])
+    def test_atomic_write_failure_preserves_previous_state(self):
+        self.assertEqual(self.begin(),0);before=(self.root/'.deploy-state.json').read_bytes()
+        with patch.object(self.state.os,'replace',side_effect=OSError('synthetic disk failure')):
+            self.assertEqual(self.command('stage','replacing'),2)
+        self.assertEqual((self.root/'.deploy-state.json').read_bytes(),before)
+        self.assertEqual(list(self.root.glob('.deploy-state-*')),[])
