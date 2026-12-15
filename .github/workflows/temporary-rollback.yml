@@ -1,4 +1,4 @@
-name: CityReport temporary Lightsail rollback
+name: CityReport Lightsail rollback verification
 on:
   push:
     branches: [ops/cityreport-rollback-a0f4d50]
@@ -16,7 +16,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Deploy exact revision via pinned Lightsail SSH
+      - name: Verify exact deployment and HTTPS sign-in
         shell: bash
         env:
           AWS_HOST: ${{ vars.AWS_HOST }}
@@ -39,10 +39,5 @@ jobs:
           ssh_cmd=(ssh -i "$temp/key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$temp/known_hosts"
             -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$AWS_USER@$AWS_HOST")
-          revision=a0f4d508e941c6dbac9843341b11c3225f152797
-          git archive "$revision" Dockerfile.backend Dockerfile.frontend compose.production.yaml requirements.txt app.py database.py chat_ui.py city.py locations.py priorities.py validation.py dev.py chat_report_fixtures.py docker/nginx.conf static > "$temp/source.tar"
-          git show HEAD:deploy/temporary-rollback.sh > "$temp/rollback.sh"
-          git show HEAD:deploy/state.py > "$temp/state.py"
-          tar -cf "$temp/payload.tar" -C "$temp" source.tar rollback.sh state.py
-          "${ssh_cmd[@]}" 'set -eu; umask 077; d=$(mktemp -d); trap '\''rm -rf -- "$d"'\'' EXIT; tar -xf - -C "$d"; sudo -n bash "$d/rollback.sh" "$d"' < "$temp/payload.tar"
+          "${ssh_cmd[@]}" 'sudo -n bash -s' < deploy/temporary-rollback.sh
 
