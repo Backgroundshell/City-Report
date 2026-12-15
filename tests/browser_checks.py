@@ -1165,6 +1165,15 @@ class InterfaceChecks(unittest.TestCase):
                 self.assertEqual(login_requests, [])
                 self.assertEqual(page.request.get(self.base+'/api/session').status,401)
                 self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),width)
+                from cryptography.fernet import Fernet
+                with patch.dict(os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+                    with closing(app.db()) as connection,connection:
+                        app.verification.issue(connection,'browser-'+str(width)+'@example.com',generator=lambda:'000042')
+                    panel=page.locator('#verification-form')
+                    expect(panel).to_be_visible()
+                    panel.locator('[name=code]').fill('000042')
+                    panel.locator('[type=submit]').click()
+                    expect(page.locator('#verification-feedback')).to_have_text(page.evaluate("CityReportI18n.t('verification.success')"))
                 page.locator('#password').fill('BrowserResident123!')
                 page.locator('#login-submit').click()
                 expect(page.locator('body')).to_have_attribute('data-view','home')

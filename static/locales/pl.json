@@ -363,7 +363,7 @@
   "resident.hide_prefix": "Ukryj ",
   "resident.show_prefix": "Pokaż ",
   "resident.password_noun": "hasło",
-  "resident.registration_confirmation": "Jeśli rejestracja była możliwa, konto zostało utworzone. Możesz się zalogować. Jeśli masz już konto, użyj dotychczasowego hasła.",
+  "resident.registration_confirmation": "Jeśli rejestracja była możliwa, konto zostało utworzone. Przed zalogowaniem potwierdź e-mail sześciocyfrowym kodem. Jeśli masz już konto, użyj dotychczasowego hasła.",
   "resident.nearest_address_value": "Najbliższy adres – {address}",
   "resident.selected_address_value": "Zaznaczono na mapie – {address}",
   "admin.reports": "Zgłoszenia",
@@ -672,5 +672,14 @@
   "admin.case_subject_prefill": "Zgłoszenie #{id}: {title}",
   "admin.map_intro": "Poniżej znajdziesz mapę i listę wybranych zgłoszeń.",
   "admin.map_empty_intro": "Brak zgłoszeń do pokazania na mapie.",
-  "admin.ai_language_instruction": "Odpowiadaj po polsku. Zachowuj cytowane fragmenty opisów w oryginalnym języku."
+  "admin.ai_language_instruction": "Odpowiadaj po polsku. Zachowuj cytowane fragmenty opisów w oryginalnym języku.",
+  "verification.invalid": "Kod jest niepoprawny, wygasł lub wykorzystano limit prób.",
+  "verification.sent": "Jeśli konto wymaga potwierdzenia, wysłano kod. Poczekaj co najmniej minutę przed ponowieniem.",
+  "verification.success": "Adres e-mail potwierdzony. Możesz się zalogować.",
+  "verification.required": "Potwierdź adres e-mail przed zalogowaniem.",
+  "verification.title": "Potwierdź adres e-mail",
+  "verification.code": "Sześciocyfrowy kod",
+  "verification.confirm": "Potwierdź",
+  "verification.resend": "Wyślij kod ponownie",
+  "verification.unavailable": "Poczta nie jest skonfigurowana. Skontaktuj się z administratorem."
 }

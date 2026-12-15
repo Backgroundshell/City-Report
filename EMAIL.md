@@ -72,3 +72,20 @@ for offline work. Tests inject in-memory transports and mock SMTP/TLS failures,
 covering encryption, rollback, concurrent workers, deduplication, expiry,
 retry limits, restart leases and header validation. Migration 8 requires reader 8
 and preserves existing accounts, sessions, reports and conversations.
+
+## Registration verification
+
+Migration 9 preserves existing accounts as verified. New registrations require
+a six-digit cryptographically random code before password login. Codes expire
+after 10 minutes, allow five guesses, and can be replaced after 60 seconds.
+Only an HMAC digest is stored with the account; the delivery payload is encrypted
+in the outbox. Replacement, successful use and expiry clear pending secrets.
+Verification never creates a session. Requests use neutral account responses and
+IP/account limits; an operator-wide configuration warning does not reveal accounts.
+
+Set `CITYREPORT_VERIFY_TTL`, `CITYREPORT_VERIFY_ATTEMPTS` and
+`CITYREPORT_VERIFY_COOLDOWN` only when changing these defaults intentionally.
+Keep `CITYREPORT_MAIL_KEY` stable: rotating it invalidates pending codes and mail.
+Configure the SMTP sender before enabling public registration; without it new
+accounts remain unverified and the interface explains that delivery is unavailable.
+Security messages are independent of report notification preferences.

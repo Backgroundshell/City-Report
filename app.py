@@ -32,6 +32,7 @@ import reports as resident_reports
 import attachment_store
 import attachment_api
 import mail_delivery
+import verification
 
 ThreadingHTTPServer = security.BoundedHTTPServer
 
@@ -420,7 +421,8 @@ def migration_registry():
         database.Migration(5, "report-status-policy", database.migrate_status_policy, 5),
         database.Migration(6, "private-attachments", attachment_store.migrate, 6),
         database.Migration(7, "report-read-receipts", database.migrate_read_receipts, 6),
-        database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8))
+        database.Migration(8, "encrypted-mail-outbox", mail_delivery.migrate, 8),
+        database.Migration(9, "verified-email-accounts", verification.migrate, 9))
 
 
 def init_db():
@@ -843,14 +845,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({'error':'Żądanie musi pochodzić z tej samej witryny.'}, 403)
         try:
             policy=('LOGIN' if path=='/api/login' else 'REGISTER' if path=='/api/register' else
-                    'VERIFY' if path=='/api/ai/check' else
+                    'VERIFY' if path in ('/api/ai/check','/api/verification/request','/api/verification/confirm') else
                     'AI' if path in ('/api/ai/chat','/api/ai/describe') else 'WRITE')
             client=security.client_address(self.client_address[0],self.headers.get('X-Forwarded-For'))
             self.consume_limit(policy,'client:'+client)
             data=self.read_json()
             if not isinstance(data,dict): return self.send_json({"error":"Nieprawidłowe dane"},400)
-            if policy in ('LOGIN','REGISTER') and isinstance(data.get('email'),str):
+            if policy in ('LOGIN','REGISTER','VERIFY') and isinstance(data.get('email'),str):
                 self.consume_limit(policy,'account:'+data['email'][:254].strip().casefold())
+            if path in ('/api/verification/request','/api/verification/confirm'):
+                email=data.get('email','')
+                if not isinstance(email,str) or len(email)>254:
+                    return self.send_json({'error':localization.translate('verification.invalid',self.request_locale())},400)
+                if path.endswith('/request'):
+                    if verification.delivery_ready():
+                        with closing(db()) as connection,connection:
+                            verification.issue(connection,email,self.request_locale())
+                    return self.send_json({'message':localization.translate('verification.sent',self.request_locale()),
+                        'delivery_available':verification.delivery_ready(),'retry_after':verification.config('COOLDOWN',60,3600)},202)
+                with closing(db()) as connection,connection:
+                    valid=verification.consume(connection,email,data.get('code'))
+                return self.send_json({'message':localization.translate('verification.success',self.request_locale())} if valid else
+                    {'error':localization.translate('verification.invalid',self.request_locale())},200 if valid else 400)
             if path == "/api/register":
                 name, email, password = (data.get(key) for key in ("name", "email", "password"))
                 if not all(isinstance(value, str) for value in (name, email, password)):
@@ -875,26 +891,29 @@ class Handler(BaseHTTPRequestHandler):
                     # legacy UNIQUE(email) constraint alone is case-sensitive.
                     c.execute("UPDATE security_lock SET generation=generation+1 WHERE name='admission'")
                     cursor = c.execute(
-                        "INSERT INTO users(name,email,role,password_hash,locale,locale_explicit) "
-                        "SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?) "
+                        "INSERT INTO users(name,email,role,password_hash,locale,locale_explicit,email_verified) "
+                        "SELECT ?,?,?,?,?,?,0 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?) "
                         "ON CONFLICT(email) DO NOTHING",
                         (name, email, "Mieszkaniec", password_hash, language, int(explicit_language), email),
                     )
                     if cursor.rowcount:
                         database.write_audit(c, 'account.registered', cursor.lastrowid,
                                              context={'account_id': cursor.lastrowid})
+                        if verification.delivery_ready():verification.issue(c,email,language)
                 # No identity, redirect or session cookie may distinguish the two
                 # outcomes. Authentication remains an explicit separate action.
-                return self.send_json({"message": "Jeśli rejestracja była możliwa, konto zostało utworzone. "
-                                       "Możesz się zalogować. Jeśli masz już konto, użyj dotychczasowego hasła."}, 202)
+                return self.send_json({"message": localization.translate('resident.registration_confirmation',self.request_locale()),
+                    },202)
             if path=="/api/login":
                 email, password = data.get('email', ''), data.get('password', '')
                 if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 128:
                     return self.send_json({'error':'Nieprawidłowy adres e-mail lub hasło'}, 401)
                 email = email.strip().lower()
-                matches=rows("SELECT id,name,email,role,password_hash,locale,locale_explicit FROM users WHERE lower(email)=?",(email,))
+                matches=rows("SELECT id,name,email,role,password_hash,locale,locale_explicit,email_verified FROM users WHERE lower(email)=?",(email,))
                 stored=matches[0]["password_hash"] if matches and matches[0]["password_hash"] else "unknown$" + "0" * 64
                 if not verify_password(password,stored) or not matches: return self.send_json({"error":"Nieprawidłowy adres e-mail lub hasło"},401)
+                if not matches[0]['email_verified']:
+                    return self.send_json({'error':localization.translate('verification.required',self.request_locale()),'verification_required':True},401)
                 user={k:matches[0][k] for k in ("id","name","email","role","locale","locale_explicit")}
                 user['locale_explicit'] = bool(user['locale_explicit'])
                 return self.sign_in(user)

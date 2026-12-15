@@ -363,7 +363,7 @@
   "resident.hide_prefix": "Hide ",
   "resident.show_prefix": "Show ",
   "resident.password_noun": "password",
-  "resident.registration_confirmation": "If registration was possible, the account was created. You can sign in. If you already have an account, use your existing password.",
+  "resident.registration_confirmation": "If registration was possible, the account was created. Verify your email with the six-digit code before signing in. If you already have an account, use your existing password.",
   "resident.nearest_address_value": "Nearest address — {address}",
   "resident.selected_address_value": "Selected on map — {address}",
   "admin.reports": "Reports",
@@ -672,5 +672,14 @@
   "admin.case_subject_prefill": "Report #{id}: {title}",
   "admin.map_intro": "Here is the map and list of selected reports.",
   "admin.map_empty_intro": "No reports to show on the map.",
-  "admin.ai_language_instruction": "Respond in English. Write summaries and explanations in English; keep quoted source evidence in its original language."
+  "admin.ai_language_instruction": "Respond in English. Write summaries and explanations in English; keep quoted source evidence in its original language.",
+  "verification.invalid": "The code is incorrect, expired, used, or the attempt limit was reached.",
+  "verification.sent": "If the account needs verification, a code was sent. Wait at least a minute before resending.",
+  "verification.success": "Email verified. You can sign in.",
+  "verification.required": "Verify your email before signing in.",
+  "verification.title": "Verify your email",
+  "verification.code": "Six-digit code",
+  "verification.confirm": "Verify",
+  "verification.resend": "Resend code",
+  "verification.unavailable": "Email delivery is not configured. Contact the administrator."
 }

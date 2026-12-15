@@ -363,7 +363,7 @@
   "resident.hide_prefix": "Приховати ",
   "resident.show_prefix": "Показати ",
   "resident.password_noun": "пароль",
-  "resident.registration_confirmation": "Якщо реєстрація була можлива, обліковий запис створено. Можна увійти. Якщо він уже існує, використайте свій чинний пароль.",
+  "resident.registration_confirmation": "Якщо реєстрація була можливою, обліковий запис створено. Перед входом підтвердьте електронну адресу шестизначним кодом. Якщо ви вже маєте обліковий запис, використайте поточний пароль.",
   "resident.nearest_address_value": "Найближча адреса — {address}",
   "resident.selected_address_value": "Вибрано на карті — {address}",
   "admin.reports": "Звернення",
@@ -672,5 +672,14 @@
   "admin.case_subject_prefill": "Звернення №{id}: {title}",
   "admin.map_intro": "Нижче наведено карту й список вибраних звернень.",
   "admin.map_empty_intro": "Немає звернень для показу на карті.",
-  "admin.ai_language_instruction": "Відповідай українською. Пиши підсумки й пояснення українською; зберігай цитовані докази з описів мовою оригіналу."
+  "admin.ai_language_instruction": "Відповідай українською. Пиши підсумки й пояснення українською; зберігай цитовані докази з описів мовою оригіналу.",
+  "verification.invalid": "Код неправильний, прострочений або ліміт спроб вичерпано.",
+  "verification.sent": "Якщо потрібне підтвердження, код надіслано. Зачекайте хвилину.",
+  "verification.success": "Адресу підтверджено. Можна увійти.",
+  "verification.required": "Підтвердіть адресу перед входом.",
+  "verification.title": "Підтвердження пошти",
+  "verification.code": "Шестизначний код",
+  "verification.confirm": "Підтвердити",
+  "verification.resend": "Надіслати код ще раз",
+  "verification.unavailable": "Пошту не налаштовано. Зверніться до адміністратора."
 }

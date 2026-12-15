@@ -40,7 +40,8 @@ form.addEventListener('submit', async event => {
       body: JSON.stringify({ email: form.elements.email.value.trim(), password: password.value })
     });
     const result = await response.json();
-    if (!response.ok) throw Object.assign(new Error(result.error || I18n.t("resident.could_not_sign_in_try_again")), {translationKey:result.error_code});
+    if(result.verification_required)showVerification(form.elements.email.value.trim());
+    if (!response.ok) throw Object.assign(new Error(result.error || I18n.t('resident.could_not_sign_in_try_again')), {translationKey:result.error_code});
     await I18n.syncUser(result.user);
     const report = postLoginRoute();
     window.location.replace('/' + report);
@@ -161,6 +162,7 @@ registration.addEventListener('submit', async event => {
     registrationFeedback.textContent = result.message || I18n.t("resident.you_can_now_try_signing_in");
     registrationFeedback.dataset.i18n = 'resident.registration_confirmation';
     registrationFeedback.hidden = false;
+    showVerification(email);
   } catch (failure) {
     registerError.textContent = failure instanceof TypeError ? I18n.t("resident.cannot_connect_to_the_server_try_again") : failure.message;
     registerError.dataset.i18n = failure instanceof TypeError ? 'resident.cannot_connect_to_the_server_try_again' : failure.translationKey || 'resident.could_not_create_an_account_try_again';
@@ -174,3 +176,32 @@ registration.addEventListener('submit', async event => {
 });
 I18n.ready.then(refreshAuthLabels);
 document.addEventListener('cityreport:languagechange', refreshAuthLabels);
+
+const verificationPanel=document.createElement('form');
+verificationPanel.id='verification-form';verificationPanel.hidden=true;
+verificationPanel.innerHTML='<h2 data-i18n="verification.title"></h2><label><span data-i18n="resident.email_address"></span><input name="email" type="email" required maxlength="254" autocomplete="email"></label><label><span data-i18n="verification.code"></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><p role="status" id="verification-feedback"></p><button class="primary" type="submit" data-i18n="verification.confirm"></button><button type="button" class="link" id="verification-resend" data-i18n="verification.resend"></button>';
+registration.after(verificationPanel);
+function showVerification(email){verificationPanel.hidden=false;verificationPanel.elements.email.value=email;I18n.render(verificationPanel);}
+async function verificationAction(confirm){
+  const feedback=document.querySelector('#verification-feedback');const controls=[...verificationPanel.elements];
+  controls.forEach(control=>control.disabled=true);
+  try{
+    const response=await fetch('/api/verification/'+(confirm?'confirm':'request'),{method:'POST',headers:{'Content-Type':'application/json',...I18n.headers()},body:JSON.stringify({email:verificationPanel.elements.email.value,code:verificationPanel.elements.code.value})});
+    const result=await response.json();
+    feedback.textContent=result.delivery_available===false?I18n.t('verification.unavailable'):(result.error||result.message);
+    feedback.dataset.i18n=result.delivery_available===false?'verification.unavailable':result.error?'verification.invalid':confirm?'verification.success':'verification.sent';
+    if(!confirm)verificationCooldownUntil=Date.now()+1000*(result.retry_after||60);
+    if(confirm&&response.ok){verificationPanel.elements.code.value='';form.elements.email.value=verificationPanel.elements.email.value;}
+  }catch{feedback.textContent=I18n.t('resident.cannot_connect_to_the_server_try_again');}
+  finally{controls.forEach(control=>control.disabled=false);refreshVerificationCooldown();}
+}
+verificationPanel.onsubmit=event=>{event.preventDefault();verificationAction(true);};
+document.querySelector('#verification-resend').onclick=()=>verificationAction(false);
+let verificationCooldownUntil=0;
+function refreshVerificationCooldown(){
+  const remaining=Math.max(0,Math.ceil((verificationCooldownUntil-Date.now())/1000));
+  const button=document.querySelector('#verification-resend');button.disabled=remaining>0;
+  button.textContent=I18n.t('verification.resend')+(remaining?' · '+I18n.number(remaining)+' s':'');
+}
+const verificationTimer=setInterval(refreshVerificationCooldown,1000);
+window.addEventListener('pagehide',()=>clearInterval(verificationTimer),{once:true});

@@ -383,6 +383,12 @@ class AuthenticationTests(unittest.TestCase):
             self.assertNotIn('Location', headers)
             self.assertEqual(self.request('GET', '/api/session')[0], 401)
             self.assertEqual(self.request('GET', '/api/overview')[0], 401)
+            self.assertEqual(self.request('POST','/api/login',{'email':payload['email'],'password':payload['password']})[0],401)
+            from cryptography.fernet import Fernet
+            with patch.dict(app.os.environ,{'CITYREPORT_MAIL_KEY':Fernet.generate_key().decode()}):
+                with closing(app.db()) as connection,connection:
+                    app.verification.issue(connection,'new.resident@example.com',generator=lambda:'000042')
+                self.assertEqual(self.request('POST','/api/verification/confirm',{'email':'new.resident@example.com','code':'000042'})[0],200)
             status, headers, body = self.request('POST', '/api/login', {
                 'email': payload['email'], 'password': payload['password'],
             })

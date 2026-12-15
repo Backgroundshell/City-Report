@@ -122,3 +122,6 @@ schema. A complete custom-format PostgreSQL restore drill belongs to the isolate
 container validation; no production rows, credentials or provider requests are
 needed. See PostgreSQL's [advisory-lock documentation](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS)
 and [backup/restore documentation](https://www.postgresql.org/docs/17/backup-dump.html).
+
+Migration 9 requires reader 9, adds email verification challenges and preserves
+existing users as verified. Older readers cannot create unverified accounts safely.
